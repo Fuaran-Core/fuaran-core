@@ -73,3 +73,43 @@ module TypeParams =
     /// The substitution an instantiation `TRecord(r.Name, args)` binds (Phase 732), as [[bind]]
     /// answers a union's.
     let bindRecord (r: IdlRecord) (args: IdlType list) : Map<string, IdlType> option = bindNames r.Params args
+
+/// What a walk over the types a type holds reads of it. Every case of [[IdlType]] is named once,
+/// here, so a walker that matches these cases is exhaustive by the compiler's check and a type
+/// added to [[IdlType]] is placed here on purpose, never given a walker's default answer by a
+/// wildcard (DECISIONS.md D287.3).
+[<AutoOpen>]
+module internal IdlTypeShape =
+
+    /// `Data`: a type that holds no type, no parameter and no tree. `Parameter`: a type variable.
+    /// `Tree`: a node, a bare kind or a tree op. `Element`: a list's, a map's or a set's one type.
+    /// `Parts`: a tuple's components, or a keyed map's key and value. `Reference`: a record (`true`)
+    /// or a union (`false`), by name, at its arguments. `Hosted`: a hosted slot.
+    let (|Data|Parameter|Tree|Element|Parts|Reference|Hosted|) (t: IdlType) =
+        match t with
+        | TStr
+        | TInt
+        | TBool
+        | TFloat
+        | TInt64
+        | TDecimal
+        | TBytes
+        | TTimeOfDay
+        | TDuration
+        | TEnum _
+        | TClosure
+        | TFn _
+        | TOpaque
+        | TJson -> Data
+        | TVar v -> Parameter v
+        | TNode
+        | TKind
+        | TOp -> Tree
+        | TList inner
+        | TMap inner
+        | TSet inner -> Element inner
+        | TTuple components -> Parts components
+        | TKeyedMap(key, value) -> Parts [ key; value ]
+        | TRecord(n, args) -> Reference(true, n, args)
+        | TUnion(n, args) -> Reference(false, n, args)
+        | THosted h -> Hosted h

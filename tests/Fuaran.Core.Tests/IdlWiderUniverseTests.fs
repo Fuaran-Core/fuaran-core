@@ -323,7 +323,36 @@ let declaration =
           refused "a keyed map keyed by floats" (TKeyedMap(TFloat, TInt))
           refused "a tuple of one component" (TTuple [ TInt ])
           refused "a tuple holding a node" (TTuple [ TNode; TStr ])
-          refused "a set of a tuple holding a float" (TSet(TTuple [ TInt; TFloat ])) ]
+          refused "a set of a tuple holding a float" (TSet(TTuple [ TInt; TFloat ]))
+
+          // A tuple whose component reaches a node only through a reference met again inside its own
+          // declaration: `Box<str>` holds `next: Box<node>`, whose `value` is the node. The
+          // reference's arguments are read however often its declaration has been walked.
+          testCase
+              "a tuple reaching a node through a recursive reference's arguments is refused at declaration"
+              (fun _ ->
+                  let idl =
+                      recordIdl [ field "x" (TTuple [ TRecord("Box", [ TStr ]); TInt ]) Required ]
+
+                  let box =
+                      { Name = "Box"
+                        Params = [ "T" ]
+                        Fields =
+                          [ field "value" (TVar "T") Required
+                            field "next" (TRecord("Box", [ TNode ])) Optional ]
+                        Annotations = Annotations.Empty
+                        Inline = false }
+
+                  let faults =
+                      Declare.errors
+                          { idl with
+                              Records = idl.Records @ [ box ] }
+                      |> List.map VocabularyFault.describe
+
+                  Expect.exists
+                      faults
+                      (fun d -> d.Contains "a tuple holds data, never a node")
+                      (sprintf "the tuple's fault is named: %A" faults)) ]
 
 [<Tests>]
 let differ =

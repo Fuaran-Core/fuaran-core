@@ -234,15 +234,13 @@ module Declare =
 
         let rec hostedIn (t: IdlType) : HostedCodec list =
             match t with
-            | THosted h -> [ h ]
-            | TList inner
-            | TMap inner
-            | TSet inner -> hostedIn inner
-            | TUnion(_, args)
-            | TRecord(_, args)
-            | TTuple args -> args |> List.collect hostedIn
-            | TKeyedMap(k, v) -> hostedIn k @ hostedIn v
-            | _ -> []
+            | Hosted h -> [ h ]
+            | Element inner -> hostedIn inner
+            | Parts args
+            | Reference(_, _, args) -> args |> List.collect hostedIn
+            | Data
+            | Parameter _
+            | Tree -> []
 
         let fieldSets =
             [ for i, k in List.indexed idl.Kinds -> "kind " + k.Tag, kindField i, k.Fields
@@ -397,15 +395,14 @@ module Declare =
         // Every type position NESTED in `t` — never `t` itself.
         let rec nested (t: IdlType) : IdlType list =
             match t with
-            | TList i
-            | TMap i
-            | TSet i -> i :: nested i
-            | TUnion(_, args)
-            | TRecord(_, args)
-            | TTuple args -> args @ (args |> List.collect nested)
-            | TKeyedMap(k, v) -> [ k; v ] @ nested k @ nested v
-            | THosted { Wire = Some w } -> w :: nested w
-            | _ -> []
+            | Element i -> i :: nested i
+            | Parts args
+            | Reference(_, _, args) -> args @ (args |> List.collect nested)
+            | Hosted { Wire = Some w } -> w :: nested w
+            | Hosted { Wire = None }
+            | Data
+            | Parameter _
+            | Tree -> []
 
         // The wire members an owner's fields put on its object, inline declarations expanded: each
         // key, the field that puts it there, and whether an inline declaration LAYS it there.
@@ -948,15 +945,14 @@ module Declare =
             | false, _ ->
                 let answer =
                     match t with
-                    | TVar _ -> true
-                    | TList inner
-                    | TMap inner
-                    | TSet inner -> mentionsVar inner
-                    | TUnion(_, args)
-                    | TRecord(_, args)
-                    | TTuple args -> args |> List.exists mentionsVar
-                    | TKeyedMap(k, v) -> mentionsVar k || mentionsVar v
-                    | _ -> false
+                    | Parameter _ -> true
+                    | Element inner -> mentionsVar inner
+                    | Parts args
+                    | Reference(_, _, args) -> args |> List.exists mentionsVar
+                    // A hosted slot's wire form names no parameter a substitution replaces.
+                    | Hosted _
+                    | Data
+                    | Tree -> false
 
                 mentioned[t] <- answer
                 answer
@@ -974,32 +970,33 @@ module Declare =
             | _ -> None
 
         // Phase 639 — whether a value of `t` can hold a node, a bare kind or a tree op at any depth,
-        // through the records and unions it names (`seen` breaks declaration cycles).
+        // through the records and unions it names. A reference's arguments are read wherever it
+        // stands, `Box<node>` inside `Box<T>` included; `seen` guards only the walk into a
+        // declaration's members, which breaks declaration cycles.
         let rec holdsTree (seen: Set<string>) (t: IdlType) : bool =
             match t with
-            | TNode
-            | TKind
-            | TOp -> true
-            | TList i
-            | TMap i
-            | TSet i -> holdsTree seen i
-            | TTuple args -> args |> List.exists (holdsTree seen)
-            | TKeyedMap(k, v) -> holdsTree seen k || holdsTree seen v
-            | THosted { Wire = Some w } -> holdsTree seen w
-            | TRecord(n, args) when not (Set.contains ("r:" + n) seen) ->
+            | Tree -> true
+            | Element i -> holdsTree seen i
+            | Parts args -> args |> List.exists (holdsTree seen)
+            | Hosted { Wire = Some w } -> holdsTree seen w
+            | Reference(record, n, args) ->
+                let key = (if record then "r:" else "u:") + n
+
+                let members =
+                    if record then
+                        IdlLookup.tryRecord idl n |> Option.map _.Fields
+                    else
+                        IdlLookup.tryUnion idl n
+                        |> Option.map (fun u -> u.Cases |> List.collect _.Fields)
+
                 args |> List.exists (holdsTree seen)
-                || (match IdlLookup.tryRecord idl n with
-                    | Some r -> r.Fields |> List.exists (fun f -> holdsTree (Set.add ("r:" + n) seen) f.Type)
-                    | None -> false)
-            | TUnion(n, args) when not (Set.contains ("u:" + n) seen) ->
-                args |> List.exists (holdsTree seen)
-                || (match IdlLookup.tryUnion idl n with
-                    | Some u ->
-                        u.Cases
-                        |> List.exists (fun c ->
-                            c.Fields |> List.exists (fun f -> holdsTree (Set.add ("u:" + n) seen) f.Type))
-                    | None -> false)
-            | _ -> false
+                || (not (Set.contains key seen)
+                    && members
+                       |> Option.defaultValue []
+                       |> List.exists (fun f -> holdsTree (Set.add key seen) f.Type))
+            | Hosted { Wire = None }
+            | Data
+            | Parameter _ -> false
 
         // A reference that applies a union or a record to another number of type arguments than it
         // declares parameters (Phase 732: one sentence for both).
