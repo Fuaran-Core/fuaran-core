@@ -556,7 +556,8 @@ module LawVectorExport =
     //  `Function.toJsonSchema` gives a model and `CapabilityCodec.decodeArgs`'s answer to an object.
     //  A file of its own, for D255.1's reason: a host that reads `capability-laws.json` refuses a
     //  case it does not know. Authored inputs, no seed: what the vectors pin is the reading of each
-    //  space, every refusal and the order refusals come in.
+    //  space, every refusal and the order refusals come in. A tree is read back as authored and a
+    //  document in its cross-host form (DECISIONS.md D295); two vectors give one object as both.
 
     module Arguments =
 
@@ -627,6 +628,18 @@ module LawVectorExport =
               read
                   "arguments-every-space"
                   """{"title":"abc","order":{"b":1,"a":[2.50,"x"]},"count":5,"ratio":0.50,"colour":"red","body":{"kind":"para"},"s.note":"n"}"""
+              // DECISIONS.md D295: one object given as a tree and as a document. The tree reads back as
+              // authored (members in authored order at every depth, white space gone, `1.50` as `1.5`),
+              // the document sorted, so a reader that sorts a tree, or hands its text on untouched, differs.
+              read
+                  "arguments-tree-as-authored"
+                  """{"count":0,"title":"a","body":{ "kind":"para", "text":"t", "n":1.50, "b":1, "a":{"z":[2,1],"y":true} },"order":{ "kind":"para", "text":"t", "n":1.50, "b":1, "a":{"z":[2,1],"y":true} }}"""
+              // The one number the two renderings spell apart: a tree keeps a float zero's sign (`-0`),
+              // a document collapses it (`0`). `-0` with no fraction is the integer zero in both. The
+              // members are authored in sorted order, so this vector tells the float rule and nothing else.
+              read
+                  "arguments-tree-negative-zero"
+                  """{"count":0,"title":"a","body":{"i":-0,"kind":"para","z":-0.0},"order":{"i":-0,"kind":"para","z":-0.0}}"""
               read "arguments-integral-number" """{"count":5.0,"title":"a"}"""
               read "arguments-at-the-bounds" """{"count":10,"ratio":1,"title":"abcd"}"""
               read "arguments-below-the-bounds" """{"count":-1,"ratio":-0.25,"title":""}"""
@@ -653,8 +666,13 @@ module LawVectorExport =
             + "`capability` member carries its canonical declaration as a JSON STRING. `argumentSchema` expects the schema's cross-host canonical text: "
             + "each data hole a property keyed by its qualified name, `required` naming the required ones, `additionalProperties` false, a slot's "
             + "object requiring its `kind`. `decodeArgs` vectors give the object as JSON text in `arguments`, parsed strictly, and expect `accept` with "
-            + "`args`, each `{\"name\", \"value\"}` in declaration order, the value in its space's canonical spelling (an integer without sign or "
-            + "leading zeros, a number in its shortest round-trip form, a tree or a document as its cross-host canonical text, a string as given); or "
+            + "`args`, each `{\"name\", \"value\"}` in declaration order, the value in the spelling the seam keys it by (an integer without sign or "
+            + "leading zeros, a number in its shortest round-trip form, a string as given, a document as its cross-host canonical text, and a tree "
+            + "as authored, which is NOT its cross-host canonical text: the object written with no white space under the author-ordered rendering "
+            + "`Rendering.V2`, so its members keep their authored order at every depth, a number is in its shortest round-trip form and a float "
+            + "zero keeps its sign, `-0.0` read back as `-0` where a document reads back `0`; DECISIONS.md D295. `arguments-tree-as-authored` and "
+            + "`arguments-tree-negative-zero` give one object as a tree and as a document, and a reader that sorts a tree's members differs on the "
+            + "first and one that collapses its negative zero on the second); or "
             + "`reject` with EVERY refusal as a decode `code` and the `path` to it: members naming no data hole (`UndeclaredMember`; an action hole is "
             + "no property) and members given twice (`OutOfRange`, at the second) first, in authored order, then each hole in declaration order: a "
             + "value of another JSON kind than its hole's `WrongKind` (a number with no fractional part IS an integer), a value outside its space "

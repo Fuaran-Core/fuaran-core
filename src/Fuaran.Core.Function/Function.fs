@@ -1121,6 +1121,13 @@ module Function =
               Spell = text }
         // A tree is an object whose string `kind` is the slot's constraint where it has one: what
         // `Space.slotKindOf` reads, stated so the schema refuses what the seam refuses (D282).
+        //
+        // Its spelling is the object AS AUTHORED, and not a canonical form (DECISIONS.md D295):
+        // `Json.render` is `Rendering.V2`, so the members keep their authored order at every depth and
+        // a float zero keeps its sign, and `Space.canonical` hands that text on unchanged. Only the
+        // `Document` arm below ends in `Rendering.CrossHost` text. This text is what
+        // `Capability.invocationKey` and `invocationPreimage` read, so sorting it here would move
+        // every capture key and grant over a tree whose members are not already in sorted order.
         | SlotTree c ->
             let kind, described =
                 match c with
