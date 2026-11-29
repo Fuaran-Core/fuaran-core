@@ -653,15 +653,9 @@ let sourceLitTests =
               | null
               | "" -> skiptest "FSTAR_HOME is not set; the proof leg names the prover"
               | home ->
-                  let exe =
-                      Path.Combine(
-                          home,
-                          "bin",
-                          (if System.OperatingSystem.IsWindows() then
-                               "fstar.exe"
-                           else
-                               "fstar")
-                      )
+                  // The proof leg's own resolution: every pinned release, on every OS, lays the
+                  // prover out as `bin/fstar.exe` (proofs/kit/check-proof-leg.ps1).
+                  let exe = Path.Combine(home, "bin", "fstar.exe")
 
                   if not (File.Exists exe) then
                       failtestf "FSTAR_HOME names no prover: %s is absent" exe

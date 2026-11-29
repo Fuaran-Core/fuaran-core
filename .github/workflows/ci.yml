@@ -154,6 +154,13 @@ jobs:
       - name: Proof leg (./proofs/check.ps1 -Runs 3 -SkipOracleHost)
         shell: pwsh
         run: ./proofs/check.ps1 -Runs 3 -SkipOracleHost
+      # Phase 723 — the one suite test that needs the prover: the hostile F* model and proofs, checked
+      # by the release the leg above resolved. `verify` has no prover, so there it skips.
+      - name: The hostile F* model and proofs, under the pinned prover
+        shell: pwsh
+        env:
+          FSTAR_HOME: ${{ github.workspace }}/proofs/.fstar/fstar
+        run: dotnet run --project tests/Fuaran.Core.Tests -- --filter-test-case "the hostile F* model and proofs verify where FSTAR_HOME names the prover"
 
   # Phase 482 — the oracle protocol driven from OUTSIDE .NET. The suite's `Oracle CLI` family holds
   # the CLI process to the oracle called in-process; this holds the protocol to a caller that shares
