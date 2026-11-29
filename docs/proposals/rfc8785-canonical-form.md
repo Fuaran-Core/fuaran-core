@@ -192,10 +192,11 @@ forty-seven write wire text that nothing in Core hashes, so what is hashed over 
 to trace.
 
 *(f) Downstream: the program packages.* Traced the same way in `fuaran-program-dotnet` and
-`fuaran-program-rs`, at the commits beside this one. Neither package calls `Json.render`,
+`fuaran-program-rs`, at the commits beside this one. The .NET packages never call `Json.render`,
 `JsonString` or a `StreamConfig`; every document they write goes through one function,
 `ProgramWire.render`, which is `Canonical.write Rendering.CrossHost`. So none of their paths is a (b)
-path, and the three kinds below are (c), (d) and one this repository does not have.
+path, and the three kinds below are (c), (d) and one this repository does not have. The Rust crate
+is noted after them: its renderer takes no rendering at all.
 
 | Path | Hashes | Kind | Held by, and what a move does |
 |---|---|---|---|
