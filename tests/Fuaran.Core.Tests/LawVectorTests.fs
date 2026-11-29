@@ -741,7 +741,7 @@ let tests =
                       | other -> failtestf "vectors is not a list: %A" other
                   | Error e -> failtestf "the file does not parse: %s" e
 
-              Expect.equal (List.length vectors) 20 "the schema and nineteen objects"
+              Expect.equal (List.length vectors) 22 "the schema and twenty-one objects"
 
               for v in vectors do
                   let id = str "id" v
@@ -792,6 +792,98 @@ let tests =
                   (File.ReadAllText(Path.Combine(OwnedConformance.root (), "laws", LawVectorExport.Arguments.fileName)))
                   text
                   "the committed file is the render"
+
+          testCase
+              "the argument vectors tell a tree read as authored from one sorted, collapsed or left as given (D298)"
+          <| fun _ ->
+              // What a host that read the family's description before D298 would answer for a tree:
+              // its cross-host canonical text. The vectors must refuse that reading, and the reading
+              // that hands the tree's text on untouched, and must not refuse this kit's.
+              let field (name: string) (el: JVal) =
+                  match el with
+                  | JObj ms ->
+                      match ms |> List.tryFind (fun (k, _) -> k = name) with
+                      | Some(_, v) -> v
+                      | None -> failtestf "no member %s" name
+                  | other -> failtestf "not an object: %A" other
+
+              let text (el: JVal) =
+                  match el with
+                  | JStr s -> s
+                  | other -> failtestf "not a string: %A" other
+
+              let parsed (s: string) =
+                  match Json.parse s with
+                  | Ok el -> el
+                  | Error e -> failtestf "does not parse: %s" e
+
+              // (vector id, the tree as the vector's text gives it, the value the vector expects for it)
+              let trees =
+                  match field "vectors" (parsed (LawVectorExport.Arguments.render ())) with
+                  | JArr vs ->
+                      vs
+                      |> List.choose (fun v ->
+                          let expected = field "expected" v
+
+                          if
+                              text (field "case" v) <> "decodeArgs"
+                              || text (field "verdict" expected) <> "accept"
+                          then
+                              None
+                          else
+                              let given = text (field "arguments" (field "input" v))
+
+                              let read =
+                                  match field "args" expected with
+                                  | JArr args ->
+                                      args
+                                      |> List.tryFind (fun a -> text (field "name" a) = "body")
+                                      |> Option.map (fun a -> text (field "value" a))
+                                  | other -> failtestf "args is not a list: %A" other
+
+                              read
+                              |> Option.map (fun r -> text (field "id" v), given, field "body" (parsed given), r))
+                  | other -> failtestf "vectors is not a list: %A" other
+
+              let refusing (reading: JVal -> string) =
+                  trees
+                  |> List.filter (fun (_, _, tree, read) -> reading tree <> read)
+                  |> List.map (fun (id, _, _, _) -> id)
+
+              Expect.isEmpty (refusing Json.render) "this kit's reading passes every vector"
+
+              Expect.equal
+                  (refusing (Canonical.write Rendering.CrossHost))
+                  [ "arguments-tree-as-authored"; "arguments-tree-negative-zero" ]
+                  "a tree read as its cross-host canonical text is refused by both tree vectors, and by no other"
+
+              // Sorted members alone, the float rule left as the kit's: the first vector's finding.
+              let rec sorted (v: JVal) =
+                  match v with
+                  | JObj ms -> JObj(ms |> List.map (fun (k, x) -> k, sorted x) |> List.sortBy fst)
+                  | JArr xs -> JArr(xs |> List.map sorted)
+                  | other -> other
+
+              Expect.equal
+                  (refusing (sorted >> Json.render))
+                  [ "arguments-tree-as-authored" ]
+                  "sorting a tree's members is refused by the member-order vector"
+
+              // The canonical float alone, the members left as authored: the second vector's finding.
+              Expect.equal
+                  (refusing (Canonical.write Rendering.Declared))
+                  [ "arguments-tree-negative-zero" ]
+                  "collapsing a tree's negative zero is refused by the negative-zero vector"
+
+              // The tree's own text, handed on untouched: what the seam keys when it is given the string
+              // directly, and not what `decodeArgs` answers once the text holds white space or a number
+              // in another spelling. Such a reader answers a substring of the argument text.
+              Expect.equal
+                  (trees
+                   |> List.filter (fun (_, given, _, read) -> not (given.Contains read))
+                   |> List.map (fun (id, _, _, _) -> id))
+                  [ "arguments-tree-as-authored"; "arguments-tree-negative-zero" ]
+                  "a tree handed on as the text gave it is refused by both tree vectors"
 
           testCase "every rendered capability vector reads back through the public codecs and is true of this kit"
           <| fun _ ->

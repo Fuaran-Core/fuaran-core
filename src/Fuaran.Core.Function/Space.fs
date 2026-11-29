@@ -10,6 +10,9 @@ namespace Fuaran.Core
 /// type, so the space is stated over the WIRE and checked by shape; decoding the document into the
 /// domain's node is the host's, per the witness pattern. `Function.signature` enters every
 /// `SlotHole` with this space, which is what makes a capability over a slotted artifact invocable.
+/// A tree has NO canonical spelling of Core's (DECISIONS.md D298): `Space.canonical` hands its text
+/// on as given, so two spellings of one tree (another member order, added white space) are two
+/// arguments, with two capture keys. The spelling is the domain's encoder's to hold to one.
 ///
 /// `Document` (Phase 644) is the value space of a STRUCTURED value at the seam: a well-formed JSON
 /// document, carried as the argument string, with the type it is a value of carried as a string
@@ -143,9 +146,11 @@ module Space =
     /// string is not in the space. An integer is written in its shortest decimal form (`05` and `5`
     /// are both `5`), a number in the canonical float layout (`FloatLayout.canonical`: `1.50` is
     /// `1.5`), a document in its cross-host canonical text (`documentOf`: `{"b":1, "a":2}` is
-    /// `{"a":2,"b":1}`); every other space's value is its own spelling. So one value has one spelling, and
-    /// `Capability.invocationKey` — which keys an argument by this spelling where it lies in its
-    /// hole's space — gives one value one capture key.
+    /// `{"a":2,"b":1}`); every other space's value is its own spelling. So one integer, number or
+    /// document has one spelling, and `Capability.invocationKey` — which keys an argument by this
+    /// spelling where it lies in its hole's space — gives it one capture key. A TREE is among the
+    /// spaces handed on as given (DECISIONS.md D298): its text is not sorted or re-rendered here, so
+    /// `{"kind":"p","b":1,"a":2}` and `{"a":2,"b":1,"kind":"p"}` are two arguments and two keys.
     let canonical (space: ValueSpace) (s: string) : string option =
         match space with
         | IntRange(lo, hi) ->
