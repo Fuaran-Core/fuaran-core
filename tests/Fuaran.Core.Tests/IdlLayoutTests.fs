@@ -750,6 +750,18 @@ let backendTests =
                               ))
                               (sprintf "%s: %s answers the check's fault" label name)
 
+                  // The whole refusal is true of the fault it carries: an alias fault is no inline
+                  // declaration's, so nothing in its message calls it one.
+                  for name, r in entries aliasedId do
+                      match r with
+                      | Error e ->
+                          Expect.isFalse
+                              ((CodegenError.describe e).Contains "inline declaration")
+                              (sprintf
+                                  "%s: an alias fault's message does not call the alias an inline declaration"
+                                  name)
+                      | Ok _ -> failtestf "%s emits a vocabulary the declaration check refuses" name
+
                   // A vocabulary whose wire reach is not walked (a declaration that reaches itself at a
                   // larger argument, which these two backends state natively) is asked the same
                   // question: the reach only ever said whether there was a layout to ask about.

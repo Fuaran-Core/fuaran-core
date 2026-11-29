@@ -1529,7 +1529,7 @@ module internal Decl =
             Error(
                 CodegenError.UnsupportedConstruct(
                     layoutFaultConstruct fault,
-                    "GP5: a backend lays an inline declaration out as the declaration check leaves it, or refuses it by name",
+                    "GP5: a backend lays a declaration out as the declaration check leaves its layout, or refuses it by name",
                     "correct the declaration — `Declare.errors` names every fault of the vocabulary"
                 )
             )

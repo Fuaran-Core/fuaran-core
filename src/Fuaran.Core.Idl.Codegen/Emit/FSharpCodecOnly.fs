@@ -378,8 +378,10 @@ let private sMember (name: string) (fs: (string * JVal) list) (w: JVal -> Result
                 "a kind projection or a type splice in a codec-only module"
                 "a codec-only module declares no type: the host declares them all"
                 "drop the type-declaring support, or generate the structural module"
-        // Phase 722 — the roots reach an inline declaration the declaration check refuses: the one
-        // question every backend asks before it lays one out ([[Decl.layoutFault]]).
+        // Phase 722 — the roots reach an inline declaration and the declaration check refuses the
+        // vocabulary's layout (an inline declaration's, or an alias spelt as a key its object already
+        // carries): the one question every backend asks before it lays a declaration out
+        // ([[Decl.layoutFault]]).
         | None when (Decl.layoutFault (resolved ())).IsSome -> Decl.laidOut (resolved ()) |> Result.map (fun _ -> "")
         | None ->
             let decl = resolved ()
