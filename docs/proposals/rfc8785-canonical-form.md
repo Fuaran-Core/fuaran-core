@@ -121,22 +121,87 @@ too, and larger by that window: an identifier written as a bare number whose dig
 canonical layout is read as a float. An identifier in that range travels as a string.
 
 **D<n>.4 — the paths the bytes move through, and the route across each.** STABILITY.md asks for this
-list by name. Checked in this tree:
+list by name. It was traced from the sinks, not from the writers: every call of `Hash.fnv1a`, of the
+SHA-256 entry points, of a `Digest` constructor, of `ContentAddress` and of a `HashFn` under `src/`,
+the conformance kit apart, each followed back to whatever spells its input. Every key that is not a
+chain hash builds its pre-image through `Hash.canonicalFields`, whose doc comment is the roster and
+which the `Hash.Roster` family holds to the tree both ways; that field encoding terminates on U+0001
+and escapes with U+0010, is not a JSON escape, and does not move.
+
+What decides a path's fate is which rule its call site NAMES, so the paths are sorted by that.
+
+*(a) The rule is the caller's. Nothing moves until the caller names `v3`, and a route exists.*
 
 | Path | Hashes | Route |
 |---|---|---|
-| the linear chain | the `{seq,actor,op}` payload and the op encoder's text | `OpStream.rehash` from a stream over `V2`'s config to one over `v3`'s |
-| a DAG node id | the actor's spelling and the op encoder's text | `Dag.rehash` / `Dag.rehashLanes`; the answer's `Ids` re-keys heads, checkpoints and attestations |
-| the capture chain | a capture's effect and determinism tags | `EffectCapture.rehashCaptures` |
-| a content address | a value's text under the profile the caller names | none needed: `ContentAddress.ofValue` takes the profile, and a store that keeps naming `v2` keeps its digests |
+| the linear chain | the `{seq,actor,op}` payload under the stream's config, and the op encoder's text | `OpStream.rehash` from a stream over `V2`'s config to one over `v3`'s |
+| a DAG node id (`Dag.nodeId`, `Dag.firstBreak`) | the actor as the stream's config spells it, and the op encoder's text | `Dag.rehash` / `Dag.rehashLanes`; the answer's `Ids` re-keys heads, checkpoints and attestations |
+| the capture chain | the effect and determinism tags, quoted by the config's `Quote`; the value is the caller's encoder text, embedded as it stands | `EffectCapture.rehashCaptures` |
+| the keyed capture chain | the key, determinism and phase tags, quoted the same way; the value likewise | no verb of its own: `KeyedCapture` has no `rehash`. Its record kind is a `ChainShape`, so `ChainShape.rehash` re-links it, and the phase names that verb or adds one |
+| a content address | a value's text under the profile the caller names | none needed: a store that keeps naming `v2` keeps its digests |
 
-Not yet traced, and the phase traces them before it lands: `ContentPack.signatureFingerprint`; every
-digest taken over `Rendering.CrossHost` or `Rendering.Declared` text (about fifty source files under
-`src/` write one of the two, among them the IDL artifact, the capability, pipeline and query codecs
-and the column codecs); and `Capability.invocationKey`'s pre-image, whose fields are escaped, by
-which escape not checked here. "No known
-store holds one" is not a bound this entry may lean on; D120 records what that sentence cost last
-time.
+*(b) The site names the LIVE rule. It moves the moment the live rule does, the caller is not asked,
+and there is no route.* These are the finding of the trace. Each calls `Json.render`,
+`JsonString.quote`, `Actor.encode` or `StreamConfig.canonical` directly, so for none of them can a
+change "ship as a new profile case": there is no case to name.
+
+| Path | Hashes | Moves when | Held by |
+|---|---|---|---|
+| `ContentPack.signatureFingerprint` | `Function.toSchema sg \|> Json.render`, under FNV-1a | a string in the signature's schema (its name, a hole's address or name, an enum's case) holds one of the five characters, or a number hole's bound lies outside the shared window | a pack's `BaseSignatureVersion`; loading recomputes it and refuses a mismatch, so such a pack stops loading |
+| `AttestationDescriptor.encode`, sealed by `AttestationDescriptor.seal` | the claim, every string through `JsonString.quote` and the party through `Actor.encode` | the stream id, the party, the algorithm, `signedAt`, the key id or a claim id holds one | the descriptor's seal |
+| `attestationSubject` | `hashFn head ("attest\|" + Actor.encode party)`, which is what a party SIGNS | the party's actor holds one | a signature made by someone else's key. D120 notes it "was born after `0.33.0`" and has no `V1` history, which is why it takes no config |
+| `Dag.firstBreakFrom` | a node id recomputed with `Actor.encode`, not the stream's spelling | an actor holds one | every node id of a DAG that begins at a checkpoint: it verifies under the live spelling only |
+| `KeyedRegistry` and `QueryRegistry` | a keyed capture under `StreamConfig.canonical`, passed by name | a capability or query id, which is the key's prefix, holds one | the journal's chain |
+| a slot-tree argument's spelling | `Function.readArgument` spells the object with `Json.render`, and `Space.canonical` hands a slot tree's spelling on as it stands, into `Capability.invocationKey` | the tree holds one of the five characters or a float outside the window | a capture journal's key, and a grant |
+
+`Dag.verifyCheckpoint` also names `StreamConfig.canonical`, and is inert: it walks an empty tail, so
+the config spells nothing there. Three more sites write live text that nothing in Core hashes
+(`Jsonl`'s record lines, `Dag.toJsonl`'s node line and `AiSurface.catalogueJson`); a reader takes
+either spelling, and only a byte comparison of stored text would see them move.
+
+*(c) The site names `Rendering.CrossHost` or `FloatLayout.canonical` inside a key's pre-image. It does
+not move unless this phase edits it, and each is a choice between a key that stays put under the old
+name for good and a key that moves.*
+
+| Path | Moved bytes reach it through | Held by |
+|---|---|---|
+| `Capability.invocationKey`, `Capability.invocationPreimage` | `Space.canonical`: a number hole's `FloatLayout.canonical`, and a document hole's `Canonical.tryWrite Rendering.CrossHost`. A string or enum hole's value is its own text and does not move | a capture journal keyed on the first; a `Grant`, which is an approval, bound to the second |
+| `Query.invocationKey`, `invocationKeyPage`, `invocationPreimage` | a float cell's `FloatLayout.canonical`, and a `Where` or `OrderBy` written as `Rendering.CrossHost` text | the same two |
+| `Cell.token` | a float cell's `FloatLayout.canonical` | `ColumnValidator.ruleId "inRange"`, whose id carries both bounds; `keyText`, which lives for one validation; and the compute layer's `Distinct` and `GroupBy`, which are not in this repository and are not traced |
+| `CapabilityPipeline.nodeInvocationKey` | nothing of its own: a literal is keyed as it was handed in | a pipeline's capture journal |
+
+*(d) The text is a domain witness's, so Core cannot see whether it moves.* `Tree.encodeHash`,
+`Tree.encodePreimage`, `Tree.ownDigest`, `Tree.frameDigest` and `Tree.digests`;
+`Projection.digestOf` and `snapshotDigestOf`; the `stateEncode` a snapshot or a DAG checkpoint is
+sealed over; a stream witness's `Encode`. Each moves exactly when the domain's encoder renders
+through `Json.render`, in which case it moves with `current` and is a (b) path in the domain's own
+repository. The chain and the DAG have their route, since a rehash reads each side's `Encode`. A
+sealed state has none and is sealed again. `Function.memoKey` is of this kind and lives for one
+process.
+
+*(e) Not reached.* `Tree.contentHash` (kind tags and child counts); `Validator.canonicalCodes` and
+`Validator.encodeVerdict` (codes, ids and tags as given); `Schema.fingerprint` and its metadata
+pre-image (names, type tags, a unit's text, labels as given); `ColumnValidator.ruleId` for `notNull`,
+`ofType` and `unique`.
+
+*The forty-nine writers.* Forty-nine source files under `src/` write `Rendering.CrossHost` or
+`Rendering.Declared` text: the IDL's encoders, artifact and code generators, the capability,
+pipeline, query and column codecs and their seam codecs, and the kit. Two of them put that text into
+a pre-image, `Query.fs` and `Space.fs`, and those are the first two rows of (c). The other
+forty-seven write wire text that nothing in Core hashes, so what is hashed over it is a consumer's
+to trace.
+
+*Downstream, found and not traced.* The .NET program packages hash rendered text at
+`SignedEnvelope.treeHash` and the signed pre-image beside it, at `HandlerWire`'s content address, at
+three sites in `Durable.fs` and at a finding's digest in `ServerEffect.fs`. Those are that
+repository's to list.
+
+**So `current` does not move until every (b) path names its rule.** Each takes a config, a profile
+or a rendering as the chain does, defaulting to what it writes today, and each gains its route or
+says plainly that it has none. That work is owed whatever is ruled here: a (b) path breaks at the
+next change to rendered bytes of any kind, and STABILITY.md's rule cannot be met for it as the tree
+stands. "No known store holds one" is not a bound this entry may lean on; D120 records what that
+sentence cost last time.
 
 A crossing is never forced. A store names `v2`, verifies under it and stays there for as long as its
 owner likes; `StoredIdentity` is the family it runs on its own data to learn, at the raise, whether a
@@ -212,9 +277,11 @@ is that specification's exception to keep or retire. Whether any store must cros
 4. **What happens to the names `StreamConfig.canonical` and `OpStream.canonical`?** At `0.33.0` they
    moved with `current`. They could move again, or give way to versioned names so that "canonical"
    never again changes what it writes.
-5. **Premise 3's tie-break and premise 11's host spellings** are unchecked, and the untraced paths of
-   D<n>.4 are untraced.
-6. **Who else holds bytes?** The downstream stores D120 found were found by counter-example. The same
+5. **Premise 3's tie-break and premise 11's host spellings** are unchecked. D<n>.4's paths are traced
+   within this repository; the compute layer's keys and the program packages' digests are not.
+6. **For each (c) path of D<n>.4, does the key move or keep the old name?** A grant is an approval; a
+   key that moves asks for it again.
+7. **Who else holds bytes?** The downstream stores D120 found were found by counter-example. The same
    census is owed here before `current` moves.
 
 ### How the measurements were made
