@@ -191,10 +191,48 @@ a pre-image, `Query.fs` and `Space.fs`, and those are the first two rows of (c).
 forty-seven write wire text that nothing in Core hashes, so what is hashed over it is a consumer's
 to trace.
 
-*Downstream, found and not traced.* The .NET program packages hash rendered text at
-`SignedEnvelope.treeHash` and the signed pre-image beside it, at `HandlerWire`'s content address, at
-three sites in `Durable.fs` and at a finding's digest in `ServerEffect.fs`. Those are that
-repository's to list.
+*(f) Downstream: the program packages.* Traced the same way in `fuaran-program-dotnet` and
+`fuaran-program-rs`, at the commits beside this one. Neither package calls `Json.render`,
+`JsonString` or a `StreamConfig`; every document they write goes through one function,
+`ProgramWire.render`, which is `Canonical.write Rendering.CrossHost`. So none of their paths is a (b)
+path, and the three kinds below are (c), (d) and one this repository does not have.
+
+| Path | Hashes | Kind | Held by, and what a move does |
+|---|---|---|---|
+| `HandlerWire.contentAddress` | SHA-256 of the handler document as `ProgramWire.render` writes it | (c) | a signed envelope over a handler registration (`SignedEnvelope.signAddressed`); the signature stops verifying and the signer signs again |
+| `Finding.subject` | SHA-256 of a finding's rendered document, its message included | (c) | a durable journal entry's subject. A resumed run compares the recorded subject with the recomputed one (`Durable.fs`, the divergence check) and refuses the run where they differ. A finding's message is prose and may well hold a line feed |
+| `SignedEnvelope.treeHash` | SHA-256 of `state.Canonical root`, the domain witness's encoder | (d) | the signature. `verify` recomputes the hash and the pre-image and checks the signature over those, so once a domain's encoder moves, every envelope over an affected tree answers `BadSignature`. The record's `version` is the envelope format's; nothing in it names the rendering the tree was hashed under, so a verifier cannot tell an old envelope from a forged one |
+| `Durable.opSubject` | SHA-256 of `state.Stream.Encode op` | (d) | a journal entry's subject, as for a finding: a run journaled before the encoder moves and resumed after is refused at that step |
+| `DerivedView.ofContent`'s key | SHA-256 of the caller's `canonical input` | (d) | a derivation's journal subject (`<view>@<key>`), compared the same way |
+| `Demanded.encode` and `SignedEnvelope.preimage` | nothing is hashed; this is the text a sink SIGNS | its own rule | see below |
+
+*The demanded document is in a dialect of its own, and does not move with Core's.* It is built by
+string concatenation in declaration order, writes `null` for an absent server tier, and escapes
+through a private `Demanded.esc`: short forms for line feed, carriage return and tab, `\u00xx` for
+every other control character. That is `V1`'s spelling, not `Rendering.CrossHost`'s and not
+RFC 8785's (which also shortens U+0008 and U+000C). Every number it writes is an `int`, so no float
+layout reaches it. The Rust crate's `envelope::esc` is a copy held to it byte for byte. Being a
+private copy it moves only if someone edits it, and the signed pre-image moves with it.
+
+*One path decides on bytes without hashing them.* The argument policy's `Ceiling` clause measures
+`UTF8.GetByteCount (ProgramWire.render value)`, and each op's encoded text (`ServerEffect.payloadBytes`;
+`policy::payload_bytes` in Rust, over `render_canonical`). A line feed is six bytes as `\u000a` and
+two as `\n`, so under D<n>.1 the same payload measures smaller and a declared ceiling admits more
+than it did. The ceiling travels in the signed demanded document, so a deployer reading "at most
+64 KB" is reading a number whose unit has changed.
+
+*Not reached.* The durable tier's decode memo (SHA-256 of the raw content a read answered, one
+process long); `ContentDigest.ofBytes` / `ofText` (the bytes an effect wrote, as given);
+`Journal`'s file names (SHA-256 of the run id); a `LogicTreeRef`'s `hash`, which these packages carry
+and validate but do not compute. Journal and control entries are written by `ProgramWire.render` and
+read back by `Json.parse`, as values, so a stored line in the old spelling still reads.
+
+*The Rust crate, and what was not read.* Its hashed paths are `envelope::tree_hash` (the witness's
+`canonical`, kind (d)) and the signed pre-image above. `profile::is_canonical`, the `canonical-bytes`
+recogniser, compares a document against `escape_string` and `format_number` byte by byte, so a
+device accepts exactly one form; its `Rendering` has an order axis and no escape or float axis. All
+three of those functions, and `render_canonical`, are `fuaran-core-rs`'s, which is not checked out
+beside this tree and was not read.
 
 **So `current` does not move until every (b) path names its rule.** Each takes a config, a profile
 or a rendering as the chain does, defaulting to what it writes today, and each gains its route or
@@ -208,9 +246,11 @@ owner likes; `StoredIdentity` is the family it runs on its own data to learn, at
 single id would move.
 
 **D<n>.5 — what a rehash cannot carry.** A signature or an attestation made over the old bytes by
-someone else's key is not re-minted by any verb here; its signer signs again. It keeps verifying under
-the rendering it names, so a signed record names its rendering or its version, and a reader that meets
-one it does not know refuses it. An id that has left the store, in a log or in another system, moves
+someone else's key is not re-minted by any verb here; its signer signs again. For it to keep verifying
+in the meantime, the record has to name the rendering its bytes were written under, and a reader that
+meets one it does not know refuses it. Neither signed record traced in D<n>.4 does that today:
+`attestationSubject` names nothing, and the program packages' signed envelope names the version of
+its own format and not the rendering of the tree it hashes. An id that has left the store, in a log or in another system, moves
 only where the id map is applied to it. Neither is residue of this change: each is a property of
 hashing rendered bytes, met here for the second time.
 
@@ -278,10 +318,14 @@ is that specification's exception to keep or retire. Whether any store must cros
    moved with `current`. They could move again, or give way to versioned names so that "canonical"
    never again changes what it writes.
 5. **Premise 3's tie-break and premise 11's host spellings** are unchecked. D<n>.4's paths are traced
-   within this repository; the compute layer's keys and the program packages' digests are not.
+   in this repository and in the two program repositories; the compute layer's keys and the Rust Core
+   crate's renderer are not.
 6. **For each (c) path of D<n>.4, does the key move or keep the old name?** A grant is an approval; a
    key that moves asks for it again.
-7. **Who else holds bytes?** The downstream stores D120 found were found by counter-example. The same
+7. **Does a `Ceiling` keep its meaning?** Under D<n>.1 the same payload measures fewer bytes. Either
+   the clause is restated over something a spelling cannot change, or every declared ceiling is
+   re-read when the rendering moves.
+8. **Who else holds bytes?** The downstream stores D120 found were found by counter-example. The same
    census is owed here before `current` moves.
 
 ### How the measurements were made
