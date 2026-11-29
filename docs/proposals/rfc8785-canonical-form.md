@@ -137,7 +137,7 @@ What decides a path's fate is which rule its call site NAMES, so the paths are s
 | the linear chain | the `{seq,actor,op}` payload under the stream's config, and the op encoder's text | `OpStream.rehash` from a stream over `V2`'s config to one over `v3`'s |
 | a DAG node id (`Dag.nodeId`, `Dag.firstBreak`) | the actor as the stream's config spells it, and the op encoder's text | `Dag.rehash` / `Dag.rehashLanes`; the answer's `Ids` re-keys heads, checkpoints and attestations |
 | the capture chain | the effect and determinism tags, quoted by the config's `Quote`; the value is the caller's encoder text, embedded as it stands | `EffectCapture.rehashCaptures` |
-| the keyed capture chain | the key, determinism and phase tags, quoted the same way; the value likewise | no verb of its own: `KeyedCapture` has no `rehash`. Its record kind is a `ChainShape`, so `ChainShape.rehash` re-links it, and the phase names that verb or adds one |
+| the keyed capture chain | the key, determinism and phase tags, quoted the same way; the value likewise | none today: `KeyedCapture` has no `rehash`, and its `ChainShape` (`keyedShape`) is private, so a consumer cannot hand it to `ChainShape.rehash` either. The phase adds the verb |
 | a content address | a value's text under the profile the caller names | none needed: a store that keeps naming `v2` keeps its digests |
 
 *(b) The site names the LIVE rule. It moves the moment the live rule does, the caller is not asked,
