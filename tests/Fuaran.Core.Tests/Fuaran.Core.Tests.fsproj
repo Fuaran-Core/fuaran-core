@@ -438,6 +438,10 @@
     <!-- Phase 360 — encoding profiles: the 0.30.0 stores, the frozen V1 renderer and its committed
          vectors, the two-witness rehash and the stored-id family. Appended (append-only). -->
     <Compile Include="EncodingProfileTests.fs" />
+    <!-- D294: every hashed path takes its byte rule from the caller - the site vectors, their planted
+         go-reds, the routes, and the census of live-rule uses under src/. After HashRosterTests.fs, whose
+         definition resolver it reads through. -->
+    <Compile Include="NamedRuleTests.fs" />
     <!-- Phase 368 — Reader held to Decoder.parse refusal for refusal, over the codec refusal
          corpus (reads RefusalVectorTests.fs), the wire benchmark corpora (reads WireBench/Corpus.fs)
          and a generated pool. Appended (append-only). -->

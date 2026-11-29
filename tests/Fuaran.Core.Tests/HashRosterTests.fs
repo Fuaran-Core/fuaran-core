@@ -31,7 +31,7 @@ let private hashFile () =
     Path.Combine(srcDir (), "Fuaran.Core.Text", "Hash.fs")
 
 /// Every `.fs` under `src/`, build residue excluded, repository-relative with `/` separators.
-let private sourceFiles () : (string * string[]) list =
+let internal sourceFiles () : (string * string[]) list =
     Directory.EnumerateFiles(srcDir (), "*.fs", SearchOption.AllDirectories)
     |> Seq.filter (fun f ->
         let rel = f.Replace('\\', '/')
@@ -40,7 +40,7 @@ let private sourceFiles () : (string * string[]) list =
     |> Seq.map (fun f -> f, File.ReadAllLines f)
     |> Seq.toList
 
-let private relOf (file: string) =
+let internal relOf (file: string) =
     Path.GetRelativePath(Snapshots.repoFile "", file).Replace('\\', '/')
 
 // ---------------------------------------------------------------------------
@@ -83,7 +83,7 @@ let private roster () : string list =
 let private indentOf (line: string) = line.Length - line.TrimStart().Length
 
 let private moduleLine =
-    Regex(@"^(\s*)module\s+(?:rec\s+)?([A-Za-z_]\w*)\s*=?\s*$", RegexOptions.Compiled)
+    Regex(@"^(\s*)module\s+(?:internal\s+|private\s+)?(?:rec\s+)?([A-Za-z_]\w*)\s*=?\s*$", RegexOptions.Compiled)
 
 let private letLine =
     Regex(@"^(\s*)let\s+(?:rec\s+|private\s+|internal\s+|inline\s+)*([A-Za-z_]\w*)", RegexOptions.Compiled)
@@ -93,7 +93,7 @@ let private letLine =
 /// prefixed by every enclosing module outward. A module encloses a line only while every non-blank
 /// line between them is indented deeper than the module (Phase 489): a nested module ends where its
 /// parent's members resume, so a call after it belongs to the parent.
-let private enclosingDefinition (lines: string[]) (i: int) : string option =
+let internal enclosingDefinition (lines: string[]) (i: int) : string option =
     let rec modulesOutward (upto: int) (shallowest: int) (acc: (int * string * int) list) =
         // Collect (line, name, indent) of each enclosing module, innermost first. `shallowest` is the
         // least indentation of a non-blank line from the candidate down to line `i`.
@@ -349,4 +349,16 @@ let tests =
               Expect.equal
                   (enclosingDefinition closed 8)
                   (Some "Outer.later")
-                  "a closed nested module encloses nothing after it" ]
+                  "a closed nested module encloses nothing after it"
+
+              // D294 — a module declared `internal` or `private` is a module: the census of live-rule
+              // uses (`NamedRuleTests`) reads through this resolver, and an emitter module is internal.
+              let guarded =
+                  [| "namespace N"
+                     ""
+                     "module internal Emit ="
+                     ""
+                     "    let text (v: JVal) : string ="
+                     "        Json.render v" |]
+
+              Expect.equal (enclosingDefinition guarded 5) (Some "Emit.text") "an internal module's member" ]
