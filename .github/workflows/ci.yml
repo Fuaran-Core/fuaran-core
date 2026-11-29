@@ -155,12 +155,23 @@ jobs:
         shell: pwsh
         run: ./proofs/check.ps1 -Runs 3 -SkipOracleHost
       # Phase 723 — the one suite test that needs the prover: the hostile F* model and proofs, checked
-      # by the release the leg above resolved. `verify` has no prover, so there it skips.
+      # by the release the leg above resolved. `verify` has no prover, so there it skips. A filter that
+      # matches nothing, or a test that skips, exits 0, so the step also holds Expecto's summary to
+      # exactly one test run and passed.
       - name: The hostile F* model and proofs, under the pinned prover
         shell: pwsh
         env:
           FSTAR_HOME: ${{ github.workspace }}/proofs/.fstar/fstar
-        run: dotnet run --project tests/Fuaran.Core.Tests -- --filter-test-case "the hostile F* model and proofs verify where FSTAR_HOME names the prover"
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'hostile-fstar.log'
+          dotnet run --project tests/Fuaran.Core.Tests -- --filter-test-case "the hostile F* model and proofs verify where FSTAR_HOME names the prover" 2>&1 | Tee-Object -FilePath $log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) { exit $code }
+          $said = (Get-Content -Raw $log) -replace "`e\[[0-9;?]*[A-Za-z]", ''
+          if ($said -notmatch 'EXPECTO! 1 tests run in [^\r\n]* 1 passed, 0 ignored, 0 failed, 0 errored') {
+            Write-Host '==== the hostile F* step ran no test, or did not pass exactly one: see the summary above' -ForegroundColor Red
+            exit 1
+          }
 
   # Phase 482 — the oracle protocol driven from OUTSIDE .NET. The suite's `Oracle CLI` family holds
   # the CLI process to the oracle called in-process; this holds the protocol to a caller that shares
