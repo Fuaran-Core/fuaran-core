@@ -457,8 +457,29 @@ let declareErrorsTests =
 /// that would be live code if the break reached the output raw.
 let private payload = "q\"\n__INJECTED__();"
 
+/// Whether the first `__INJECTED__` on `line` stands inside a string literal, reading the line
+/// from its start, where no literal is open: a `"` or `'` opens a literal, a backslash escapes the
+/// character after it, and the delimiter that opened the literal closes it. A payload quote the
+/// escaper left bare closes its literal, so the text after it reads as source.
+let private insideLiteral (line: string) : bool =
+    let at = line.IndexOf "__INJECTED__"
+    let mutable quote: char option = None
+    let mutable i = 0
+
+    while i < at do
+        match quote, line[i] with
+        | Some _, '\\' -> i <- i + 1
+        | Some q, c when c = q -> quote <- None
+        | None, ('"' | '\'' as c) -> quote <- Some c
+        | _ -> ()
+
+        i <- i + 1
+
+    quote.IsSome
+
 /// No artefact line may carry the payload's second line as source — only inside a comment
-/// line, or escaped inside a literal on a line that also carries the escaped break.
+/// line, or escaped inside a literal on a line that also carries the escaped break. The literal
+/// must be open where `__INJECTED__` stands, so the payload's quote closed nothing.
 let private expectNoInjection (what: string) (emitted: string) =
     Expect.isFalse (emitted.Contains payload) (what + ": the payload never appears verbatim")
 
@@ -467,7 +488,9 @@ let private expectNoInjection (what: string) (emitted: string) =
 
         if t.Contains "__INJECTED__" then
             Expect.isTrue
-                (t.StartsWith "//" || t.StartsWith "(*" || line.Contains "\\n__INJECTED__")
+                (t.StartsWith "//"
+                 || t.StartsWith "(*"
+                 || (line.Contains "\\n__INJECTED__" && insideLiteral line))
                 (sprintf "%s: the payload reached source as code: %s" what line)
 
 /// A vocabulary built IN CODE — no loader sees it, so only the escaper stands between its
@@ -599,8 +622,10 @@ let sourceLitTests =
               // F* source: the enum case's wire string in the encoder, the condition's literal in the
               // constructor's refinement, and the default in the decoder and the proof script.
               Expect.isEmpty (Declare.errors admittedHostile) "the declaration check admits the vocabulary"
-              let lit = SourceLit.fstarString payload
-              let tLit = SourceLit.fstarString ("t" + payload)
+              // The escaped forms are spelt out by hand, never computed by the escaper under test:
+              // the F* text of `q"`, an escaped break, then the payload's second line.
+              let lit = "\"q\\\"\\n__INJECTED__();\""
+              let tLit = "\"tq\\\"\\n__INJECTED__();\""
 
               let sites =
                   dict
