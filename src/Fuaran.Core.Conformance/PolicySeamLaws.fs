@@ -1309,8 +1309,15 @@ module internal PolicySeamLaws =
     ///    settlement, and the result still fails verification (built, every iteration);
     ///  - **the seam replays exactly** — a `network` capability dispatched through
     ///    `CapabilityRegistry.dispatchCaptured` replays through `dispatchReplayed` with the recorded
-    ///    answer even when the live body would now answer otherwise, and an invocation the policy
-    ///    refused journals nothing.
+    ///    answer even when the live body would now answer otherwise, the journal it wrote verifies
+    ///    under the config it was handed, and an invocation the policy refused journals nothing;
+    ///  - **a journal crosses between two configs** (D294) — `KeyedCapture.rehashKeyedCaptures` to the
+    ///    other config verifies there and not under the source, carries every field but the link,
+    ///    moves every hash (each key holds a line feed, which the two configs spell differently),
+    ///    comes back as the source, and refuses a journal named under the wrong config.
+    ///
+    /// Each iteration chains its journal under one of the two configs in turn, so every law is held
+    /// under both: a verb that fixed one config would fail on the other's iterations.
     let keyedCaptureLaws (runner: LawKit.Runner) (iterations: int) : LawResult list =
         let verifies =
             LawKit.LawCell "a recorded keyed journal verifies: chain intact and phases paired"
@@ -1333,7 +1340,13 @@ module internal PolicySeamLaws =
             LawKit.LawCell
                 "a network capability replays exactly through dispatchReplayed, and a policy refusal journals nothing"
 
+        let rehashes =
+            LawKit.LawCell
+                "a keyed journal rehashes between two configs: the result verifies under the target and not the source, every field but the link is carried, the rehash back is the source, and a mislabelled source is refused"
+
         let hashFn = OpStream.defaultHash
+        let canonical = StreamConfig.canonical
+        let legacy = StreamConfig.legacyEscape
         let enc (v: int) = string v
 
         let dec (s: string) =
@@ -1356,12 +1369,18 @@ module internal PolicySeamLaws =
                 Server
                 (Returns.Value AnyString)
 
-        LawKit.run (runner.Fork 3182) iterations (fun rng _ at ->
+        LawKit.run (runner.Fork 3182) iterations (fun rng i at ->
             let n = 1 + rng.IntBelow 6
+
+            // The config the journal is chained under: each in turn (D294), so every law below is held
+            // under both. `other` is the one a rehash crosses to.
+            let cfg, other = if i % 2 = 0 then canonical, legacy else legacy, canonical
 
             let calls =
                 [ for i in 0 .. n - 1 ->
-                      let key = "k" + string (rng.IntBelow 3)
+                      // a line feed in every key: the two configs spell it differently, so a journal
+                      // chained under one is a different chain under the other
+                      let key = "k\n" + string (rng.IntBelow 3)
 
                       let outcome =
                           match rng.IntBelow 4 with
@@ -1376,22 +1395,42 @@ module internal PolicySeamLaws =
                 |> List.fold
                     (fun (j, ts) (key, outcome) ->
                         let captured =
-                            KeyedCapture.captureEffectKeyed
-                                StreamConfig.canonical
-                                hashFn
-                                enc
-                                "network"
-                                key
-                                (fun () -> outcome)
-                                j
+                            KeyedCapture.captureEffectKeyed cfg hashFn enc "network" key (fun () -> outcome) j
 
                         captured.Journal, ts @ [ key, captured.Occurrence, outcome ])
                     ([], [])
 
             verifies.Check(
-                KeyedCapture.verifyKeyedCaptures StreamConfig.canonical hashFn journal,
+                KeyedCapture.verifyKeyedCaptures cfg hashFn journal,
                 fun () -> at (sprintf "a recorded journal of %d calls does not verify" n)
             )
+
+            // the route between two configs (D294): there, verified, and back
+            let hashes (j: KeyedCapture list) = j |> List.map (fun c -> c.Hash)
+
+            let unlinked (j: KeyedCapture list) =
+                j |> List.map (fun c -> { c with PrevHash = ""; Hash = "" })
+
+            match KeyedCapture.rehashKeyedCaptures cfg other hashFn journal with
+            | Error b ->
+                rehashes.Check(false, fun () -> at (sprintf "the rehash refused a journal that verifies: %A" b))
+            | Ok migrated ->
+                rehashes.Check(
+                    KeyedCapture.verifyKeyedCaptures other hashFn migrated
+                    && unlinked migrated = unlinked journal
+                    && List.forall2 (<>) (hashes journal) (hashes migrated)
+                    && not (KeyedCapture.verifyKeyedCaptures other hashFn journal)
+                    && KeyedCapture.rehashKeyedCaptures other cfg hashFn migrated = Ok journal
+                    && Result.isError (KeyedCapture.rehashKeyedCaptures other cfg hashFn journal),
+                    fun () ->
+                        at (
+                            sprintf
+                                "a journal of %d calls did not cross and come back: %A became %A"
+                                n
+                                (hashes journal)
+                                (hashes migrated)
+                        )
+                )
 
             // shuffle across keys, keeping each key's own order
             let order =
@@ -1431,7 +1470,7 @@ module internal PolicySeamLaws =
             let twice =
                 match tickets |> List.tryFind (fun (_, _, o) -> Option.isSome o) with
                 | Some(k, occ, _) ->
-                    KeyedCapture.settleEffectKeyed StreamConfig.canonical hashFn enc k occ (Ok 1) journal = Error(
+                    KeyedCapture.settleEffectKeyed cfg hashFn enc k occ (Ok 1) journal = Error(
                         KeyedCaptureFault.AlreadySettled(k, occ)
                     )
                 | None -> true
@@ -1440,7 +1479,7 @@ module internal PolicySeamLaws =
                 missing = Error(KeyedCaptureFault.NoCapture "absent")
                 && past = Error(KeyedCaptureFault.Exhausted(firstKey, recorded))
                 && twice
-                && KeyedCapture.settleEffectKeyed StreamConfig.canonical hashFn enc "absent" 0 (Ok 1) journal = Error(
+                && KeyedCapture.settleEffectKeyed cfg hashFn enc "absent" 0 (Ok 1) journal = Error(
                     KeyedCaptureFault.NotAttempted("absent", 0)
                 ),
                 fun () -> at (sprintf "a miss was not refused over %A" calls)
@@ -1459,10 +1498,9 @@ module internal PolicySeamLaws =
                 journal |> List.exists (fun c -> c.Phase = CapturePhase.Completed)
 
             tamper.Check(
-                (not anyCompleted
-                 || not (KeyedCapture.verifyKeyedCaptures StreamConfig.canonical hashFn changed))
+                (not anyCompleted || not (KeyedCapture.verifyKeyedCaptures cfg hashFn changed))
                 && (List.length journal < 2
-                    || not (KeyedCapture.verifyKeyedCaptures StreamConfig.canonical hashFn (List.tail journal))),
+                    || not (KeyedCapture.verifyKeyedCaptures cfg hashFn (List.tail journal))),
                 fun () -> at "a tampered keyed journal verified"
             )
 
@@ -1472,31 +1510,17 @@ module internal PolicySeamLaws =
             let orphanKey = "orphan"
 
             let orphaned =
-                (KeyedCapture.captureEffectKeyed
-                    StreamConfig.canonical
-                    hashFn
-                    enc
-                    "network"
-                    orphanKey
-                    (fun () -> Some(Ok 1))
-                    journal)
+                (KeyedCapture.captureEffectKeyed cfg hashFn enc "network" orphanKey (fun () -> Some(Ok 1)) journal)
                     .Journal
                 |> List.filter (fun c -> not (c.Key = orphanKey && c.Phase = CapturePhase.Attempted))
 
             let again =
-                KeyedCapture.captureEffectKeyed
-                    StreamConfig.canonical
-                    hashFn
-                    enc
-                    "network"
-                    orphanKey
-                    (fun () -> Some(Ok 2))
-                    orphaned
+                KeyedCapture.captureEffectKeyed cfg hashFn enc "network" orphanKey (fun () -> Some(Ok 2)) orphaned
 
             total.Check(
                 again.Answer = Some(Ok 2)
                 && List.length again.Journal = List.length orphaned + 2
-                && not (KeyedCapture.verifyKeyedCaptures StreamConfig.canonical hashFn again.Journal),
+                && not (KeyedCapture.verifyKeyedCaptures cfg hashFn again.Journal),
                 fun () -> at (sprintf "capture over an orphaned settlement answered %A" again.Answer)
             )
 
@@ -1510,6 +1534,7 @@ module internal PolicySeamLaws =
 
             let live =
                 CapabilityRegistry.dispatchCaptured
+                    cfg
                     hashFn
                     enc
                     reg
@@ -1540,6 +1565,7 @@ module internal PolicySeamLaws =
 
             let refused =
                 CapabilityRegistry.dispatchCaptured
+                    cfg
                     hashFn
                     enc
                     denying
@@ -1553,8 +1579,9 @@ module internal PolicySeamLaws =
             seam.Check(
                 live.Outcome = Ok(Ready recordedN)
                 && replay.Outcome = Ok(Ready recordedN)
+                && KeyedCapture.verifyKeyedCaptures cfg hashFn live.Journal
                 && List.isEmpty refused.Journal,
                 fun () -> at (sprintf "the seam did not replay exactly: %A" replay)
             ))
 
-        LawKit.results [ verifies; byKey; refuses; tamper; total; seam ]
+        LawKit.results [ verifies; byKey; refuses; tamper; total; seam; rehashes ]

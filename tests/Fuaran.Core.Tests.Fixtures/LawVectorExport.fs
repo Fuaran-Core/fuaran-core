@@ -601,7 +601,7 @@ module LawVectorExport =
 
         let private read (id: string) (arguments: string) : Vector =
             let expected =
-                match CapabilityCodec.decodeArgs capability arguments with
+                match CapabilityCodec.decodeArgs Rendering.V2 capability arguments with
                 | Ok args ->
                     [ "verdict", jstr "accept"
                       "args", jarr (args |> List.map (fun (n, v) -> jobj [ "name", jstr n; "value", jstr v ])) ]

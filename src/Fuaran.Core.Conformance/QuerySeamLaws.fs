@@ -496,6 +496,7 @@ module internal QuerySeamLaws =
                         (fun (acc, j) t ->
                             let captured =
                                 QueryRegistry.dispatchPageCapturedWith
+                                    StreamConfig.canonical
                                     hashFn
                                     encodeV
                                     reg
@@ -537,6 +538,7 @@ module internal QuerySeamLaws =
 
                 let unpagedCapture =
                     QueryRegistry.dispatchCapturedWith
+                        StreamConfig.canonical
                         hashFn
                         encodeV
                         reg
@@ -695,7 +697,17 @@ module internal QuerySeamLaws =
                             Error(ResolveFault.OrderUnsupported orderColumn))
 
                     let captureP =
-                        QueryRegistry.dispatchCapturedWith hashFn encodeV regS () None qS.Id goodArgs unhonoured []
+                        QueryRegistry.dispatchCapturedWith
+                            StreamConfig.canonical
+                            hashFn
+                            encodeV
+                            regS
+                            ()
+                            None
+                            qS.Id
+                            goodArgs
+                            unhonoured
+                            []
 
                     let capturedP = captureP.Outcome
 

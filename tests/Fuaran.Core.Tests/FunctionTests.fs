@@ -1439,7 +1439,8 @@ let memoTests =
               let baseEntry = packBaseEntry ()
               let reg = packBaseReg ()
               // a pack that binds h0 — distributing a partially-applied (curried) artifact-function
-              let pf = ContentPack.pack "house-style" (Set.ofList [ "h0" ]) baseEntry
+              let pf =
+                  ContentPack.pack EncodingProfile.V2 "house-style" (Set.ofList [ "h0" ]) baseEntry
 
               let manifest =
                   { PackId = "legal-pack"
@@ -1475,7 +1476,7 @@ let memoTests =
           <| fun _ ->
               let baseEntry = packBaseEntry ()
               let reg = packBaseReg ()
-              let pf = ContentPack.pack "p" (Set.ofList [ "h0" ]) baseEntry
+              let pf = ContentPack.pack EncodingProfile.V2 "p" (Set.ofList [ "h0" ]) baseEntry
 
               let stale =
                   { pf with
@@ -1491,7 +1492,7 @@ let memoTests =
               | Error(SignatureVersionMismatch("pk", "doc-fn", "v-old", actual)) ->
                   Expect.equal
                       actual
-                      (ContentPack.signatureFingerprint packBaseSig)
+                      (ContentPack.signatureFingerprint EncodingProfile.V2 packBaseSig)
                       "actual = the registry's live fingerprint"
               | other -> failtestf "expected SignatureVersionMismatch, got %A" other
 
@@ -1503,7 +1504,8 @@ let memoTests =
                   { NewId = "g"
                     BaseId = "ghost"
                     BaseSignatureVersion = "x"
-                    BoundNames = Set.empty }
+                    BoundNames = Set.empty
+                    BaseSignatureProfile = EncodingProfile.V2 }
 
               let manifest =
                   { PackId = "pk"
@@ -1521,7 +1523,8 @@ let memoTests =
               let baseEntry = packBaseEntry ()
               let reg = packBaseReg ()
               // a packed function whose NewId collides with the already-registered base id
-              let dup = ContentPack.pack "doc-fn" (Set.ofList [ "h0" ]) baseEntry
+              let dup =
+                  ContentPack.pack EncodingProfile.V2 "doc-fn" (Set.ofList [ "h0" ]) baseEntry
 
               let manifest =
                   { PackId = "pk"
@@ -1547,7 +1550,8 @@ let memoTests =
                       [ { NewId = "swing-feel"
                           BaseId = "groove"
                           BaseSignatureVersion = "abc123"
-                          BoundNames = Set.ofList [ "style" ] } ] }
+                          BoundNames = Set.ofList [ "style" ]
+                          BaseSignatureProfile = EncodingProfile.V2 } ] }
 
               Expect.equal manifest.Functions.Length 1 "a content pack is just typed partial-application declarations"
               Expect.equal manifest.Domain "music" "carries only metadata — domain tag, ids, hole names, version" ]
@@ -1774,7 +1778,8 @@ let convergenceTests =
 
           testCase "a pack binding a name that is not a bindable hole is refused UnknownBoundName"
           <| fun _ ->
-              let pf = ContentPack.pack "doc-fn.typo" (Set.ofList [ "h9" ]) (packBaseEntry ())
+              let pf =
+                  ContentPack.pack EncodingProfile.V2 "doc-fn.typo" (Set.ofList [ "h9" ]) (packBaseEntry ())
 
               let manifest =
                   { PackId = "p"
@@ -2736,6 +2741,7 @@ let seamBaselineTests528 =
 
               let dispatch n body journal =
                   (CapabilityRegistry.dispatchCaptured
+                      StreamConfig.canonical
                       OpStream.defaultHash
                       enc
                       netReg528

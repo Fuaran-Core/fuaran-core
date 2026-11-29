@@ -318,7 +318,13 @@ module QueryRegistry =
     /// invocation answers. A refusal before the resolver journals nothing; a deterministic query
     /// journals nothing. The `Outcome` is exactly `dispatch`'s; a `CapturedDispatch` since Phase 391
     /// (a positional triple before `0.37.0`).
+    ///
+    /// Each record is chained under `cfg` and `hashFn`: the config the journal was begun under, which
+    /// every captured dispatch, `settleCaptured` and `KeyedCapture.verifyKeyedCaptures` over it name too
+    /// (D294). `StreamConfig.canonical` was fixed here before, and under it the records are unchanged; a
+    /// journal crosses between two configs by `KeyedCapture.rehashKeyedCaptures`.
     let dispatchCaptured
+        (cfg: StreamConfig)
         (hashFn: HashFn)
         (encode: QueryResult -> string)
         (r: QueryRegistry<'Ctx>)
@@ -330,6 +336,7 @@ module QueryRegistry =
         (journal: KeyedCapture list)
         : CapturedDispatch<QueryResult, QueryError> =
         Seam.dispatchCaptured
+            cfg
             hashFn
             encode
             unpaged
@@ -345,6 +352,7 @@ module QueryRegistry =
     /// non-deterministic query has its own capture and replays from it. A page's capture left open is
     /// settled with `settleCaptured` under the same page token, as `dispatchCaptured` says.
     let dispatchPageCaptured
+        (cfg: StreamConfig)
         (hashFn: HashFn)
         (encode: QueryResult -> string)
         (r: QueryRegistry<'Ctx>)
@@ -357,6 +365,7 @@ module QueryRegistry =
         (journal: KeyedCapture list)
         : CapturedDispatch<QueryResult, QueryError> =
         Seam.dispatchCaptured
+            cfg
             hashFn
             encode
             (paged pageToken)
@@ -375,6 +384,7 @@ module QueryRegistry =
     /// capture left open is settled with `settleCaptured`, a fault in the typed resolver's words, as
     /// `dispatchCaptured` says.
     let dispatchCapturedWith
+        (cfg: StreamConfig)
         (hashFn: HashFn)
         (encode: QueryResult -> string)
         (r: QueryRegistry<'Ctx>)
@@ -386,6 +396,7 @@ module QueryRegistry =
         (journal: KeyedCapture list)
         : CapturedDispatch<QueryResult, QueryError> =
         Seam.dispatchCaptured
+            cfg
             hashFn
             encode
             unpaged
@@ -402,6 +413,7 @@ module QueryRegistry =
     /// captured under that page's key. The result is exactly `dispatchPageWith`'s. A page's capture left
     /// open is settled with `settleCaptured` under the same page token, as `dispatchCaptured` says.
     let dispatchPageCapturedWith
+        (cfg: StreamConfig)
         (hashFn: HashFn)
         (encode: QueryResult -> string)
         (r: QueryRegistry<'Ctx>)
@@ -414,6 +426,7 @@ module QueryRegistry =
         (journal: KeyedCapture list)
         : CapturedDispatch<QueryResult, QueryError> =
         Seam.dispatchCaptured
+            cfg
             hashFn
             encode
             (paged pageToken)
@@ -450,7 +463,12 @@ module QueryRegistry =
     /// occurrence with no attempt and `AlreadySettled` for one already settled. Everything that reads the
     /// ticket is in this verb. `KeyedCapture.settleEffectKeyed` used directly on a query's ticket runs no
     /// step: what it journals is under the result writers' contract (`QueryCodec.encodeResult`).
+    ///
+    /// The settlement is chained under `cfg` and `hashFn`, which must be the config and hash the journal's
+    /// attempt was captured under (D294): a settlement chained under another config is a record the
+    /// journal's own `KeyedCapture.verifyKeyedCaptures` refuses as a hash mismatch.
     let settleCaptured
+        (cfg: StreamConfig)
         (hashFn: HashFn)
         (encode: QueryResult -> string)
         (query: AdmittedQuery)
@@ -491,7 +509,7 @@ module QueryRegistry =
                       Ticket = Some ticket
                       Journal = journal }
             | Some s ->
-                KeyedCapture.settleEffectKeyed StreamConfig.canonical hashFn encode key occurrence s journal
+                KeyedCapture.settleEffectKeyed cfg hashFn encode key occurrence s journal
                 |> Result.map (fun j ->
                     { Outcome = outcome
                       Ticket = Some ticket

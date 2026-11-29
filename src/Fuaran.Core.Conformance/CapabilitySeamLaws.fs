@@ -759,7 +759,7 @@ module internal CapabilitySeamLaws =
             match SchemaReading.admits schema object with
             | Error unread -> argumentObjects.Fail(at ("the schema reading cannot interpret " + unread))
             | Ok admitted ->
-                let read = CapabilityCodec.decodeArgsJson cap object
+                let read = CapabilityCodec.decodeArgsJson Rendering.V2 cap object
 
                 let readIt =
                     match read with

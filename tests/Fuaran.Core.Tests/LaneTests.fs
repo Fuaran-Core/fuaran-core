@@ -849,37 +849,66 @@ let tests =
                     let alice = Human "alice"
 
                     let att =
-                        match Dag.attestHead recordingSink h alice dag m with
+                        match Dag.attestHead recordingSink StreamConfig.canonical h alice dag m with
                         | Ok(Some a) -> a
                         | other -> failtestf "expected an attestation, got %A" other
 
-                    Expect.equal att.Head (Attestation.attestationSubject h alice m) "the party-bound subject"
-                    Expect.isTrue (Dag.verifyAttestation recordingSink h alice att dag m) "verifies"
-                    Expect.isFalse (Dag.verifyAttestation recordingSink h (Human "bob") att dag m) "not as bob"
-                    Expect.isFalse (Dag.verifyAttestation recordingSink h alice att dag b) "not for another node"
+                    Expect.equal
+                        att.Head
+                        (Attestation.attestationSubject StreamConfig.canonical h alice m)
+                        "the party-bound subject"
+
+                    Expect.isTrue
+                        (Dag.verifyAttestation recordingSink StreamConfig.canonical h alice att dag m)
+                        "verifies"
+
+                    Expect.isFalse
+                        (Dag.verifyAttestation recordingSink StreamConfig.canonical h (Human "bob") att dag m)
+                        "not as bob"
+
+                    Expect.isFalse
+                        (Dag.verifyAttestation recordingSink StreamConfig.canonical h alice att dag b)
+                        "not for another node"
 
                     Expect.equal
-                        (Dag.attestHead recordingSink h alice dag "zz")
+                        (Dag.attestHead recordingSink StreamConfig.canonical h alice dag "zz")
                         (Error(Dag.DagAttestFault.UnknownNode "zz"))
                         "an unknown node"
 
-                    Expect.equal (Dag.attestHead Attestation.noAttestation h alice dag m) (Ok None) "the no-op sink"
+                    Expect.equal
+                        (Dag.attestHead Attestation.noAttestation StreamConfig.canonical h alice dag m)
+                        (Ok None)
+                        "the no-op sink"
 
                     let records =
                         [ Inc 1; Inc 2 ]
                         |> List.fold (fun st op -> OpStream.append (OpStream.canonical h sw) x op 0 st |> ok |> snd) []
 
                     let linear =
-                        Attestation.attestHeadAs recordingSink StreamConfig.canonical h alice records
+                        Attestation.attestHeadAs
+                            recordingSink
+                            StreamConfig.canonical
+                            StreamConfig.canonical
+                            h
+                            alice
+                            records
                         |> Option.get
 
                     Expect.isTrue
-                        (Attestation.verifyAttestationAs recordingSink StreamConfig.canonical h alice linear records)
+                        (Attestation.verifyAttestationAs
+                            recordingSink
+                            StreamConfig.canonical
+                            StreamConfig.canonical
+                            h
+                            alice
+                            linear
+                            records)
                         "linear"
 
                     Expect.isFalse
                         (Attestation.verifyAttestationAs
                             recordingSink
+                            StreamConfig.canonical
                             StreamConfig.canonical
                             h
                             (Human "bob")

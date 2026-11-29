@@ -369,10 +369,22 @@ let tests =
               let enc = QueryCodec.encodeResult
 
               let c1 =
-                  QueryRegistry.dispatchPageCaptured hashFn enc reg () None "feed" [] None (fun _ _ -> Ready(page 1)) []
+                  QueryRegistry.dispatchPageCaptured
+                      StreamConfig.canonical
+                      hashFn
+                      enc
+                      reg
+                      ()
+                      None
+                      "feed"
+                      []
+                      None
+                      (fun _ _ -> Ready(page 1))
+                      []
 
               let c2 =
                   QueryRegistry.dispatchPageCaptured
+                      StreamConfig.canonical
                       hashFn
                       enc
                       reg

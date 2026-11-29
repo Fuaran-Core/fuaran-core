@@ -514,7 +514,7 @@ let tests =
 
 // ---- Phase 81: attributed-stream lift ----
 
-let private liftedSw = Attributed.liftWitness sw
+let private liftedSw = Attributed.liftWitness StreamConfig.canonical sw
 
 let private attr actor session turn at op : Attributed<CounterOp> =
     { Actor = actor
@@ -537,7 +537,7 @@ let attributedTests =
         "OpStream.Attributed"
         [ testCase "the envelope encodes to the exact camelCase golden bytes (attributed corpus fixture)"
           <| fun _ ->
-              let enc = Attributed.encodeEnvelope encodeOp
+              let enc = Attributed.encodeEnvelope StreamConfig.canonical encodeOp
 
               Expect.equal
                   (enc (attr "alice" "s1" (Some 2) "2026-01-01" (Inc 5)))
@@ -553,13 +553,14 @@ let attributedTests =
           <| fun _ ->
               // the op sub-span inside the envelope is byte-identical to the bare witness encoding, so a
               // lift changes nothing about how the inner (unattributed) op serialises — the #77 additive proof.
-              let enc = Attributed.encodeEnvelope encodeOp (attr "a" "s" (Some 1) "t" (Inc 7))
+              let enc =
+                  Attributed.encodeEnvelope StreamConfig.canonical encodeOp (attr "a" "s" (Some 1) "t" (Inc 7))
 
               Expect.stringContains enc (encodeOp (Inc 7)) "the inner op is embedded verbatim"
 
           testCase "encodeEnvelope / decodeEnvelope round-trip (both turn variants)"
           <| fun _ ->
-              let enc = Attributed.encodeEnvelope encodeOp
+              let enc = Attributed.encodeEnvelope StreamConfig.canonical encodeOp
               let dec = Attributed.decodeEnvelope decode
 
               for a in [ attr "alice" "s1" (Some 2) "at-1" (Inc 5); attr "bob" "s2" None "" (Dec 3) ] do

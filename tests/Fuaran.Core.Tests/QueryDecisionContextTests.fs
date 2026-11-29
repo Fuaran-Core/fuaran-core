@@ -363,6 +363,7 @@ let tests =
                                     Ok(Ready rows))
                                 "dispatchCaptured",
                                 (QueryRegistry.dispatchCaptured
+                                    StreamConfig.canonical
                                     OpStream.defaultHash
                                     (fun _ -> "rows")
                                     registry

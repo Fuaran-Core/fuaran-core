@@ -580,7 +580,7 @@ module Families =
           Unconditional
               "each iteration records a drawn session, replays it shuffled across keys, tampers with it and dispatches through the seam",
           built "NoCapture, Exhausted, NotAttempted and a policy refusal at the seam are built each iteration",
-          "KeyedCapture.beginEffectKeyed KeyedCapture.settleEffectKeyed KeyedCapture.captureEffectKeyed KeyedCapture.replayEffectKeyed KeyedCapture.firstKeyedCaptureBreak KeyedCapture.verifyKeyedCaptures CapabilityRegistry.dispatchCaptured CapabilityRegistry.dispatchReplayed QueryRegistry.dispatchCaptured QueryRegistry.dispatchPageCaptured QueryRegistry.dispatchReplayed"
+          "KeyedCapture.beginEffectKeyed KeyedCapture.settleEffectKeyed KeyedCapture.captureEffectKeyed KeyedCapture.replayEffectKeyed KeyedCapture.firstKeyedCaptureBreak KeyedCapture.verifyKeyedCaptures KeyedCapture.rehashKeyedCaptures CapabilityRegistry.dispatchCaptured CapabilityRegistry.dispatchReplayed QueryRegistry.dispatchCaptured QueryRegistry.dispatchPageCaptured QueryRegistry.dispatchReplayed"
           ("Conformance.packLoadingLaws", [], seam, []),
           Unconditional "each iteration loads a pack and refuses a stale pin and an unknown base",
           built "a stale-version pack and an unknown base are built",
@@ -690,6 +690,12 @@ module Families =
           none
               "reads a stored capture log; a rehash refusal is a red law about that store, not a sampled refused outcome",
           "EffectCapture.firstCaptureBreak EffectCapture.rehashCaptures"
+          ("StoredIdentity.keyedCaptureLaws", [], seam, []),
+          Unconditional
+              "the consumer's own stored keyed capture journal, walked whole: every hash is recomputed and round-trips, so there is no sample that could miss one",
+          none
+              "reads a stored keyed capture journal; a rehash refusal is a red law about that store, not a sampled refused outcome",
+          "KeyedCapture.firstKeyedCaptureBreak KeyedCapture.rehashKeyedCaptures"
           ("WireNullTolerance.laws", [], seam, []),
           Unconditional
               "a fixed vector corpus: every run evaluates every vector under both read policies, so there is no sample that could miss one",

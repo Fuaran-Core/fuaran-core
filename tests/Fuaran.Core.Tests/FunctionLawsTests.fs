@@ -414,6 +414,7 @@ let argumentObjectTests =
           <| fun _ ->
               let read =
                   CapabilityCodec.decodeArgs
+                      Rendering.V2
                       argsCap
                       """{"title":"x","order":{"b":1,"a":2},"count":5,"ratio":0.50,"colour":"red","body":{"kind":"para"}}"""
 
@@ -441,19 +442,24 @@ let argumentObjectTests =
           testCase "a number the schema calls an integer is read as one, and a fractional one is refused"
           <| fun _ ->
               Expect.equal
-                  (CapabilityCodec.decodeArgsJson argsCap (JObj [ "count", JFloat 5.0; "title", JStr "x" ]))
+                  (CapabilityCodec.decodeArgsJson Rendering.V2 argsCap (JObj [ "count", JFloat 5.0; "title", JStr "x" ]))
                   (Ok [ "count", "5"; "title", "x" ])
                   "an integral number is the integer"
 
               Expect.equal
-                  (refusals (CapabilityCodec.decodeArgsJson argsCap (JObj [ "count", JFloat 5.5; "title", JStr "x" ])))
+                  (refusals (
+                      CapabilityCodec.decodeArgsJson
+                          Rendering.V2
+                          argsCap
+                          (JObj [ "count", JFloat 5.5; "title", JStr "x" ])
+                  ))
                   [ DecodeCode.WrongKind, "$[\"count\"]" ]
                   "a fractional number is no integer"
 
           testCase "every refusal of the reader, each at the member it is about"
           <| fun _ ->
               let one (el: JVal) =
-                  refusals (CapabilityCodec.decodeArgsJson argsCap el)
+                  refusals (CapabilityCodec.decodeArgsJson Rendering.V2 argsCap el)
 
               let base' = [ "count", JInt 1; "title", JStr "x" ]
 
@@ -500,12 +506,14 @@ let argumentObjectTests =
               Expect.equal (one (JArr [])) [ DecodeCode.WrongKind, "$" ] "no object"
 
               Expect.equal
-                  (refusals (CapabilityCodec.decodeArgs argsCap "{\"count\":"))
+                  (refusals (CapabilityCodec.decodeArgs Rendering.V2 argsCap "{\"count\":"))
                   [ DecodeCode.InvalidJson, "$" ]
                   "text that is not JSON"
 
               let e =
-                  match CapabilityCodec.decodeArgsJson argsCap (JObj [ "count", JInt 11; "title", JStr "x" ]) with
+                  match
+                      CapabilityCodec.decodeArgsJson Rendering.V2 argsCap (JObj [ "count", JInt 11; "title", JStr "x" ])
+                  with
                   | Error [ e ] -> e
                   | other -> failtestf "expected one refusal, got %A" other
 
@@ -516,6 +524,7 @@ let argumentObjectTests =
               Expect.equal
                   (refusals (
                       CapabilityCodec.decodeArgsJson
+                          Rendering.V2
                           argsCap
                           (JObj [ "ratio", JStr "half"; "zz", JInt 0; "count", JInt 99; "zz", JInt 1 ])
                   ))

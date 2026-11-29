@@ -788,6 +788,12 @@ module internal RegistrySeamLaws =
     ///    change-detection, not a hand-incremented counter a host can forget to bump.
     ///  - **unload undoes load** (Phase 316) — `ContentPack.unload m` over the registry `load m reg`
     ///    returned gives back `reg`, and a second unload is refused `PackNotLoaded` by name.
+    ///  - **a pin is read under the profile it names** (D294) — over a base whose signature holds a
+    ///    line feed, which the profiles spell differently, the pin taken under each profile loads; the
+    ///    same pin relabelled as the other profile is refused `SignatureVersionMismatch`; and the two
+    ///    profiles' fingerprints differ. A fingerprint that followed the live rendering, whatever
+    ///    profile it was handed, fails all three. Every other law's pack is pinned under a profile
+    ///    drawn by the iteration, so each is held under every profile.
     let packLoadingLaws (runner: LawKit.Runner) (iterations: int) : LawResult list =
         let roundTrip =
             LawKit.LawCell "a content pack loads and each curried function is findable under its narrowed signature"
@@ -806,7 +812,13 @@ module internal RegistrySeamLaws =
             LawKit.LawCell
                 "unload undoes load (the registry the pack loaded into comes back), and unloading a pack not loaded is refused PackNotLoaded"
 
+        let profileNamed =
+            LawKit.LawCell
+                "a pin loads under the encoding profile it names and is refused under another (D294: the fingerprint is its caller's profile's, never the live rendering's)"
+
         LawKit.run runner iterations (fun rng i at ->
+            // The profile every pack of this iteration is pinned under: each in turn.
+            let profile = List.item (i % List.length EncodingProfile.all) EncodingProfile.all
             let lo = rng.IntBelow 50
             let span = rng.IntBelow 50
             let hi = lo + span + 1
@@ -833,7 +845,8 @@ module internal RegistrySeamLaws =
             | Error e -> roundTrip.Check(false, fun () -> at (sprintf "base register failed: %A" e))
             | Ok reg ->
                 // ---- 1. load round-trip — curry h0; the narrowed entry is findable from {h1} ----
-                let pf = ContentPack.pack ("pack-" + string i) (Set.ofList [ "h0" ]) baseEntry
+                let pf =
+                    ContentPack.pack profile ("pack-" + string i) (Set.ofList [ "h0" ]) baseEntry
 
                 let manifest =
                     { PackId = "P" + string i
@@ -904,7 +917,8 @@ module internal RegistrySeamLaws =
                     { NewId = "ghost-" + string i
                       BaseId = "no-such-base"
                       BaseSignatureVersion = pf.BaseSignatureVersion
-                      BoundNames = Set.ofList [ "h0" ] }
+                      BoundNames = Set.ofList [ "h0" ]
+                      BaseSignatureProfile = profile }
 
                 let ghostManifest = { manifest with Functions = [ ghost ] }
 
@@ -923,8 +937,58 @@ module internal RegistrySeamLaws =
                         Holes = [ h0; h1; mkHole "h2" ] }
 
                 shapeDerived.Check(
-                    ContentPack.signatureFingerprint sg <> ContentPack.signatureFingerprint sg',
+                    ContentPack.signatureFingerprint profile sg
+                    <> ContentPack.signatureFingerprint profile sg',
                     fun () -> at "a changed hole set did not shift the signature fingerprint"
-                ))
+                )
 
-        LawKit.results [ roundTrip; mismatch; unknownBase; shapeDerived; unloads ]
+                // ---- 5. a pin is read under the profile it names (D294) ----
+                // The base's name holds a line feed, which `V1` spells `\n` and `V2` `\u000a`, so its
+                // schema renders differently under the two and so must its fingerprint.
+                let spelled = { sg with Name = "fn\n" + string i }
+
+                let spelledEntry =
+                    entryOf resultType (Capability.create ("spelled-" + string i) spelled BuildTime (treeOf "doc"))
+
+                let other = EncodingProfile.all |> List.find (fun p -> p <> profile)
+
+                match reg |> FunctionRegistry.register spelledEntry with
+                | Error e -> profileNamed.Check(false, fun () -> at (sprintf "base register failed: %A" e))
+                | Ok reg2 ->
+                    let pin =
+                        ContentPack.pack profile ("pinned-" + string i) (Set.ofList [ "h0" ]) spelledEntry
+
+                    let loads (pf: PackedFunction) =
+                        ContentPack.load { manifest with Functions = [ pf ] } reg2
+
+                    let relabelled =
+                        { pin with
+                            BaseSignatureProfile = other }
+
+                    let refusedUnderOther =
+                        match loads relabelled with
+                        | Error(SignatureVersionMismatch(_, _, declared, actual)) ->
+                            declared = pin.BaseSignatureVersion
+                            && actual = ContentPack.signatureFingerprint other spelled
+                        | _ -> false
+
+                    profileNamed.Check(
+                        pin.BaseSignatureProfile = profile
+                        && Result.isOk (loads pin)
+                        && refusedUnderOther
+                        && ContentPack.signatureFingerprint profile spelled
+                           <> ContentPack.signatureFingerprint other spelled,
+                        fun () ->
+                            at (
+                                sprintf
+                                    "pinned under %s as %s (%s gives %s): load under its own profile %A, relabelled %A"
+                                    (EncodingProfile.name profile)
+                                    pin.BaseSignatureVersion
+                                    (EncodingProfile.name other)
+                                    (ContentPack.signatureFingerprint other spelled)
+                                    (loads pin |> Result.isOk)
+                                    (loads relabelled |> Result.mapError (sprintf "%A") |> Result.isOk)
+                            )
+                    ))
+
+        LawKit.results [ roundTrip; mismatch; unknownBase; shapeDerived; unloads; profileNamed ]

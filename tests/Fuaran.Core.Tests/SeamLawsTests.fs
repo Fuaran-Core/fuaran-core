@@ -92,8 +92,8 @@ let seamLawTests =
 
               Expect.equal
                   (List.length results)
-                  5
-                  "round-trip + version-mismatch + unknown-base + shape-derived + unload (Phase 316) laws reported"
+                  6
+                  "round-trip + version-mismatch + unknown-base + shape-derived + unload (Phase 316) + a pin read under the profile it names (D294) laws reported"
 
               if results |> List.exists (fun r -> not r.Passed) then
                   let fails =

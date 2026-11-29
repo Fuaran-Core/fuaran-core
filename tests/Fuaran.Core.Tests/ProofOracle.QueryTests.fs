@@ -2240,6 +2240,7 @@ let tests =
                   | Ok preg ->
                       let pending =
                           QueryRegistry.dispatchCaptured
+                              StreamConfig.canonical
                               OpStream.defaultHash
                               QueryCodec.encodeResult
                               preg
@@ -2267,6 +2268,7 @@ let tests =
                           let production =
                               match
                                   QueryRegistry.settleCaptured
+                                      StreamConfig.canonical
                                       OpStream.defaultHash
                                       QueryCodec.encodeResult
                                       admitted

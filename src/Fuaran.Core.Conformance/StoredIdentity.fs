@@ -80,6 +80,9 @@ module StoredIdentity =
         /// A capture log chained from the `""` genesis, its effect and determinism tags spelled as the
         /// declared profile spells them.
         | Captures of captures: EffectCapture list
+        /// A KEYED capture journal (D294) chained from the `""` genesis, its key, determinism and phase
+        /// tags spelled as the declared profile spells them.
+        | KeyedCaptures of captures: KeyedCapture list
 
     /// One store kind's walk: the item it counts, its two laws' names, and the two questions asked of
     /// it under a profile — the first stored id that does not recompute, and the round trip.
@@ -204,6 +207,46 @@ module StoredIdentity =
                                         (firstStray there home)
                             ) }
 
+        | KeyedCaptures captures ->
+            { Item = "keyed capture"
+              Count = List.length captures
+              Recompute = "every stored keyed capture hash recomputes under the declared profile"
+              RoundTrip = "the rehash to the current profile and back reproduces every stored keyed capture hash"
+              FirstBreak =
+                fun p ->
+                    KeyedCapture.firstKeyedCaptureBreak (configOf p) hashFn captures
+                    |> Option.map (fun b ->
+                        fun () ->
+                            sprintf
+                                "keyed capture %d: %s (expected %s, stored %s)"
+                                b.Index
+                                (ChainBreakReason.toString b.Reason)
+                                b.Expected
+                                b.Got)
+              Home =
+                fun p ->
+                    let stored = configOf p
+                    let current = configOf EncodingProfile.current
+                    let hashes (cs: KeyedCapture list) = cs |> List.map (fun c -> c.Hash)
+
+                    match KeyedCapture.rehashKeyedCaptures stored current hashFn captures with
+                    | Error b -> Error(sprintf "the forward rehash refused at keyed capture %d" b.Index)
+                    | Ok migrated ->
+                        let there = Map.ofList (List.zip (hashes captures) (hashes migrated))
+
+                        match KeyedCapture.rehashKeyedCaptures current stored hashFn migrated with
+                        | Error b -> Error(sprintf "the rehash back refused at keyed capture %d" b.Index)
+                        | Ok back ->
+                            let home = Map.ofList (List.zip (hashes migrated) (hashes back))
+
+                            Ok(
+                                back = captures && firstStray there home = None,
+                                fun () ->
+                                    sprintf
+                                        "the round trip changed a stored record (first stray hash: %A)"
+                                        (firstStray there home)
+                            ) }
+
     /// A store's laws, whichever kind it is (Phase 508): the declaration names a profile this Core
     /// knows; every stored id recomputes under it; the rehash to the current profile and back
     /// reproduces every stored id; and the store holds at least one item. `declared` is the profile's
@@ -267,3 +310,14 @@ module StoredIdentity =
     let captureLaws (declared: string) (hashFn: HashFn) (captures: EffectCapture list) : LawResult list =
         storeLaws declared hashFn (Store<unit, unit, unit>.Captures captures)
         |> LawKit.labelAs "StoredIdentity.captureLaws"
+
+    /// The KEYED capture journal's laws (D294): `captures` was chained with `hashFn` from the `""`
+    /// genesis, its key, determinism and phase tags spelled as the declared profile spells them
+    /// (`KeyedCapture.captureEffectKeyed` and the seams' captured dispatches under that profile's
+    /// config). `storeLaws` over `Store.KeyedCaptures`: the declaration names a known profile, every
+    /// stored hash recomputes under it, and `KeyedCapture.rehashKeyedCaptures` to the current profile and
+    /// back gives the journal back, record for record. The journal's pairing is not this family's: it is
+    /// `KeyedCapture.verifyKeyedCaptures`', and a rehash carries it as it stands.
+    let keyedCaptureLaws (declared: string) (hashFn: HashFn) (captures: KeyedCapture list) : LawResult list =
+        storeLaws declared hashFn (Store<unit, unit, unit>.KeyedCaptures captures)
+        |> LawKit.labelAs "StoredIdentity.keyedCaptureLaws"

@@ -141,9 +141,12 @@ type StreamConfig =
         Genesis: string
         /// The JSON string spelling of the strings this package embeds in a pre-image it builds itself
         /// (Phase 516): the actor inside a DAG node id (`StreamConfig.spellActor`) and a capture's effect
-        /// and determinism tags. `StreamConfig.canonical.Quote` spells every control character as
-        /// lower-case `\u00xx`; `StreamConfig.legacyEscape.Quote` spells `\n`, `\r` and `\t` short. A
-        /// host's own config takes the canonical one unless its store was written under another.
+        /// and determinism tags; and since D294 a keyed capture's key and phase tags and a refusal's
+        /// reason, an attestation descriptor's claim, the party of an attestation's subject, and the
+        /// attributed envelope's strings, each of which named the live escape until then.
+        /// `StreamConfig.canonical.Quote` spells every control character as lower-case `\u00xx`;
+        /// `StreamConfig.legacyEscape.Quote` spells `\n`, `\r` and `\t` short. A host's own config
+        /// takes the canonical one unless its store was written under another.
         Quote: string -> string
     }
 

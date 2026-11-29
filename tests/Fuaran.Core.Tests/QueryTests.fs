@@ -558,6 +558,7 @@ let typedDispatchTests =
                       (fun (acc, j) t ->
                           let c =
                               QueryRegistry.dispatchPageCapturedWith
+                                  StreamConfig.canonical
                                   OpStream.defaultHash
                                   QueryCodec.encodeResult
                                   registered
@@ -604,6 +605,7 @@ let typedDispatchTests =
 
               let unpagedCapture =
                   QueryRegistry.dispatchCapturedWith
+                      StreamConfig.canonical
                       OpStream.defaultHash
                       QueryCodec.encodeResult
                       registered
@@ -637,6 +639,7 @@ let typedDispatchTests =
 
               let capture =
                   QueryRegistry.dispatchCaptured
+                      StreamConfig.canonical
                       OpStream.defaultHash
                       QueryCodec.encodeResult
                       registered
@@ -1187,6 +1190,7 @@ let whereOrderByTests =
               // Captured and replayed as the refusal it was answered live.
               let capture =
                   QueryRegistry.dispatchCapturedWith
+                      StreamConfig.canonical
                       OpStream.defaultHash
                       QueryCodec.encodeResult
                       reg
@@ -1594,6 +1598,7 @@ let seamBaselineTests528 =
 
               let dispatch year resolve journal =
                   (QueryRegistry.dispatchCaptured
+                      StreamConfig.canonical
                       OpStream.defaultHash
                       QueryCodec.encodeResult
                       reg
@@ -2171,11 +2176,14 @@ let private capturedVerbs692 (t: Table) : (string * CapturedDispatch<QueryResult
     let h = OpStream.defaultHash
     let w = QueryCodec.encodeResult
 
-    [ "dispatchCaptured", QueryRegistry.dispatchCaptured h w registry692 () None "rows" [] ready []
-      "dispatchPageCaptured", QueryRegistry.dispatchPageCaptured h w registry692 () None "rows" [] None readyPage []
-      "dispatchCapturedWith", QueryRegistry.dispatchCapturedWith h w registry692 () None "rows" [] typed []
+    [ "dispatchCaptured",
+      QueryRegistry.dispatchCaptured StreamConfig.canonical h w registry692 () None "rows" [] ready []
+      "dispatchPageCaptured",
+      QueryRegistry.dispatchPageCaptured StreamConfig.canonical h w registry692 () None "rows" [] None readyPage []
+      "dispatchCapturedWith",
+      QueryRegistry.dispatchCapturedWith StreamConfig.canonical h w registry692 () None "rows" [] typed []
       "dispatchPageCapturedWith",
-      QueryRegistry.dispatchPageCapturedWith h w registry692 () None "rows" [] None typedPage [] ]
+      QueryRegistry.dispatchPageCapturedWith StreamConfig.canonical h w registry692 () None "rows" [] None typedPage [] ]
 
 /// The rows each completion in a journal reads back as, through the result's reader.
 let private completions692 (journal: KeyedCapture list) : Result<Table, string> list =
@@ -2353,13 +2361,26 @@ let private forms695 (id: string) : Form695 list =
     [ { Name = "dispatchCaptured"
         Token = None
         Typed = false
-        Run = fun a j -> QueryRegistry.dispatchCaptured h695 w695 registry695 () None id [] (fun _ -> plainOf695 a) j }
+        Run =
+          fun a j ->
+              QueryRegistry.dispatchCaptured
+                  StreamConfig.canonical
+                  h695
+                  w695
+                  registry695
+                  ()
+                  None
+                  id
+                  []
+                  (fun _ -> plainOf695 a)
+                  j }
       { Name = "dispatchPageCaptured"
         Token = Some "p1"
         Typed = false
         Run =
           fun a j ->
               QueryRegistry.dispatchPageCaptured
+                  StreamConfig.canonical
                   h695
                   w695
                   registry695
@@ -2373,13 +2394,36 @@ let private forms695 (id: string) : Form695 list =
       { Name = "dispatchCapturedWith"
         Token = None
         Typed = true
-        Run = fun a j -> QueryRegistry.dispatchCapturedWith h695 w695 registry695 () None id [] (fun _ _ -> a) j }
+        Run =
+          fun a j ->
+              QueryRegistry.dispatchCapturedWith
+                  StreamConfig.canonical
+                  h695
+                  w695
+                  registry695
+                  ()
+                  None
+                  id
+                  []
+                  (fun _ _ -> a)
+                  j }
       { Name = "dispatchPageCapturedWith"
         Token = Some "p1"
         Typed = true
         Run =
           fun a j ->
-              QueryRegistry.dispatchPageCapturedWith h695 w695 registry695 () None id [] (Some "p1") (fun _ _ _ -> a) j } ]
+              QueryRegistry.dispatchPageCapturedWith
+                  StreamConfig.canonical
+                  h695
+                  w695
+                  registry695
+                  ()
+                  None
+                  id
+                  []
+                  (Some "p1")
+                  (fun _ _ _ -> a)
+                  j } ]
 
 /// The capture a dispatch whose resolver answered `Pending` left open, from `journal`.
 let private pending695 (f: Form695) (journal: KeyedCapture list) = f.Run (Ok Pending) journal
@@ -2392,7 +2436,17 @@ let private settled695
     (journal: KeyedCapture list)
     =
     let p = pending695 f journal
-    QueryRegistry.settleCaptured h695 w695 (admitted695 id) [] f.Token p.Ticket.Value answer p.Journal
+
+    QueryRegistry.settleCaptured
+        StreamConfig.canonical
+        h695
+        w695
+        (admitted695 id)
+        []
+        f.Token
+        p.Ticket.Value
+        answer
+        p.Journal
 
 /// The dispatch whose resolver gives `answer` at once.
 let private atOnce695 (f: Form695) (answer: Result<QueryResult, ResolveFault>) (journal: KeyedCapture list) =
@@ -2517,6 +2571,7 @@ let settleCapturedTests695 =
 
                   let s =
                       QueryRegistry.settleCaptured
+                          StreamConfig.canonical
                           h695
                           w695
                           (admitted695 "rows")
@@ -2555,7 +2610,16 @@ let settleCapturedTests695 =
               Expect.equal (snd first.Ticket.Value, snd second.Ticket.Value) (0, 1) "two occurrences"
 
               let settle ticket answer j =
-                  QueryRegistry.settleCaptured h695 w695 (admitted695 "rows") [] None ticket answer j
+                  QueryRegistry.settleCaptured
+                      StreamConfig.canonical
+                      h695
+                      w695
+                      (admitted695 "rows")
+                      []
+                      None
+                      ticket
+                      answer
+                      j
                   |> settledOk695 (sprintf "%A" ticket)
 
               let afterSecond =
@@ -2589,7 +2653,16 @@ let settleCapturedTests695 =
               let key, occ = p.Ticket.Value
 
               let settle q ticket j =
-                  QueryRegistry.settleCaptured h695 w695 (admitted695 q) [] None ticket (Ok(page692 inOrder692 None)) j
+                  QueryRegistry.settleCaptured
+                      StreamConfig.canonical
+                      h695
+                      w695
+                      (admitted695 q)
+                      []
+                      None
+                      ticket
+                      (Ok(page692 inOrder692 None))
+                      j
 
               Expect.equal
                   (settle "rows" (key, occ + 1) p.Journal)
@@ -2634,6 +2707,7 @@ let settleCapturedTests695 =
 
               Expect.equal
                   (QueryRegistry.settleCaptured
+                      StreamConfig.canonical
                       h695
                       w695
                       admittedPure
@@ -2675,7 +2749,17 @@ let settleCapturedParamsTests695 =
               let args = [ "n", Int 1 ]
 
               let p =
-                  QueryRegistry.dispatchCaptured h695 w695 reg () None "param695" args (fun _ -> Pending) []
+                  QueryRegistry.dispatchCaptured
+                      StreamConfig.canonical
+                      h695
+                      w695
+                      reg
+                      ()
+                      None
+                      "param695"
+                      args
+                      (fun _ -> Pending)
+                      []
 
               Expect.equal
                   (Query.invocationKey withoutParam695 args)
@@ -2684,6 +2768,7 @@ let settleCapturedParamsTests695 =
 
               Expect.equal
                   (QueryRegistry.settleCaptured
+                      StreamConfig.canonical
                       h695
                       w695
                       withoutParam695
@@ -2699,6 +2784,7 @@ let settleCapturedParamsTests695 =
 
               let s =
                   QueryRegistry.settleCaptured
+                      StreamConfig.canonical
                       h695
                       w695
                       admitted

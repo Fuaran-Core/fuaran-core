@@ -311,7 +311,24 @@ module CapabilityCodec =
     /// document that is not an object `WrongKind` at the root. Undeclared and repeated members come
     /// first, in authored order, then each hole's defect in declaration order. An `Ok` is a list
     /// `Capability.validateArgs` admits.
-    let decodeArgsJson (c: Capability) (el: JVal) : Result<(string * string) list, DecodeError list> =
+    ///
+    /// **`trees` is the rendering a tree argument is spelled under (D294).** A slot hole's value
+    /// arrives as a JSON object and leaves as the argument string, and `Space.canonical` hands a
+    /// tree's string on unchanged, so that text is what `Capability.invocationKey` keys a capture by
+    /// and what `Capability.invocationPreimage` binds a grant to. `Rendering.V2` writes the bytes
+    /// every release through `0.46.0` wrote here (they named `Json.render`, the live rendering, so the
+    /// key of a tree holding a line feed would have moved with the next change to it). A host passes
+    /// the rendering its journals and grants were keyed under and keeps passing it; one that names a
+    /// later rendering moves the key of every tree the two renderings spell differently, and there is
+    /// no route across: a capture under the old key is not found (`KeyedCaptureFault.NoCapture`) and a
+    /// grant for the old identity lifts nothing, so the invocation is approved again. A scalar reads no
+    /// rendering, and a document hole's value is handed on as its `Rendering.CrossHost` text whichever
+    /// is named (`Space.documentOf`).
+    let decodeArgsJson
+        (trees: Rendering)
+        (c: Capability)
+        (el: JVal)
+        : Result<(string * string) list, DecodeError list> =
         match el with
         | JObj members ->
             let holes = c.Signature.Holes |> List.filter _.Space.IsSome
@@ -338,7 +355,7 @@ module CapabilityCodec =
                     match members |> List.tryFind (fun (n, _) -> n = h.Name), h.Space with
                     | Some(_, v), Some space ->
                         Some(
-                            Function.readArgument space v
+                            Function.readArgument trees space v
                             |> Result.map (fun spelled -> h.Name, spelled)
                             |> Result.mapError (DecodeError.under (PathSegment.Key h.Name))
                         )
@@ -364,11 +381,12 @@ module CapabilityCodec =
         | other -> Error [ Decoder.wrongKind "object" other ]
 
     /// `decodeArgsJson` over text, parsed strictly: text that is not JSON, or that repeats a member,
-    /// is the parser's one refusal, at the root.
-    let decodeArgs (c: Capability) (s: string) : Result<(string * string) list, DecodeError list> =
+    /// is the parser's one refusal, at the root. `trees` is `decodeArgsJson`'s: the rendering a tree
+    /// argument is spelled under.
+    let decodeArgs (trees: Rendering) (c: Capability) (s: string) : Result<(string * string) list, DecodeError list> =
         match Decoder.parse ReadOptions.strict s with
         | Error e -> Error [ e ]
-        | Ok el -> decodeArgsJson c el
+        | Ok el -> decodeArgsJson trees c el
 
     // ---- Deferred<'T> async-result envelope (Phase 32) ----
     // Phase 551: the envelope's codec is DERIVED (`CapabilitySeamCodec.encodeDeferred` /

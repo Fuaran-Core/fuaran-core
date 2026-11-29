@@ -151,7 +151,7 @@ type MergeConflict<'Op> =
 
 /// Why `Dag.append` / `Dag.merge` refused to build a node (Phase 300, Phase 296) — the typed refusals
 /// that make the DAG's structural premises properties of everything this module BUILDS rather than
-/// premises about its callers. `nodeHash` joins the sorted parent ids with `,`, so a parent id carrying
+/// premises about its callers. The node hash joins the sorted parent ids with `,`, so a parent id carrying
 /// a comma splices: an `append` whose parent id is the string `"x,y"` minted the id of `merge(x, y)`
 /// with no hash weakness at all, and replaced that node silently. And `""` is `append`'s genesis
 /// marker, never a node id, so `merge("", x)` built a node with a phantom parent.
@@ -276,9 +276,9 @@ module Dag =
             | Some(key, node) -> Error { Key = key; NodeId = node.Id }
             | None -> Ok { NodeMap = nodes }
 
-    /// `nodeHash = hashFn (sorted parents joined) (actor | encoded-op)` — content addressing,
+    /// The node hash, `hashFn (sorted parents joined) (actor | encoded-op)` — content addressing,
     /// reusing the pluggable `HashFn` (FNV-1a default; host SHA swap) for cross-host parity. Since
-    /// fuaran#320 the actor is the typed `Actor` (`Actor.encode`), folded into the content id so a
+    /// fuaran#320 the actor is the typed `Actor` object, folded into the content id so a
     /// tampered attribution changes the node id exactly as a tampered op does.
     ///
     /// Parents are sorted (Ordinal) BEFORE hashing (Phase 64.1), so a merge node's identity is
@@ -288,9 +288,10 @@ module Dag =
     /// author order (the head is the primary replay spine); only the hash pre-image is sorted —
     /// exactly the invariant `firstBreak`/`verifyDag` re-derive through this one function.
     ///
-    /// `nodeHashAs` is the same pre-image with the actor spelled by `actorText` (Phase 360), so the
-    /// stream-spelled forms (`nodeId`, `firstBreak` and `rehash`, each over a `Stream`'s config) share
-    /// this one definition.
+    /// The actor is spelled by `actorText` (Phase 360), which every caller reads off a `Stream`'s
+    /// config (`nodeId`, `firstBreak`, `firstBreakFrom` and `rehash`), so this is the ONE definition and
+    /// no form of it names a spelling itself. A twin that fixed the live spelling (`Actor.encode`) stood
+    /// beside it until D294, and `firstBreakFrom` verified through it whatever the store declared.
     let private nodeHashAs
         (actorText: Actor -> string)
         (hashFn: HashFn)
@@ -303,15 +304,6 @@ module Dag =
             parents |> List.sortWith (fun a b -> System.String.CompareOrdinal(a, b))
 
         hashFn (String.concat "," sorted) (actorText actor + "|" + encode op)
-
-    let private nodeHash
-        (hashFn: HashFn)
-        (encode: 'Op -> string)
-        (parents: string list)
-        (actor: Actor)
-        (op: 'Op)
-        : string =
-        nodeHashAs Actor.encode hashFn encode parents actor op
 
     /// The heads — nodes that are no node's parent — in ordinal id order. One pass gathers every parent
     /// into a `HashSet` and a right fold reads the node map, whose keys are already in ordinal order
@@ -401,14 +393,14 @@ module Dag =
                   Dag = { NodeMap = Map.add id node dag.Nodes } }
 
     /// The content id a node of (`parents`, `actor`, `op`) has in stream `s` (Phase 311; one verb over the
-    /// stream since Phase 516) — `nodeHash`, public, so a consumer that names a node before (or without)
+    /// stream since Phase 516) — the node hash, public, so a consumer that names a node before (or without)
     /// building it computes the id this module mints instead of re-deriving the pre-image: `s.HashFn
     /// (sorted parents joined by ",") (actor + "|" + s.Witness.Encode op)`, the parents sorted ordinally,
     /// so the id is a function of the parent SET's order-free spelling, and the actor spelled as `s`'s
     /// config spells it (`StreamConfig.spellActor`: `Actor.encode` under `StreamConfig.canonical`, the
     /// id `0.30.0` minted under `StreamConfig.legacyEscape`). A store pinned to `0.30.0`'s spelling passes
     /// a stream over that config whose witness renders through `Json.renderWith EncodingProfile.V1` — one
-    /// declaration, both halves of the pre-image. `firstBreak` and `verifyDag` recompute ids through this
+    /// declaration, both halves of the pre-image. `firstBreak`, `verifyDag` and `firstBreakFrom` recompute ids through this
     /// same function, and every write mints through it (Phase 529), so a node a write adds verifies under
     /// the stream that wrote it.
     let nodeId (s: Stream<'Op, 'State, 'Rej>) (parents: string list) (actor: Actor) (op: 'Op) : string =
@@ -2419,7 +2411,9 @@ module Dag =
             Error(CheckpointBreak.UnknownNode cp.Node)
         else
             // The seal check every sealed state shares (`Sealed.firstBreak`, Phase 530); with no tail
-            // above the checkpoint, the seal is all it checks.
+            // above the checkpoint, the seal is all it checks. The record shape is asked for and never
+            // applied: an empty tail has no record, so the config named here spells nothing, and the
+            // verdict is the same under every config (D294, where the trace records it as inert).
             match
                 Sealed.firstBreak
                     hashFn
@@ -2651,32 +2645,44 @@ module Dag =
         checkpointFrom hashFn stateEncode w origin dag nodeId
         |> Result.bind (compaction dag)
 
-    /// The first fault in a DAG that BEGINS at a checkpoint (Phase 288) — `firstBreak` with the
-    /// checkpoint's node as the root whose content id the checkpoint carries. In order: the checkpoint
-    /// (`verifyCheckpoint`'s breaks), then each node in id order — a content id that does not recompute
-    /// (`Node`, `ContentIdMismatch`); after the checkpoint's node, a parent the DAG does not hold (`Node`,
-    /// `MissingParent`), since nothing after the checkpoint may be truncated; and a node neither at or
-    /// behind the checkpoint's node nor after it (`Uncovered`). Behind the checkpoint's node a missing
-    /// parent is the truncation, and is not a fault. `None` for an intact history: a DAG `compactAt`
-    /// produced, every append onto it, and the full DAG itself when every node is at, behind or after the
-    /// checkpoint's node.
+    /// The first fault in a DAG that BEGINS at a checkpoint (Phase 288) under stream `s` — `firstBreak`
+    /// with the checkpoint's node as the root whose content id the checkpoint carries. In order: the
+    /// checkpoint (`verifyCheckpoint`'s breaks), then each node in id order — a content id that does not
+    /// recompute under `s`'s hash, witness and actor spelling (`Node`, `ContentIdMismatch`); after the
+    /// checkpoint's node, a parent the DAG does not hold (`Node`, `MissingParent`), since nothing after
+    /// the checkpoint may be truncated; and a node neither at or behind the checkpoint's node nor after it
+    /// (`Uncovered`). Behind the checkpoint's node a missing parent is the truncation, and is not a
+    /// fault. `None` for an intact history: a DAG `compactAt` produced, every append onto it, and the
+    /// full DAG itself when every node is at, behind or after the checkpoint's node.
+    ///
+    /// **It verifies under the stream the DAG was minted under (D294)**, as `firstBreak` does: a
+    /// compacted store minted under `0.30.0`'s spelling is verified by a stream over
+    /// `StreamConfig.legacyEscape`. Until D294 this verb took a bare hash and witness and recomputed
+    /// every id under the live actor spelling, so such a store verified whole and failed compacted.
+    ///
+    /// **A DAG that begins at a checkpoint has no rehash of its own.** `Dag.rehash` verifies its source
+    /// with `firstBreak`, which refuses the parents a compaction cut away, and a node's new id folds its
+    /// parents' new ids, which the truncated history cannot give. The route is taken BEFORE the cut:
+    /// rehash the full DAG (`Dag.rehash`, whose `Ids` re-key the checkpoint's node), then seal and
+    /// compact again under the new stream. A store that holds only the compacted DAG stays on the
+    /// stream it was minted under.
     let firstBreakFrom
-        (hashFn: HashFn)
+        (s: Stream<'Op, 'State, 'Rej>)
         (stateEncode: 'State -> string)
-        (w: StreamWitness<'Op, 'State, 'Rej>)
         (cp: Checkpoint<'State>)
         (dag: T<'Op>)
         : CheckpointBreak option =
-        match verifyCheckpoint hashFn stateEncode w cp dag with
+        match verifyCheckpoint s.HashFn stateEncode s.Witness cp dag with
         | Error b -> Some b
         | Ok() ->
             let behind = ancestorsOf dag cp.Node
             let later = after dag cp.Node
+            let actorText = StreamConfig.spellActor s.Config
 
             dag.Nodes
             |> Map.toList
             |> List.tryPick (fun (id, n) ->
-                let h = nodeHash hashFn w.Encode n.Parents n.Actor n.Op
+                let h = nodeHashAs actorText s.HashFn s.Witness.Encode n.Parents n.Actor n.Op
 
                 if id <> h then
                     Some(
@@ -2700,17 +2706,16 @@ module Dag =
                 else
                     Some(CheckpointBreak.Uncovered id))
 
-    /// Verify a DAG that begins at a checkpoint (Phase 288): `firstBreakFrom … |> Option.isNone`. The
-    /// counterpart of `verifyDag` for a truncated history — a changed byte in a node it keeps, or in the
-    /// checkpoint, fails it.
+    /// Verify a DAG that begins at a checkpoint (Phase 288) under stream `s`: `firstBreakFrom … |>
+    /// Option.isNone`. The counterpart of `verifyDag` for a truncated history — a changed byte in a
+    /// node it keeps, or in the checkpoint, fails it.
     let verifyDagFrom
-        (hashFn: HashFn)
+        (s: Stream<'Op, 'State, 'Rej>)
         (stateEncode: 'State -> string)
-        (w: StreamWitness<'Op, 'State, 'Rej>)
         (cp: Checkpoint<'State>)
         (dag: T<'Op>)
         : bool =
-        firstBreakFrom hashFn stateEncode w cp dag |> Option.isNone
+        firstBreakFrom s stateEncode cp dag |> Option.isNone
 
     // ---- the checkpoint sidecar (Phase 288) ----
     // Checkpoints never enter a lane file: the lane is `toJsonl`'s bytes, so every content hash and every
@@ -3335,12 +3340,17 @@ module Dag =
         | UnknownNode of nodeId: string
 
     /// Attest a node of the DAG — usually a head — as `party` (Phase 311): the sink signs
-    /// `Attestation.attestationSubject hashFn party headId`, and since the node id is a hash over its whole
-    /// ancestor closure one signature covers that history. `Ok None` from the no-op sink; `Error
-    /// UnknownNode` for an id the DAG does not hold. Integrity is a separate act, as for the linear
-    /// stream: verify the DAG (`verifyDag`, `verifyLanes`) before attesting it.
+    /// `Attestation.attestationSubject cfg hashFn party headId`, and since the node id is a hash over its
+    /// whole ancestor closure one signature covers that history. `cfg` is the config of the stream the
+    /// DAG was minted under, so the party is spelled as the DAG's own actors are (D294; the live spelling
+    /// before, whatever the store declared). `Ok None` from the no-op sink; `Error UnknownNode` for an id
+    /// the DAG does not hold. Integrity is a separate act, as for the linear stream: verify the DAG
+    /// (`verifyDag`, `verifyLanes`) before attesting it. A signature has no route across a rehash
+    /// (`Attestation.attestationSubject`): `Dag.rehash`'s `Ids` name the node's new id, and its party
+    /// signs that again.
     let attestHead
         (sink: IAttestationSink)
+        (cfg: StreamConfig)
         (hashFn: HashFn)
         (party: Actor)
         (dag: T<'Op>)
@@ -3349,20 +3359,22 @@ module Dag =
         if not (dag.Nodes.ContainsKey headId) then
             Error(DagAttestFault.UnknownNode headId)
         else
-            Ok(sink.Sign(Attestation.attestationSubject hashFn party headId))
+            Ok(sink.Sign(Attestation.attestationSubject cfg hashFn party headId))
 
     /// Re-verify a party's attestation of a node (Phase 311): `true` only when the DAG holds `headId`, the
-    /// attestation names the subject `attestHead` would sign for this party and node, and the sink accepts
-    /// it there — an attestation by another party, or of another node, is refused before the sink is asked.
+    /// attestation names the subject `attestHead` would sign for this party and node under `cfg`, and the
+    /// sink accepts it there — an attestation by another party, or of another node, is refused before the
+    /// sink is asked.
     let verifyAttestation
         (sink: IAttestationSink)
+        (cfg: StreamConfig)
         (hashFn: HashFn)
         (party: Actor)
         (attestation: Attestation)
         (dag: T<'Op>)
         (headId: string)
         : bool =
-        let subject = Attestation.attestationSubject hashFn party headId
+        let subject = Attestation.attestationSubject cfg hashFn party headId
 
         dag.Nodes.ContainsKey headId
         && attestation.Head = subject

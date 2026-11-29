@@ -902,8 +902,11 @@ module internal DagStreamLaws =
                         let keptLater =
                             small.Nodes.ContainsKey c && later |> List.forall small.Nodes.ContainsKey
 
-                        let verifies = Dag.verifyDagFrom hashFn stateEncode sw cp2 small
-                        let fullVerifies = Dag.verifyDagFrom hashFn stateEncode sw cp full
+                        let verifies =
+                            Dag.verifyDagFrom (OpStream.canonical hashFn sw) stateEncode cp2 small
+
+                        let fullVerifies =
+                            Dag.verifyDagFrom (OpStream.canonical hashFn sw) stateEncode cp full
 
                         let replaysAgree =
                             small.Nodes
@@ -941,7 +944,7 @@ module internal DagStreamLaws =
 
                         // ---- tamper ----
                         let fails (k: Dag.Checkpoint<'State>) (d: Dag.T<'Op>) =
-                            not (Dag.verifyDagFrom hashFn stateEncode sw k d)
+                            not (Dag.verifyDagFrom (OpStream.canonical hashFn sw) stateEncode k d)
 
                         match later with
                         | [] -> ()
@@ -998,7 +1001,7 @@ module internal DagStreamLaws =
                             livesCell.Check(
                                 (id1 = id2
                                  && onSmall = onFull
-                                 && Dag.verifyDagFrom hashFn stateEncode sw cp2 small'),
+                                 && Dag.verifyDagFrom (OpStream.canonical hashFn sw) stateEncode cp2 small'),
                                 fun () ->
                                     at (
                                         sprintf

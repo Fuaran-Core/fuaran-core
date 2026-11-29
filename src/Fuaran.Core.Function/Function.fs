@@ -1064,10 +1064,16 @@ module Function =
     /// `toJsonSchema` (the keywords) and `CapabilityCodec.decodeArgs` (the kind and the spelling,
     /// then the seam's own membership, `Space.canonical`), so the schema a model is given and the
     /// reader of its answer cannot drift apart.
+    ///
+    /// `Spell` takes the `Rendering` a STRUCTURED value is written under (D294): a tree's object and
+    /// a document's value arrive as JSON values and leave as text, and the bytes of that text are the
+    /// caller's to name, because a tree's text is handed on as it stands into `Capability.invocationKey`.
+    /// A scalar space reads no rendering: an integer, a number and a string each have the one spelling
+    /// their space gives them.
     type internal ArgumentForm =
         { Keywords: (string * JVal) list
           Kind: string option
-          Spell: JVal -> string option }
+          Spell: Rendering -> JVal -> string option }
 
     /// An integer's spelling: a JSON integer, or a number with no fractional part (JSON Schema's
     /// `integer`). One past the 32-bit range is spelled as the number it is, which the integer
@@ -1087,7 +1093,7 @@ module Function =
 
     /// The argument form of a value space (see `ArgumentForm`).
     let internal argumentForm (s: ValueSpace) : ArgumentForm =
-        let text (v: JVal) =
+        let text (_: Rendering) (v: JVal) =
             match v with
             | JStr t -> Some t
             | _ -> None
@@ -1098,15 +1104,16 @@ module Function =
         | IntRange(lo, hi) ->
             { Keywords = [ "type", JStr "integer"; "minimum", JInt lo; "maximum", JInt hi ]
               Kind = Some "an integer"
-              Spell = integerSpelling }
+              Spell = fun _ v -> integerSpelling v }
         | FloatRange(lo, hi) ->
             { Keywords = [ "type", JStr "number"; "minimum", JFloat lo; "maximum", JFloat hi ]
               Kind = Some "a number"
               Spell =
-                function
-                | JInt n -> Some(string n)
-                | JFloat f -> Some(FloatLayout.canonical f)
-                | _ -> None }
+                fun _ v ->
+                    match v with
+                    | JInt n -> Some(string n)
+                    | JFloat f -> Some(FloatLayout.canonical f)
+                    | _ -> None }
         | StringLen(lo, hi) ->
             { Keywords = [ "type", JStr "string"; "minLength", JInt lo; "maxLength", JInt hi ]
               Kind = str
@@ -1132,10 +1139,13 @@ module Function =
                 @ described
                 @ [ "properties", JObj [ "kind", kind ]; "required", JArr [ JStr "kind" ] ]
               Kind = Some "an object"
+              // The tree's text is the argument: `Space.canonical` hands it on unchanged, so these are
+              // the bytes the invocation is keyed by, written under the rendering the caller named.
               Spell =
-                function
-                | JObj _ as o -> Some(Json.render o)
-                | _ -> None }
+                fun rendering v ->
+                    match v with
+                    | JObj _ as o -> Some(Canonical.write rendering o)
+                    | _ -> None }
         // A document is any JSON value, so it projects NO `type` keyword: a schema that said
         // `object` would refuse a list, and the type's own schema is its owner's to emit.
         | Document c ->
@@ -1144,16 +1154,19 @@ module Function =
                 | Some t -> [ "description", JStr("document of type: " + t) ]
                 | None -> []
               Kind = None
-              Spell = fun v -> Some(Json.render v) }
+              // An intermediate spelling: `Space.canonical` reads it back and hands on the document's
+              // `Rendering.CrossHost` text, whichever rendering wrote it here.
+              Spell = fun rendering v -> Some(Canonical.write rendering v) }
 
     /// One JSON value read as an argument in `s`: its kind first (`WrongKind`, expecting the kind
     /// the schema names), then the seam's membership (`OutOfRange`, expecting the space in words),
     /// answering the space's canonical spelling. The refusal is at the value; the caller puts it
-    /// under the member.
-    let internal readArgument (s: ValueSpace) (v: JVal) : Result<string, DecodeError> =
+    /// under the member. `rendering` is what a structured value is spelled under (`ArgumentForm`):
+    /// the caller's, where `Json.render` — whatever the live rendering was — stood until D294.
+    let internal readArgument (rendering: Rendering) (s: ValueSpace) (v: JVal) : Result<string, DecodeError> =
         let form = argumentForm s
 
-        match form.Spell v with
+        match form.Spell rendering v with
         | None -> Error(Decoder.wrongKind (defaultArg form.Kind "a JSON value") v)
         | Some spelled ->
             match Space.canonical s spelled with

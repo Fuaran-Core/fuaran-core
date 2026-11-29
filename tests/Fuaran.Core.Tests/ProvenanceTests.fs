@@ -354,19 +354,21 @@ let descriptorTests =
               let recs = recordsOf ()
               let anchor = anchorAt recs 1
               let segment = recs |> List.skip 1
-              let d = AttestationDescriptor.seal stream anchor (claimOver anchor segment bot)
+
+              let d =
+                  AttestationDescriptor.seal stream.Config stream anchor (claimOver anchor segment bot)
 
               Expect.equal d.Mode SnapshotMode.Strict "a descriptor is sealed strict"
               Expect.equal d.State.Head.Seq 3 "the head is one past the segment's last record"
               Expect.equal d.State.Head.PrevHash recs[2].Hash "and names its hash"
-              Expect.isNone (AttestationDescriptor.firstFault stream d segment) "it describes its segment"
+              Expect.isNone (AttestationDescriptor.firstFault stream.Config stream d segment) "it describes its segment"
 
               let sink = testSink "kms-secret"
               let att = Attestation.ofDescriptor sink d |> Option.get
               Expect.equal att.Head d.Seal "the sink signs the seal"
 
               Expect.equal
-                  (Attestation.verifyDescriptor sink stream att d segment)
+                  (Attestation.verifyDescriptor sink stream.Config stream att d segment)
                   (Ok())
                   "the attestation verifies over the segment"
 
@@ -386,17 +388,20 @@ let descriptorTests =
                   + Actor.encode (Human "alice")
                   + ",\"algorithm\":\"alg\",\"signedAt\":1767225600,\"keyId\":\"k\",\"evidence\":[[\"c1\",\"pass\"]]}"
 
-              Expect.equal (AttestationDescriptor.encode claim) encoded "the canonical encoding"
+              Expect.equal (AttestationDescriptor.encode StreamConfig.canonical claim) encoded "the canonical encoding"
 
               let anchor = { Seq = 1; PrevHash = "prev" }
-              let d = AttestationDescriptor.seal stream anchor claim
+              let d = AttestationDescriptor.seal stream.Config stream anchor claim
 
               Expect.equal
                   d.Seal
                   (h "prev" ("{\"attestation\":1,\"seq\":1,\"claim\":" + encoded + "}"))
                   "the seal is the chain hash of the pre-image at the anchor"
 
-              Expect.equal (AttestationDescriptor.seal stream d.Anchor d.State) d "re-sealing the claim reproduces it"
+              Expect.equal
+                  (AttestationDescriptor.seal stream.Config stream d.Anchor d.State)
+                  d
+                  "re-sealing the claim reproduces it"
 
           testCase "the encoding is injective where a naive join is not, and its pre-image is apart from a snapshot's"
           <| fun _ ->
@@ -413,15 +418,16 @@ let descriptorTests =
                       Evidence = [ "a", "b\",\"c" ] }
 
               Expect.notEqual
-                  (AttestationDescriptor.encode a)
-                  (AttestationDescriptor.encode b)
+                  (AttestationDescriptor.encode StreamConfig.canonical a)
+                  (AttestationDescriptor.encode StreamConfig.canonical b)
                   "evidence spelling a separator is still its own value"
 
               let snapshotSeal =
-                  (Sealed.seal SnapshotMode.Strict h AttestationDescriptor.encode anchor claim).Seal
+                  (Sealed.seal SnapshotMode.Strict h (AttestationDescriptor.encode StreamConfig.canonical) anchor claim)
+                      .Seal
 
               Expect.notEqual
-                  (AttestationDescriptor.seal stream anchor claim).Seal
+                  (AttestationDescriptor.seal stream.Config stream anchor claim).Seal
                   snapshotSeal
                   "a descriptor's seal is not the seal of a snapshot holding the same claim"
 
@@ -429,12 +435,18 @@ let descriptorTests =
           <| fun _ ->
               let recs = recordsOf ()
               let anchor = anchorAt recs 3
-              let d = AttestationDescriptor.seal stream anchor (claimOver anchor [] alice)
+
+              let d =
+                  AttestationDescriptor.seal stream.Config stream anchor (claimOver anchor [] alice)
+
               Expect.equal d.State.Head anchor "the tip of nothing is the anchor"
-              Expect.isNone (AttestationDescriptor.firstFault stream d []) "it describes the empty segment"
+
+              Expect.isNone
+                  (AttestationDescriptor.firstFault stream.Config stream d [])
+                  "it describes the empty segment"
 
               Expect.equal
-                  (AttestationDescriptor.firstFault stream d [ recs[2] ])
+                  (AttestationDescriptor.firstFault stream.Config stream d [ recs[2] ])
                   (Some(
                       DescriptorFault.Broken(
                           SnapshotBreak.Tail
@@ -451,8 +463,11 @@ let descriptorTests =
               let recs = recordsOf ()
               let anchor = anchorAt recs 1
               let segment = recs |> List.skip 1
-              let d = AttestationDescriptor.seal stream anchor (claimOver anchor segment bot)
-              let fault = AttestationDescriptor.firstFault stream
+
+              let d =
+                  AttestationDescriptor.seal stream.Config stream anchor (claimOver anchor segment bot)
+
+              let fault = AttestationDescriptor.firstFault stream.Config stream
 
               Expect.equal
                   (fault { d with Mode = SnapshotMode.ChainOnly } segment)
@@ -502,12 +517,16 @@ let descriptorTests =
           <| fun _ ->
               let recs = recordsOf ()
               let anchor = anchorAt recs 0
-              let d = AttestationDescriptor.seal stream anchor (claimOver anchor recs alice)
+
+              let d =
+                  AttestationDescriptor.seal stream.Config stream anchor (claimOver anchor recs alice)
+
               let sink = testSink "kms-secret"
               let att = Attestation.ofDescriptor sink d |> Option.get
-              let verify = Attestation.verifyDescriptor sink stream
+              let verify = Attestation.verifyDescriptor sink stream.Config stream
 
-              let byBot = AttestationDescriptor.seal stream anchor { d.State with Party = bot }
+              let byBot =
+                  AttestationDescriptor.seal stream.Config stream anchor { d.State with Party = bot }
 
               Expect.equal
                   (verify att byBot recs)
@@ -515,7 +534,7 @@ let descriptorTests =
                   "one party's attestation is not another's"
 
               let otherKey =
-                  AttestationDescriptor.seal stream anchor { d.State with KeyId = "other-key" }
+                  AttestationDescriptor.seal stream.Config stream anchor { d.State with KeyId = "other-key" }
 
               let attOther = Attestation.ofDescriptor sink otherKey |> Option.get
 
@@ -525,7 +544,7 @@ let descriptorTests =
                   "a signature under another key than the claim names is refused"
 
               Expect.equal
-                  (Attestation.verifyDescriptor (testSink "another-secret") stream att d recs)
+                  (Attestation.verifyDescriptor (testSink "another-secret") stream.Config stream att d recs)
                   (Error AttestationFault.SignatureRefused)
                   "the sink is asked last, and its refusal is named"
 

@@ -729,8 +729,11 @@ module CapabilityRegistry =
     /// `Ticket` (`key`, occurrence) the one `KeyedCapture.settleEffectKeyed` settles it with later. A
     /// refusal before the body journals nothing, so a policy refusal leaves no capture; a
     /// deterministic capability journals nothing either (`Ticket = None`). The `Outcome` is exactly
-    /// `dispatch`'s; a `CapturedDispatch` since Phase 391.
+    /// `dispatch`'s; a `CapturedDispatch` since Phase 391. Each record is chained under `cfg` and
+    /// `hashFn`, the journal's own config (D294; `StreamConfig.canonical` was fixed here before, and under
+    /// it the records are unchanged).
     let dispatchCaptured
+        (cfg: StreamConfig)
         (hashFn: HashFn)
         (encode: 'v -> string)
         (r: CapabilityRegistry<'Ctx>)
@@ -742,6 +745,7 @@ module CapabilityRegistry =
         (journal: KeyedCapture list)
         : CapturedDispatch<'v, InvokeError> =
         Seam.dispatchCaptured
+            cfg
             hashFn
             encode
             capture

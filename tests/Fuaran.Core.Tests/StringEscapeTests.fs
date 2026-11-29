@@ -455,7 +455,7 @@ let tests =
                     At = "2026-09-30T00:00:00Z"
                     Op = Note "n" }
 
-              let text = Attributed.encodeEnvelope sw.Encode a
+              let text = Attributed.encodeEnvelope StreamConfig.canonical sw.Encode a
               Expect.stringContains text "\\u0009" "the envelope carries the canonical spelling"
 
               match Attributed.decodeEnvelope sw.Decode text with

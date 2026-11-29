@@ -761,7 +761,7 @@ let tests =
                           id
                   | "decodeArgs" ->
                       let answer =
-                          match CapabilityCodec.decodeArgs cap (str "arguments" input) with
+                          match CapabilityCodec.decodeArgs Rendering.V2 cap (str "arguments" input) with
                           | Ok args ->
                               JObj
                                   [ "verdict", JStr "accept"

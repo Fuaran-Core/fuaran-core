@@ -39,17 +39,24 @@ module Attributed =
     /// kind-tag discipline). The inner op is embedded verbatim (whatever `encodeInner` produced), so
     /// it round-trips byte-for-byte and joins the chain hash exactly as a bare op does. `turn` is the
     /// one nullable slot — an absent optional renders as the bare `null` token, read back to `None`.
-    let encodeEnvelope (encodeInner: 'Op -> string) (a: Attributed<'Op>) : string =
+    ///
+    /// **The three strings are spelled by `cfg.Quote` (D294)**, the config of the stream the envelope is
+    /// chained in: the envelope is an op's encoding, so its bytes are folded into every record's hash,
+    /// and a pre-image's spelling is the stream's to name. Under `StreamConfig.canonical` these are the
+    /// bytes every release since `0.33.0` wrote; the live escape was named here before, and no config
+    /// reached it. An attributed stream crosses between two configs by `OpStream.rehash` over two streams
+    /// whose witnesses are each lifted under their own config (`liftWitness`).
+    let encodeEnvelope (cfg: StreamConfig) (encodeInner: 'Op -> string) (a: Attributed<'Op>) : string =
         "{\"actor\":"
-        + Jsonl.jstr a.Actor
+        + cfg.Quote a.Actor
         + ",\"session\":"
-        + Jsonl.jstr a.Session
+        + cfg.Quote a.Session
         + ",\"turn\":"
         + (match a.Turn with
            | Some t -> string t
            | None -> "null")
         + ",\"at\":"
-        + Jsonl.jstr a.At
+        + cfg.Quote a.At
         + ",\"op\":"
         + encodeInner a.Op
         + "}"
@@ -91,9 +98,15 @@ module Attributed =
     /// wrap the inner codec in the attribution envelope. No new witness field (GP2): the lift is a
     /// pure value over the existing three-seam witness, so an attributed stream appends / verifies /
     /// replays through the unchanged `OpStream` surface and the chain hash covers the attribution.
-    let liftWitness (w: StreamWitness<'Op, 'State, 'Rej>) : StreamWitness<Attributed<'Op>, 'State, 'Rej> =
+    /// `cfg` is the config of the stream the lifted witness is used in (`OpStream.ofConfig cfg hashFn
+    /// (Attributed.liftWitness cfg w)`): the envelope's strings are spelled as that stream spells its
+    /// own (`encodeEnvelope`, D294). The reader takes either spelling, so `Decode` reads no config.
+    let liftWitness
+        (cfg: StreamConfig)
+        (w: StreamWitness<'Op, 'State, 'Rej>)
+        : StreamWitness<Attributed<'Op>, 'State, 'Rej> =
         { Apply = fun a state -> w.Apply a.Op state
-          Encode = encodeEnvelope w.Encode
+          Encode = encodeEnvelope cfg w.Encode
           Decode = decodeEnvelope w.Decode }
 
     /// Group an attributed stream's records by a projected key, preserving per-key append order

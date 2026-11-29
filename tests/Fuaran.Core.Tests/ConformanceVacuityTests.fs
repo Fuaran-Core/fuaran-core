@@ -135,6 +135,23 @@ let private storedIdentityCaptures =
             |> snd)
         []
 
+/// A keyed capture journal written under `v2` (D294): two invocations, one answered and one refused,
+/// each key and the refusal's reason holding a character the two profiles spell differently.
+let private storedIdentityKeyedCaptures =
+    [ "k\n1", Ok "\"v\""; "k\t2", Error "no\nroute" ]
+    |> List.fold
+        (fun journal (key, outcome) ->
+            (KeyedCapture.captureEffectKeyed
+                StreamConfig.canonical
+                OpStream.defaultHash
+                id
+                "network"
+                key
+                (fun () -> Some outcome)
+                journal)
+                .Journal)
+        []
+
 /// The observer family's reference witness (Phase 298): an int metric, two flags. Shared by the
 /// `observerLawsAt` run and its obsolete forward's.
 let private observerWitness =
@@ -724,7 +741,13 @@ let private runs: Lazy<Map<LawKit.FamilyId, Run>> =
               run
                   "StoredIdentity.captureLaws"
                   2
-                  (StoredIdentity.captureLaws "v2" OpStream.defaultHash storedIdentityCaptures) ]
+                  (StoredIdentity.captureLaws "v2" OpStream.defaultHash storedIdentityCaptures)
+              // D294 — the keyed journal, the fourth stored kind: a two-call journal written under `v2`,
+              // each key holding a character the profiles spell differently.
+              run
+                  "StoredIdentity.keyedCaptureLaws"
+                  4
+                  (StoredIdentity.keyedCaptureLaws "v2" OpStream.defaultHash storedIdentityKeyedCaptures) ]
 
          match declared |> List.countBy fst |> List.filter (fun (_, n) -> n > 1) with
          | [] -> Map.ofList declared
@@ -1758,7 +1781,10 @@ let private zeroVectorRuns: (string * string * (unit -> LawResult list)) list =
       "StoredIdentity.dagLaws",
       "node",
       (fun () -> StoredIdentity.dagLaws "v2" OpStream.defaultHash storedIdentityWitness storedIdentityWitness Dag.empty)
-      "StoredIdentity.captureLaws", "capture", (fun () -> StoredIdentity.captureLaws "v2" OpStream.defaultHash []) ]
+      "StoredIdentity.captureLaws", "capture", (fun () -> StoredIdentity.captureLaws "v2" OpStream.defaultHash [])
+      "StoredIdentity.keyedCaptureLaws",
+      "keyed capture",
+      (fun () -> StoredIdentity.keyedCaptureLaws "v2" OpStream.defaultHash []) ]
 
 [<Tests>]
 let vectorFamilyTests =

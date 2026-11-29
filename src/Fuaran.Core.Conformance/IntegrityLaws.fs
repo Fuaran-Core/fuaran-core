@@ -552,15 +552,15 @@ module internal IntegrityLaws =
                   KeyId = "key-" + string (rng.IntBelow 2)
                   Evidence = List.init (rng.IntBelow 3) (fun i -> "claim-" + string i, rng.Choose [ "pass"; "fail" ]) }
 
-            let d = AttestationDescriptor.seal stream anchor claim
+            let d = AttestationDescriptor.seal stream.Config stream anchor claim
 
             descriptorSeal.Check(
-                AttestationDescriptor.firstFault stream d segment = None,
+                AttestationDescriptor.firstFault stream.Config stream d segment = None,
                 fun () -> at "a descriptor did not describe the segment it was sealed over"
             )
 
             descriptorSeal.Check(
-                AttestationDescriptor.seal stream d.Anchor d.State = d,
+                AttestationDescriptor.seal stream.Config stream d.Anchor d.State = d,
                 fun () -> at "re-sealing a descriptor's claim at its anchor minted another descriptor"
             )
 
@@ -569,8 +569,9 @@ module internal IntegrityLaws =
                     Evidence = claim.Evidence @ [ "claim-x", "pass" ] }
 
             descriptorSeal.Check(
-                AttestationDescriptor.encode changed <> AttestationDescriptor.encode claim
-                && (AttestationDescriptor.seal stream anchor changed).Seal <> d.Seal,
+                AttestationDescriptor.encode stream.Config changed
+                <> AttestationDescriptor.encode stream.Config claim
+                && (AttestationDescriptor.seal stream.Config stream anchor changed).Seal <> d.Seal,
                 fun () -> at "a changed claim kept its encoding or its seal"
             )
 
@@ -583,7 +584,7 @@ module internal IntegrityLaws =
                             StreamId = d.State.StreamId + "'" } }
 
             descriptorRefused.Check(
-                AttestationDescriptor.firstFault stream relabelled segment
+                AttestationDescriptor.firstFault stream.Config stream relabelled segment
                 |> isFault (function
                     | DescriptorFault.Broken(SnapshotBreak.SnapshotHash _) -> true
                     | _ -> false),
@@ -594,7 +595,7 @@ module internal IntegrityLaws =
              | [] -> ()
              | _ :: shorter ->
                  descriptorRefused.Check(
-                     AttestationDescriptor.firstFault stream d (List.rev shorter)
+                     AttestationDescriptor.firstFault stream.Config stream d (List.rev shorter)
                      |> isFault (function
                          | DescriptorFault.RangeMismatch _ -> true
                          | _ -> false),
@@ -611,7 +612,7 @@ module internal IntegrityLaws =
                      let swap j (r: OpRecord<'Op>) = if j = i then { r with Op = op } else r
 
                      descriptorRefused.Check(
-                         AttestationDescriptor.firstFault stream d (List.mapi swap segment)
+                         AttestationDescriptor.firstFault stream.Config stream d (List.mapi swap segment)
                          |> isFault (function
                              | DescriptorFault.Broken(SnapshotBreak.Tail _) -> true
                              | _ -> false),
@@ -624,7 +625,7 @@ module internal IntegrityLaws =
                          |> List.take (upto - from)
 
                      descriptorRefused.Check(
-                         AttestationDescriptor.firstFault stream d forged
+                         AttestationDescriptor.firstFault stream.Config stream d forged
                          |> isFault (function
                              | DescriptorFault.HeadMismatch _ -> true
                              | _ -> false),
@@ -636,25 +637,27 @@ module internal IntegrityLaws =
             (match Attestation.ofDescriptor sink d with
              | None -> ()
              | Some probe ->
-                 let dk = AttestationDescriptor.seal stream anchor { claim with KeyId = probe.KeyId }
+                 let dk =
+                     AttestationDescriptor.seal stream.Config stream anchor { claim with KeyId = probe.KeyId }
 
                  match Attestation.ofDescriptor sink dk with
                  | None -> ()
                  | Some att ->
                      descriptorSeal.Check(
-                         Attestation.verifyDescriptor sink stream att dk segment = Ok(),
+                         Attestation.verifyDescriptor sink stream.Config stream att dk segment = Ok(),
                          fun () -> at "a signed descriptor failed verifyDescriptor over its own segment"
                      )
 
                      let other =
                          AttestationDescriptor.seal
+                             stream.Config
                              stream
                              anchor
                              { dk.State with
                                  Party = Human(Actor.id dk.State.Party + "'") }
 
                      descriptorRefused.Check(
-                         (match Attestation.verifyDescriptor sink stream att other segment with
+                         (match Attestation.verifyDescriptor sink stream.Config stream att other segment with
                           | Error(AttestationFault.NotThisSeal _) -> true
                           | _ -> false),
                          fun () -> at "an attestation of one party's descriptor verified as another's"
@@ -1152,7 +1155,7 @@ module internal IntegrityLaws =
         (runner: LawKit.Runner)
         (iterations: int)
         : LawResult list =
-        let lifted = Attributed.liftWitness w
+        let lifted = Attributed.liftWitness StreamConfig.canonical w
 
         let replayCx =
             LawKit.LawCell "attributed lift preserves replay (a lifted stream replays to its inner-op state)"

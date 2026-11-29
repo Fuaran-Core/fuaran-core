@@ -317,7 +317,7 @@ let tests =
                   { PackId = "pk"
                     Domain = "d"
                     PackVersion = 1
-                    Functions = [ ContentPack.pack "curried" (Set.ofList [ "h" ]) baseEntry ] }
+                    Functions = [ ContentPack.pack EncodingProfile.V2 "curried" (Set.ofList [ "h" ]) baseEntry ] }
 
               let loaded = ContentPack.load manifest reg |> orFail
               Expect.equal (FunctionRegistry.ids loaded) [ "base"; "curried" ] "loaded"
@@ -529,7 +529,18 @@ let seamTests =
               let s = toys [ "a"; "b" ] |> Seam.withGate (denyOver 3)
 
               let capture id n d j =
-                  Seam.dispatchCaptured OpStream.defaultHash string toyCapture s () None id n (answer d) j
+                  Seam.dispatchCaptured
+                      StreamConfig.canonical
+                      OpStream.defaultHash
+                      string
+                      toyCapture
+                      s
+                      ()
+                      None
+                      id
+                      n
+                      (answer d)
+                      j
 
               let replay id n j =
                   Seam.dispatchReplayed
@@ -574,7 +585,18 @@ let seamTests =
                   |> orFail
 
               let captured =
-                  Seam.dispatchCaptured OpStream.defaultHash string toyCapture s () None "d" 1 (answer (Ready 3)) []
+                  Seam.dispatchCaptured
+                      StreamConfig.canonical
+                      OpStream.defaultHash
+                      string
+                      toyCapture
+                      s
+                      ()
+                      None
+                      "d"
+                      1
+                      (answer (Ready 3))
+                      []
 
               Expect.equal (captured.Outcome, captured.Ticket, captured.Journal) (Ok(Ready 3), None, []) "unjournalled"
 

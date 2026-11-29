@@ -310,7 +310,8 @@ module internal KeyedRegistry =
         : Result<Deferred<'r>, 'E> =
         admitted v gated policy ctx grants id args m |> Result.bind run
 
-    /// `dispatch`, journalled in the KEYED capture journal under `c.Key` and `c.Label`: the attempt
+    /// `dispatch`, journalled in the KEYED capture journal under `c.Key` and `c.Label`, chained under
+    /// `cfg` and `hashFn` (the journal's own config, the caller's: D294): the attempt
     /// after the invocation was admitted and before `run`; `run`'s answer settles it — `Ready` as
     /// `Completed` (`encode`), a refusal as `Refused` with `c.Record`'s reason — and `Pending` leaves
     /// it open under the returned `Ticket`. A refusal before `run` journals nothing, and neither does
@@ -318,6 +319,7 @@ module internal KeyedRegistry =
     let dispatchCaptured
         (v: SeamVocabulary<'Decl, 'Args, 'E>)
         (c: SeamCapture<'Decl, 'Args, 'E>)
+        (cfg: StreamConfig)
         (hashFn: HashFn)
         (encode: 'r -> string)
         (gated: 'V -> 'Decl)
@@ -349,7 +351,7 @@ module internal KeyedRegistry =
 
                 let captured =
                     KeyedCapture.captureEffectKeyed
-                        StreamConfig.canonical
+                        cfg
                         hashFn
                         encode
                         det
@@ -607,13 +609,18 @@ module Seam =
             run
             s.Entries
 
-    /// `dispatch`, journalled in the keyed capture journal as `capture` says: the attempt after the
+    /// `dispatch`, journalled in the keyed capture journal as `capture` says, each record chained under
+    /// `cfg` and `hashFn` — the config the journal was begun under, which every later record, its
+    /// verification (`KeyedCapture.verifyKeyedCaptures cfg`) and its settlement name too. A seam fixed
+    /// `StreamConfig.canonical` here until D294, so a journal had one spelling whatever its store
+    /// declared; under that config the records are the ones it wrote. The attempt is journalled after the
     /// invocation was admitted and before `run`, settled by `run`'s answer; a `Pending` answer leaves
     /// it open under the returned `Ticket`, which `KeyedCapture.settleEffectKeyed` settles later. A
     /// refusal before `run`, or the `deterministic` label, journals nothing. The `Outcome` is exactly
     /// `dispatch`'s.
     [<MethodImpl(MethodImplOptions.NoInlining)>]
     let dispatchCaptured
+        (cfg: StreamConfig)
         (hashFn: HashFn)
         (encode: 'r -> string)
         (capture: SeamCapture<'Decl, 'Args, 'E>)
@@ -628,6 +635,7 @@ module Seam =
         KeyedRegistry.dispatchCaptured
             s.Vocabulary
             capture
+            cfg
             hashFn
             encode
             (fun (d: 'Decl) -> d)

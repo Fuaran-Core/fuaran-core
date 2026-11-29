@@ -293,8 +293,12 @@ let tests =
 
               Expect.equal cp (Dag.checkpointAt h enc sw 0 dag m |> ok) "the checkpoint checkpointAt takes"
               Expect.equal (small.Nodes |> Map.toList |> List.map fst |> Set.ofList) (set [ m; y ]) "m and y kept"
-              Expect.isTrue (Dag.verifyDagFrom h enc sw cp small) "the compacted DAG verifies from its checkpoint"
-              Expect.isTrue (Dag.verifyDagFrom h enc sw cp dag) "so does the full DAG"
+
+              Expect.isTrue
+                  (Dag.verifyDagFrom (OpStream.canonical h sw) enc cp small)
+                  "the compacted DAG verifies from its checkpoint"
+
+              Expect.isTrue (Dag.verifyDagFrom (OpStream.canonical h sw) enc cp dag) "so does the full DAG"
 
               Expect.equal
                   (Dag.firstBreak (OpStream.canonical h sw) small)
@@ -331,7 +335,7 @@ let tests =
                       Dag.fromJsonlWithCheckpoints sw dec laneText (Some sideText)
                       |> Result.mapError Dag.loadFaultToString
                   with
-                  | Ok { Dag = d; Checkpoints = [ cp' ] } -> Dag.verifyDagFrom h enc sw cp' d
+                  | Ok { Dag = d; Checkpoints = [ cp' ] } -> Dag.verifyDagFrom (OpStream.canonical h sw) enc cp' d
                   | _ -> false
 
               Expect.isTrue (verifies lane side) "intact"
@@ -378,7 +382,7 @@ let tests =
                   (set [ a; b; z; w ])
                   "a is kept, g is not"
 
-              Expect.isTrue (Dag.verifyDagFrom h enc sw cp small) "verifies"
+              Expect.isTrue (Dag.verifyDagFrom (OpStream.canonical h sw) enc cp small) "verifies"
 
               Expect.equal
                   (Dag.replayFrom sw cp small w)
@@ -389,7 +393,7 @@ let tests =
               let banless = DagOf.nodes (small.Nodes |> Map.remove a)
 
               Expect.equal
-                  (Dag.firstBreakFrom h enc sw cp banless)
+                  (Dag.firstBreakFrom (OpStream.canonical h sw) enc cp banless)
                   (Some(
                       Dag.CheckpointBreak.Node
                           { NodeId = w
@@ -415,7 +419,7 @@ let tests =
                   Dag.append (OpStream.canonical h sw) x (Inc 6) y dag |> Reference.built
 
               Expect.equal n n2 "the same node as on the full DAG"
-              Expect.isTrue (Dag.verifyDagFrom h enc sw cp small') "the appended DAG verifies"
+              Expect.isTrue (Dag.verifyDagFrom (OpStream.canonical h sw) enc cp small') "the appended DAG verifies"
               Expect.equal (Dag.replayFrom sw cp small' n) (Ok 21) "1 + … + 6"
 
               let reach = Dag.Reach.ofDag small'
@@ -451,7 +455,10 @@ let tests =
               let q, d3 = Dag.append (OpStream.canonical h sw) x (Inc 2) imp d2 |> Reference.built
               let r, dag = Dag.merge (OpStream.canonical h sw) x (Inc 3) p q d3 |> Reference.built
 
-              Expect.isTrue (Dag.verifyDagFrom h enc sw cp dag) "the history begins at the checkpoint and verifies"
+              Expect.isTrue
+                  (Dag.verifyDagFrom (OpStream.canonical h sw) enc cp dag)
+                  "the history begins at the checkpoint and verifies"
+
               Expect.equal (Dag.replayFrom sw cp dag r) (Ok 48) "42 + 1 + 2 + 3"
               Expect.equal (Dag.tryReplayTo sw 0 dag r) (Ok 6) "a replay from the origin knows nothing of the import"
 
@@ -459,7 +466,7 @@ let tests =
                   Dag.append (OpStream.canonical h sw) x (Inc 7) "" dag |> Reference.built
 
               Expect.equal
-                  (Dag.firstBreakFrom h enc sw cp withRoot)
+                  (Dag.firstBreakFrom (OpStream.canonical h sw) enc cp withRoot)
                   (Some(Dag.CheckpointBreak.Uncovered second))
                   "a second root is history the checkpoint does not cover"
 

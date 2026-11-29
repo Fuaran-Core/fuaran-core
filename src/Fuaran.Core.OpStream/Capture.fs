@@ -594,11 +594,18 @@ module KeyedCapture =
         occ, appendKeyed cfg hashFn key occ det CapturePhase.Attempted "null" captures
 
     /// A settlement's phase and value: `Ok v` is `Completed` with `encode v`, `Error reason` is
-    /// `Refused` with the reason as a JSON string.
-    let private settlementOf (encode: 'v -> string) (outcome: Result<'v, string>) : CapturePhase * string =
+    /// `Refused` with the reason as a JSON string, spelled by `cfg.Quote`. The value is folded into the
+    /// record's hash as it stands, so a reason this package spells is spelled as the journal's own
+    /// config spells its tags (D294; the live escape before, whatever config the journal was chained
+    /// under). `replayEffectKeyed` reads either spelling.
+    let private settlementOf
+        (cfg: StreamConfig)
+        (encode: 'v -> string)
+        (outcome: Result<'v, string>)
+        : CapturePhase * string =
         match outcome with
         | Ok v -> CapturePhase.Completed, encode v
-        | Error reason -> CapturePhase.Refused, Jsonl.jstr reason
+        | Error reason -> CapturePhase.Refused, cfg.Quote reason
 
     /// `settleEffectKeyed` from `cfg.Genesis`.
     let settleEffectKeyed
@@ -619,7 +626,7 @@ module KeyedCapture =
             if captures |> List.exists (fun c -> mine c && c.Phase <> CapturePhase.Attempted) then
                 Error(KeyedCaptureFault.AlreadySettled(key, occurrence))
             else
-                let phase, value = settlementOf encode outcome
+                let phase, value = settlementOf cfg encode outcome
                 Ok(appendKeyed cfg hashFn key occurrence attempt.Determinism phase value captures)
 
     /// `captureEffectKeyed` from `cfg.Genesis`.
@@ -651,7 +658,7 @@ module KeyedCapture =
                 // `keyedPairingHolds` (a settlement at this occurrence with no attempt before it) the
                 // settlement is still written and the journal fails that check as it did before:
                 // total, and the malformation stays where `verifyKeyedCaptures` reports it.
-                let phase, value = settlementOf encode outcome
+                let phase, value = settlementOf cfg encode outcome
 
                 { Answer = Some outcome
                   Occurrence = occ
@@ -754,6 +761,33 @@ module KeyedCapture =
         (firstKeyedCaptureBreak cfg hashFn captures).IsNone
         && keyedPairingHolds captures
 
+    /// Re-mint a keyed journal from one config to another (D294; the keyed twin of
+    /// `EffectCapture.rehashCaptures`): verify its chain under `fromCfg` (`firstKeyedCaptureBreak`; the
+    /// first break is the `Error`, and nothing is re-minted), then re-derive every `PrevHash` / `Hash`
+    /// with the key, determinism and phase tags spelled as `toCfg` spells them, from `toCfg.Genesis`.
+    /// One record out per record in, in order, so a host that keys anything by a record's hash maps each
+    /// old hash to the new one by position. Only the link moves: every key, occurrence, label, phase and
+    /// value is carried as it stands (a refusal's reason included, in the spelling it was journalled
+    /// under), so the pairing `verifyKeyedCaptures` also checks is the source's, and a journal that
+    /// verifies under `fromCfg` verifies under `toCfg` afterwards. The rehash back is
+    /// the source again. The invocation KEYS are not re-derived: a key is its seam's
+    /// (`Capability.invocationKey`, `Query.invocationKeyPage`) and names no config.
+    let rehashKeyedCaptures
+        (fromCfg: StreamConfig)
+        (toCfg: StreamConfig)
+        (hashFn: HashFn)
+        (captures: KeyedCapture list)
+        : Result<KeyedCapture list, ChainBreak> =
+        ChainShape.rehash
+            (keyedShape fromCfg)
+            hashFn
+            (keyedShape toCfg)
+            hashFn
+            (Anchor.genesis fromCfg)
+            toCfg.Genesis
+            id
+            captures
+
     let private lineOf (c: KeyedCapture) (value: string) : string =
         Jsonl.linked (keyedPayload Jsonl.quote c.Seq c.Key c.Occurrence c.Determinism c.Phase value) c.PrevHash c.Hash
 
@@ -816,16 +850,33 @@ module KeyedCapture =
 /// seal, and the check that it describes a segment. The seal is `Sealed`'s one sealing step over the
 /// descriptor's pre-image, and the check is `Sealed`'s one seal-then-tail verifier with the head and
 /// range read off the walked segment's tip, so a descriptor is sealed and verified as a snapshot is.
+///
+/// **A descriptor's claim is spelled under a config its caller names, and has no route to another
+/// (D294).** The claim's strings and its party are written as that config's `Quote` writes them. A
+/// store names one config for everything it chains, so this is ordinarily its stream's own. It is an
+/// argument of its own (`claimCfg`), read off no stream, because every release before `0.47.0` spelled
+/// a claim under the live escape whatever config the stream was on: a descriptor one of them sealed
+/// over a stream on a legacy config verifies with `StreamConfig.canonical` here and that stream beside
+/// it, where a spelling read off the stream would have refused it without a word. A descriptor carries
+/// no name of its rule; the store that declares its stream's encoding declares it. No verb re-mints
+/// one. Its seal is what a party SIGNED, so a rehash of the segment (`OpStream.rehash`) leaves every
+/// descriptor over it behind: the new records hang from other hashes, and `firstFault` refuses the old
+/// descriptor there. It keeps verifying against the records and under the config it was sealed with for
+/// as long as they are kept; to cross, the claim is sealed again, at the new anchor and head, and its
+/// party signs again.
 [<RequireQualifiedAccess>]
 [<CompilationRepresentation(CompilationRepresentationFlags.ModuleSuffix)>]
 module AttestationDescriptor =
 
-    /// The claim's canonical encoding: a JSON object with its members in a fixed order — `stream`,
-    /// `head` (`{"seq":…,"prevHash":…}`), `party` (`Actor.encode`), `algorithm`, `signedAt`, `keyId`
-    /// and `evidence` (an array of `[claim id, verdict]` pairs, in order). Every string is spelled by
-    /// `JsonString.quote`, so the encoding is injective: two claims with one encoding are one claim.
-    let encode (claim: AttestationClaim) : string =
-        let q = JsonString.quote
+    /// The claim's canonical encoding under `cfg`: a JSON object with its members in a fixed order —
+    /// `stream`, `head` (`{"seq":…,"prevHash":…}`), `party` (`StreamConfig.spellActor cfg`), `algorithm`,
+    /// `signedAt`, `keyId` and `evidence` (an array of `[claim id, verdict]` pairs, in order). Every
+    /// string is spelled by `cfg.Quote`, a JSON string spelling, so the encoding is injective under any
+    /// one config: two claims with one encoding are one claim. Under `StreamConfig.canonical` these are
+    /// the bytes every release since `0.40.3` wrote (the party as `Actor.encode`, every control
+    /// character `\u00xx`); the config is the caller's since D294, where the live escape was named here.
+    let encode (cfg: StreamConfig) (claim: AttestationClaim) : string =
+        let q = cfg.Quote
 
         "{\"stream\":"
         + q claim.StreamId
@@ -834,7 +885,7 @@ module AttestationDescriptor =
         + ",\"prevHash\":"
         + q claim.Head.PrevHash
         + "},\"party\":"
-        + Actor.encode claim.Party
+        + StreamConfig.spellActor cfg claim.Party
         + ",\"algorithm\":"
         + q claim.Algorithm
         + ",\"signedAt\":"
@@ -847,30 +898,38 @@ module AttestationDescriptor =
            |> String.concat ",")
         + "]}"
 
-    /// The seal's pre-image: `{"attestation":1,"seq":<anchor seq>,"claim":<encode>}`, sealed as
-    /// `hashFn anchor.PrevHash preimage`. `1` is the descriptor format's version. The leading member
-    /// keeps the pre-image apart from every other chained kind's (an op record's opens `{"seq"`, a
-    /// capture's `{"capture"`, a snapshot's `{"snapshot"`), so a descriptor's seal is never another
+    /// The seal's pre-image under `cfg`: `{"attestation":1,"seq":<anchor seq>,"claim":<encode cfg>}`,
+    /// sealed as `hashFn anchor.PrevHash preimage`. `1` is the descriptor format's version. The leading
+    /// member keeps the pre-image apart from every other chained kind's (an op record's opens `{"seq"`,
+    /// a capture's `{"capture"`, a snapshot's `{"snapshot"`), so a descriptor's seal is never another
     /// record's hash by the spelling of its pre-image.
-    let private preimage (d: AttestationDescriptor) : string =
+    let private preimage (cfg: StreamConfig) (d: AttestationDescriptor) : string =
         "{\"attestation\":1,\"seq\":"
         + string d.Anchor.Seq
         + ",\"claim\":"
-        + encode d.State
+        + encode cfg d.State
         + "}"
 
-    /// `claim` sealed at `anchor`, the anchor of the segment it covers, under the chain hash of `s`
-    /// — the stream the segment is verified against. The segment is not read: the claim's `Head` is
-    /// the signer's statement, and `firstFault` is what holds it to the records.
-    let seal (s: Stream<'Op, 'State, 'Rej>) (anchor: Anchor) (claim: AttestationClaim) : AttestationDescriptor =
-        Sealed.sealOver preimage SnapshotMode.Strict s.HashFn anchor claim
+    /// `claim` sealed at `anchor`, the anchor of the segment it covers, under the chain hash of `s` —
+    /// the stream the segment is verified against — and spelled under `claimCfg` (ordinarily `s.Config`;
+    /// see the module). The segment is not read: the claim's `Head` is the signer's statement, and
+    /// `firstFault` is what holds it to the records.
+    let seal
+        (claimCfg: StreamConfig)
+        (s: Stream<'Op, 'State, 'Rej>)
+        (anchor: Anchor)
+        (claim: AttestationClaim)
+        : AttestationDescriptor =
+        Sealed.sealOver (preimage claimCfg) SnapshotMode.Strict s.HashFn anchor claim
 
     /// The first way `d` fails to describe `segment` — the records of `s` from the descriptor's
-    /// anchor: a non-`Strict` mode; the seal, recomputed under `s`; the segment's chain, walked from
+    /// anchor: a non-`Strict` mode; the seal, recomputed under `s`'s hash with the claim spelled under
+    /// `claimCfg`, the config it was sealed with; the segment's chain, walked from
     /// the anchor by the one walker (a segment the walker refuses is refused); then the segment's tip
     /// against the claim's head, its sequence (the range) before its hash. `None` when the descriptor
     /// describes the segment exactly.
     let firstFault
+        (claimCfg: StreamConfig)
         (s: Stream<'Op, 'State, 'Rej>)
         (d: AttestationDescriptor)
         (segment: OpRecord<'Op> list)
@@ -880,7 +939,7 @@ module AttestationDescriptor =
         else
             let shape = ChainShape.records s.Config s.Witness.Encode
 
-            match Sealed.firstBreakOver preimage s.HashFn shape d segment with
+            match Sealed.firstBreakOver (preimage claimCfg) s.HashFn shape d segment with
             | Some b -> Some(DescriptorFault.Broken b)
             | None ->
                 let tip = ChainShape.tip shape d.Anchor segment
@@ -927,41 +986,61 @@ module Attestation =
         : bool =
         sink.Verify attestation (OpStream.head cfg records)
 
-    /// What an attestation BY A PARTY signs (Phase 311): `hashFn head ("attest|" + Actor.encode
-    /// party)` — the head bound to the identity of the party vouching for it, so one party's signature
+    /// What an attestation BY A PARTY signs (Phase 311): `hashFn head ("attest|" + StreamConfig.spellActor
+    /// cfg party)` — the head bound to the identity of the party vouching for it, so one party's signature
     /// over a head is not another's, and a store several writers attest (one lane each) says WHO
     /// attested which head. The `attest|` prefix keeps the pre-image apart from a lane DAG node's
-    /// (`Actor.encode actor + "|" + …`, which opens with `{`), so a subject is never a node id by the
+    /// (the actor's object and `|`, which opens with `{`), so a subject is never a node id by the
     /// spelling of its pre-image. The sink signs and verifies this string exactly as it signs a bare
-    /// head; `KeyId` still names the key, the party names who vouches. The bodies are here, not in
-    /// `Capture.fs`: they are compositions of `head` and the sink, and carry no state of their own.
-    let attestationSubject (hashFn: HashFn) (party: Actor) (head: string) : string =
-        hashFn head ("attest|" + Actor.encode party)
+    /// head; `KeyId` still names the key, the party names who vouches.
+    ///
+    /// **The party is spelled as `cfg` spells it (D294).** A store names one config for everything it
+    /// chains, so this is ordinarily the config of the chain or DAG whose head this is. Under
+    /// `StreamConfig.canonical` the subject is the one every release since `0.34.0` computed
+    /// (`Actor.encode`), whatever config the chain was on, so no existing signature moves; until D294 the
+    /// live spelling was named here and no config reached it.
+    ///
+    /// **A signature over a subject has no route to another config.** It was made by someone else's
+    /// key, so no rehash carries it: `OpStream.rehash` and `Dag.rehash` move the head, and the subject
+    /// with it. An `Attestation` names no rule of its own (`Head` is the subject, a hash); the store
+    /// that declares its stream's encoding declares it. It keeps verifying against the records it was
+    /// made over under the config it was made under, and to cross the party signs the new head again.
+    let attestationSubject (cfg: StreamConfig) (hashFn: HashFn) (party: Actor) (head: string) : string =
+        hashFn head ("attest|" + StreamConfig.spellActor cfg party)
 
-    /// `attestHead` by a named party (Phase 311): signs `attestationSubject hashFn party (head
-    /// records)`. `None` from the no-op sink.
+    /// `attestHead` by a named party (Phase 311): signs `attestationSubject partyCfg hashFn party (head
+    /// cfg records)`. `None` from the no-op sink. Two configs, each named: `cfg` is the one the head is
+    /// read under (the chain's own, whose genesis is an empty chain's head), `partyCfg` the one the party
+    /// is spelled under (D294). They are ordinarily one value. They are two arguments because every
+    /// release before `0.47.0` spelled the party under the live escape whatever `cfg` was, so a
+    /// signature one of them made over a chain on a legacy config verifies with that config for `cfg`
+    /// and `StreamConfig.canonical` for `partyCfg`; one argument for both would have refused it silently.
     let attestHeadAs
         (sink: IAttestationSink)
         (cfg: StreamConfig)
+        (partyCfg: StreamConfig)
         (hashFn: HashFn)
         (party: Actor)
         (records: OpRecord<'Op> list)
         : Attestation option =
-        sink.Sign(attestationSubject hashFn party (OpStream.head cfg records))
+        sink.Sign(attestationSubject partyCfg hashFn party (OpStream.head cfg records))
 
     /// `verifyAttestation` for a party's attestation (Phase 311): `true` only when the attestation
-    /// names the subject this party's attestation of the chain's current head signs AND the sink
-    /// accepts it there — so an attestation made by another party, or over another head, is refused
-    /// before the sink is asked.
+    /// names the subject this party's attestation of the chain's current head signs, the party spelled
+    /// under `partyCfg` and the head read under `cfg` (`attestHeadAs`), AND the sink accepts it there —
+    /// so an attestation made by another party, over another head, or under another spelling of the
+    /// party, is refused before the sink is asked.
     let verifyAttestationAs
         (sink: IAttestationSink)
         (cfg: StreamConfig)
+        (partyCfg: StreamConfig)
         (hashFn: HashFn)
         (party: Actor)
         (attestation: Attestation)
         (records: OpRecord<'Op> list)
         : bool =
-        let subject = attestationSubject hashFn party (OpStream.head cfg records)
+        let subject = attestationSubject partyCfg hashFn party (OpStream.head cfg records)
+
         attestation.Head = subject && sink.Verify attestation subject
 
     /// Sign a descriptor (Phase 491): the sink signs its seal, which binds the whole claim — stream,
@@ -971,18 +1050,20 @@ module Attestation =
     let ofDescriptor (sink: IAttestationSink) (d: AttestationDescriptor) : Attestation option = sink.Sign d.Seal
 
     /// Verify an attestation of a descriptor over `segment`, the records of `s` from the descriptor's
-    /// anchor (Phase 491): the descriptor describes the segment (`AttestationDescriptor.firstFault`),
+    /// anchor (Phase 491), its claim spelled under `claimCfg`, the config it was sealed with
+    /// (`AttestationDescriptor.seal`, D294): the descriptor describes the segment (`AttestationDescriptor.firstFault`),
     /// the attestation signs exactly its seal, under the key its claim names, and the sink accepts the
     /// signature there. The sink is asked last, so a descriptor that does not describe the records is
     /// refused without it.
     let verifyDescriptor
         (sink: IAttestationSink)
+        (claimCfg: StreamConfig)
         (s: Stream<'Op, 'State, 'Rej>)
         (attestation: Attestation)
         (d: AttestationDescriptor)
         (segment: OpRecord<'Op> list)
         : Result<unit, AttestationFault> =
-        match AttestationDescriptor.firstFault s d segment with
+        match AttestationDescriptor.firstFault claimCfg s d segment with
         | Some f -> Error(AttestationFault.Descriptor f)
         | None ->
             if attestation.Head <> d.Seal then
