@@ -43,6 +43,10 @@ open Fuaran.Core
 /// where `Phantom<T>` holds nothing at `T`, holds no value of `Opt<int>` (the wire reach, the
 /// declaration check's default rule, the stability classifier). The second is the first over the
 /// argument positions a value reaches, found as a least fixed point ([[Analysis]]'s `held`).
+/// Three walks state them ([[Walk]]): `written` is the first kind, and `wire` and `folded` are both
+/// the second (neither enters an argument for its own sake). `folded` reads what a fold descends
+/// rather than what is on the wire: every member, a host-only one included, and only the inside of
+/// a list, a map or a record.
 ///
 /// The cases this type language has that the cited rule does not name: a tuple, a set, a keyed
 /// map and a list are type constructors like any other (an argument inside one is properly inside
