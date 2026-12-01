@@ -1,9 +1,12 @@
 # What a hashed path names
 
 **Status.** A design, written for fuaran-core#759. It records what the tree holds and answers five questions
-with options and a recommendation each. **The ruling is open:** it is the operator's to take, and it is not
-recorded in [`DECISIONS.md`](../DECISIONS.md) until it is. Nothing here changes code, and no phase that follows
-from it moves a byte: the encoding-profile vectors stay byte-identical throughout.
+with options and a recommendation each. **Ruled 2026-12-01 as
+[D296](../DECISIONS.md)**: questions 1, 3 and 5 as recommended. Question 2 is ruled as option C, built now rather
+than by the first record that needs it. Question 4 is ruled as option C now: the attestation names its chain hash
+in a new `ChainHash` vocabulary beside `HashFn`, not in `DigestAlgorithm`. Where this document and D296 differ,
+D296 governs. Nothing here changes code, and no phase that follows from it moves a byte: the encoding-profile
+vectors stay byte-identical throughout.
 
 Checked against the tree at `e7d6a7d1` (the `0.47.0` draft slot, cut from `v0.46.0`). Every site below is cited
 as `src/<path>.fs` and the symbol; a line number is a reading aid and goes stale.
@@ -282,9 +285,8 @@ named in this design.
 
 ## Found while checking, outside this design
 
-- Two doc comments still state the layering before D199. `src/Fuaran.Core.Text/EncodingProfile.fs` says D2
-  keeps `OpStream` free of a reference to the profile, and `src/Fuaran.Core.ContentAddress/ContentAddress.fs`
-  says the renderer and the hash live in two packages D2 keeps apart. Both have been false since D199. They are
-  left for the phase that next edits each file.
+- Two doc comments stated the layering before D199, in `src/Fuaran.Core.Text/EncodingProfile.fs` and
+  `src/Fuaran.Core.ContentAddress/ContentAddress.fs`. Both were brought up to D199 while this design was in
+  review.
 - `Dag.verifyCheckpoint` passes `StreamConfig.canonical` to a walk with an empty tail, as noted above. It is
   harmless, and it is a site a roster of hashed paths (fuaran-core#763) should classify as inert rather than miss.
