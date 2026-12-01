@@ -20,6 +20,7 @@
     "docs/host-evidence-map.json",
     "docs/host-evidence-map.md",
     "docs/host-premises.md",
+    "docs/identity-encoding-spike-vectors.json",
     "docs/idl-stability-classes.md",
     "docs/releases/**",
     "docs/units.md",

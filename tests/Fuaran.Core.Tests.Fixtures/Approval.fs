@@ -335,6 +335,10 @@ module Regenerated =
     [<Literal>]
     let RejectionSeam = "RejectionSeamCodec"
 
+    /// Phase 766 - the CBOR identity spike's vector table (`CborIdentitySpikeTests`).
+    [<Literal>]
+    let IdentityEncodingSpikeVectors = "identity-encoding-spike-vectors"
+
 /// Stems of the single files the remaining switches govern.
 module Files =
     [<Literal>]

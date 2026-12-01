@@ -462,6 +462,12 @@
     {
       "path": "tests/Fuaran.Core.Tests/frozen-witness-fields.txt",
       "heldBy": "OneDotZeroTests"
+    },
+    {
+      "path": "docs/identity-encoding-spike-vectors.json",
+      "switch": "FUARAN_REGEN",
+      "stem": "identity-encoding-spike-vectors",
+      "heldBy": "CborIdentitySpikeTests"
     }
   ]
 }

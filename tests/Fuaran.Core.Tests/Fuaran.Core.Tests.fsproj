@@ -585,6 +585,10 @@
     <!-- Phase 659 - the indexed apply entries answer what apply answers, carry the index to the tree
          they return, and cost an insert the op. Appended (append-only). -->
     <Compile Include="IndexedApplyTests.fs" />
+    <!-- Phase 766 - the CBOR identity spike: the encoder (throwaway, kept for its findings) and its evidence,
+         which writes and holds docs/identity-encoding-spike-vectors.json. Appended (append-only). -->
+    <Compile Include="CborIdentitySpike.fs" />
+    <Compile Include="CborIdentitySpikeTests.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
   <ItemGroup>
