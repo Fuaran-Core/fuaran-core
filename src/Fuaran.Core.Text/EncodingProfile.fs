@@ -13,9 +13,10 @@ namespace Fuaran.Core
 /// (`Rendering.ofProfile`), and the cross-host form is a named rendering too (`Rendering.CrossHost`).
 ///
 /// `Fuaran.Core.OpStream` names the same two profiles for the pre-images it builds itself as config
-/// constructors (`StreamConfig.legacyEscape` is `V1`, `StreamConfig.canonical` `V2`, since Phase 516);
-/// DECISIONS.md D2 keeps that package free of a reference here, so a consumer holding both maps one to
-/// the other in a two-case match.
+/// constructors (`StreamConfig.legacyEscape` is `V1`, `StreamConfig.canonical` `V2`, since Phase 516).
+/// Since DECISIONS.md D199 this type is carried once, here in the text kernel below `Wire` and
+/// `OpStream`, and both reference it; `OpStream` carries no mapping from it, so a consumer maps a
+/// profile to its config in a two-case match (`EncodingProfileVectors` does).
 [<RequireQualifiedAccess>]
 type EncodingProfile =
     /// The rendering of `0.30.0` through `0.32.0`: `\n`, `\r` and `\t` as the short escapes, every

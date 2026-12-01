@@ -6,9 +6,10 @@ namespace Fuaran.Core
 /// hashes nothing but `Canonical`'s guarded output, so a consumer cannot digest a rendering it did
 /// not pin: the profile is an argument, and the bytes are the profile's.
 ///
-/// It lives in its own package because the renderer (`Fuaran.Core.Wire`) and the hash
-/// (`Fuaran.Core.Tree`) live in two packages D2 keeps apart; this package references both, so
-/// neither references the other. SHA-256 over the UTF-8 bytes of the text — `Hash.sha256Hex`'s
+/// It is its own package, over the renderer (`Fuaran.Core.Wire`). Phase 382 placed it so because
+/// the renderer and the hash then lived in two packages D2 kept apart; since D199 the hash and the
+/// typed `Digest` are the text kernel's (`Fuaran.Core.Text`), below `Wire`. SHA-256 over the UTF-8
+/// bytes of the text — `Hash.sha256Hex`'s
 /// digest — so a store that keyed `sha256:` + `Hash.sha256Hex (Canonical.write (Rendering.ofProfile p) v)` reads the same
 /// digest here, byte for byte.
 [<RequireQualifiedAccess>]
@@ -17,8 +18,8 @@ module ContentAddress =
     open System.Runtime.CompilerServices
 
     /// SHA-256 over the UTF-8 bytes of `text`, through `Digest.ofSha256Bytes` — the bytes-level
-    /// constructor `Fuaran.Core.Tree` shares with this package alone, through its
-    /// `InternalsVisibleTo` (D122). `NoInlining` (D129): the F# optimiser would otherwise copy a body
+    /// constructor the text kernel (`Fuaran.Core.Text`) keeps internal and grants to this package
+    /// through its `InternalsVisibleTo` (D122, D199). `NoInlining` (D129): the F# optimiser would otherwise copy a body
     /// naming that internal member into a Release-built caller, which cannot reach it and fails with
     /// `MethodAccessException`. Both constructors below reach it only through here.
     [<MethodImpl(MethodImplOptions.NoInlining)>]
