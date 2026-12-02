@@ -310,6 +310,15 @@
     },
     {
       "members": [
+        "Column.aggregateWeighted",
+        "Column.isWeighted"
+      ],
+      "class": "measured-elsewhere",
+      "reason": "The weighted aggregates over two columns (Phase 617, DECISIONS.md D297) and the predicate naming the four that read a weight. Pinned by example in the column tests (the definitions bit for bit, weights of one against `Sum` and `Mean`, equal weights against the count, every refusal) and across hosts by the `weightedAggregate/` parity vectors; no model states the float folds, as none states `Column.aggregate`'s.",
+      "standIn": "tests/Fuaran.Core.Tests/ColumnTests.fs"
+    },
+    {
+      "members": [
         "Table.columnNames",
         "Table.rowCount",
         "Table.tryColumn"

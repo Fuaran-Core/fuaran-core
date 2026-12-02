@@ -398,7 +398,7 @@ families credit are credited over nested batches as well as flat ones.
 | Package | Operations | Ladder | Law family | trivial | forward | obsolete | host-seam | measured-elsewhere |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | `Fuaran.Core.AiSurface` | 33 | 0 | 19 | 1 | 0 | 0 | 0 | 13 |
-| `Fuaran.Core.Column` | 127 | 50 | 51 | 3 | 0 | 0 | 0 | 23 |
+| `Fuaran.Core.Column` | 129 | 50 | 51 | 3 | 0 | 0 | 0 | 25 |
 | `Fuaran.Core.Conformance` | 166 | 2 | 108 | 2 | 6 | 0 | 0 | 48 |
 | `Fuaran.Core.ContentAddress` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `Fuaran.Core.Function` | 203 | 54 | 92 | 5 | 0 | 0 | 0 | 52 |
@@ -418,7 +418,7 @@ families credit are credited over nested batches as well as flat ones.
 | `Fuaran.Core.Unit` | 9 | 8 | 0 | 1 | 0 | 0 | 0 | 0 |
 | `Fuaran.Core.Validator` | 65 | 0 | 25 | 3 | 0 | 0 | 0 | 37 |
 | `Fuaran.Core.Wire` | 193 | 116 | 11 | 3 | 4 | 0 | 0 | 59 |
-| **Total** | 1430 | 397 | 435 | 38 | 15 | 0 | 3 | 542 |
+| **Total** | 1432 | 397 | 435 | 38 | 15 | 0 | 3 | 544 |
 <!-- operation-coverage:end -->
 
 ## Exit criteria, with evidence
