@@ -886,7 +886,197 @@ let tests =
                     "timestamp_ns" ]
                   "the closed set, in encode order: Phase 422 appends the units, keeping the earlier prefix"
 
-              Expect.equal (ColumnType.ofTag "decimal") (Some DecimalType) "the tag resolves" ]
+              Expect.equal (ColumnType.ofTag "decimal") (Some DecimalType) "the tag resolves"
+
+          // ---- Phase 617: the weighted aggregates and the effective n ----
+          testCase "the weighted aggregates answer their pinned definitions, as sequential folds over the present pairs"
+          <| fun _ ->
+              let xs = [ 0.1; 0.2; 0.3; 1.7; -2.9; 4.4 ]
+              let ws = [ 1.25; 0.8; 0.5; 2.4; 0.55; 1.9 ]
+              let values = mkCol "x" FloatType (xs |> List.map Float)
+              let weights = mkCol "w" FloatType (ws |> List.map Float)
+              // The definitions, folded left to right from zero in the order the shard pins.
+              let sw = List.fold (+) 0.0 ws
+              let swx = List.fold2 (fun acc w x -> acc + w * x) 0.0 ws xs
+              let sww = List.fold (fun acc w -> acc + w * w) 0.0 ws
+              let m = swx / sw
+
+              let variance =
+                  List.fold2 (fun acc w x -> acc + w * ((x - m) * (x - m))) 0.0 ws xs / sw
+
+              let bits (r: Result<Cell, AggregateError>) =
+                  match r with
+                  | Ok(Float f) -> System.BitConverter.DoubleToInt64Bits f
+                  | other -> failtestf "expected a float, got %A" other
+
+              let expectBits fn (expected: float) =
+                  Expect.equal
+                      (bits (Column.aggregateWeighted fn values weights))
+                      (System.BitConverter.DoubleToInt64Bits expected)
+                      (sprintf "%A" fn)
+
+              expectBits WeightedSum swx
+              expectBits WeightedMean m
+              expectBits WeightedVariance variance
+              expectBits EffectiveN ((sw * sw) / sww)
+
+              for fn in [ WeightedSum; WeightedMean; WeightedVariance; EffectiveN ] do
+                  Expect.equal (Column.aggType fn IntType) FloatType "every weighted aggregate is a float"
+                  Expect.equal (Column.aggType fn DecimalType) FloatType "a decimal source too"
+                  Expect.isTrue (Column.isWeighted fn) "isWeighted names the four"
+
+              for fn in [ Sum; Mean; Min; Max; Count; Median; StdDev; First; Last; CountDistinct ] do
+                  Expect.isFalse (Column.isWeighted fn) "and no other"
+
+          testCase "weights of one give Sum's and Mean's bits; equal weights give the count as the effective n"
+          <| fun _ ->
+              let xs = [ 0.1; 0.2; 0.3; 1e-3; 7.77; -0.05; 1e10 ]
+              let values = mkCol "x" FloatType (xs |> List.map Float)
+              let ones = mkCol "w" FloatType (xs |> List.map (fun _ -> Float 1.0))
+              let equal = mkCol "w" FloatType (xs |> List.map (fun _ -> Float 2.5))
+
+              Expect.equal (Column.aggregateWeighted WeightedSum values ones) (Column.aggregate Sum values) "Sum"
+              Expect.equal (Column.aggregateWeighted WeightedMean values ones) (Column.aggregate Mean values) "Mean"
+
+              let stdDevSquared =
+                  match Column.aggregateWeighted WeightedVariance values ones, Column.aggregate StdDev values with
+                  | Ok(Float v), Ok(Float s) -> abs (sqrt v - s) <= 1e-12 * s
+                  | _ -> false
+
+              Expect.isTrue stdDevSquared "the variance under weights of one is StdDev squared, population-scaled"
+
+              Expect.equal
+                  (Column.aggregateWeighted EffectiveN values equal)
+                  (Ok(Float(float xs.Length)))
+                  "Kish's n over equal weights is the count"
+
+          testCase "a null in either column skips the pair; no pair, or weights summing to zero, gives Null"
+          <| fun _ ->
+              let values = mkCol "x" FloatType [ Float 1.0; Null; Float 3.0; Float 5.0 ]
+              let weights = mkCol "w" FloatType [ Float 2.0; Float 7.0; Null; Float 2.0 ]
+
+              Expect.equal
+                  (Column.aggregateWeighted WeightedMean values weights)
+                  (Ok(Float 3.0))
+                  "rows 1 and 2 skipped: (2·1 + 2·5) / 4"
+
+              Expect.equal (Column.aggregateWeighted EffectiveN values weights) (Ok(Float 2.0)) "two equal weights"
+
+              let zeros = mkCol "w" FloatType [ Float 0.0; Float 0.0; Float 0.0; Float 0.0 ]
+
+              for fn in [ WeightedSum; WeightedMean; WeightedVariance; EffectiveN ] do
+                  Expect.equal (Column.aggregateWeighted fn values zeros) (Ok Null) "Σw = 0 is Null"
+
+                  Expect.equal
+                      (Column.aggregateWeighted
+                          fn
+                          (mkCol "x" FloatType [ Null; Null ])
+                          (mkCol "w" FloatType [ Float 1.0; Null ]))
+                      (Ok Null)
+                      "no present pair is Null"
+
+          testCase "a negative or non-finite weight is refused by name, never skipped"
+          <| fun _ ->
+              let values = mkCol "x" FloatType [ Float 1.0; Null; Float 3.0 ]
+
+              for bad in [ -1.0; -1e-300; infinity; -infinity; nan ] do
+                  // Row 1's value is null: the weight is refused all the same.
+                  match
+                      Column.aggregateWeighted
+                          WeightedSum
+                          values
+                          (mkCol "w" FloatType [ Float 1.0; Float bad; Float 1.0 ])
+                  with
+                  | Error(InvalidWeight("w", detail)) -> Expect.stringContains detail "row 1" "the row is named"
+                  | other -> failtestf "weight %f: expected InvalidWeight, got %A" bad other
+
+              Expect.equal
+                  (Column.aggregateWeighted
+                      WeightedSum
+                      values
+                      (mkCol "w" FloatType [ Float 1.0; Float -0.0; Float 1.0 ]))
+                  (Ok(Float 4.0))
+                  "-0 is a weight of zero, not a negative one"
+
+          testCase "the one-column paths refuse the four by name, and the two-column path refuses the rest"
+          <| fun _ ->
+              let col = mkCol "x" FloatType [ Float 1.0; Float 2.0 ]
+              let dec = mkCol "d" DecimalType [ Decimal "1"; Decimal "2" ]
+
+              for fn in [ WeightedSum; WeightedMean; WeightedVariance; EffectiveN ] do
+                  Expect.equal (Column.aggregate fn col) (Error(WeightMissing fn)) "a float column"
+                  Expect.equal (Column.aggregate fn dec) (Error(WeightMissing fn)) "a decimal column"
+
+              for fn in [ Sum; Mean; Min; Max; Count; Median; StdDev; First; Last; CountDistinct ] do
+                  Expect.equal (Column.aggregateWeighted fn col col) (Error(WeightUnread fn)) "an unweighted fn"
+
+          testCase "the weighted aggregates read ints and decimals as floats, and refuse what holds no numbers"
+          <| fun _ ->
+              let ints = mkCol "x" IntType [ Int 1; Int 2; Int 3 ]
+              let decimals = mkCol "x" DecimalType [ Decimal "1"; Decimal "2.0"; Decimal "3" ]
+              let weights = mkCol "w" IntType [ Int 1; Int 1; Int 2 ]
+              let decimalWeights = mkCol "w" DecimalType [ Decimal "1"; Decimal "1"; Decimal "2" ]
+              let expected = Ok(Float(9.0 / 4.0))
+
+              Expect.equal (Column.aggregateWeighted WeightedMean ints weights) expected "int values, int weights"
+
+              Expect.equal
+                  (Column.aggregateWeighted WeightedMean decimals decimalWeights)
+                  expected
+                  "decimal values and weights"
+
+              let strs = mkCol "s" StringType [ Str "a"; Str "b"; Str "c" ]
+
+              match Column.aggregateWeighted WeightedSum strs weights with
+              | Error(IncompatibleAggType(WeightedSum, StringType, _)) -> ()
+              | other -> failtestf "string values: %A" other
+
+              match Column.aggregateWeighted WeightedSum ints strs with
+              | Error(InvalidWeight("s", _)) -> ()
+              | other -> failtestf "string weights: %A" other
+
+              match Column.aggregateWeighted WeightedSum ints (mkCol "w" IntType [ Int 1 ]) with
+              | Error(InvalidWeight("w", _)) -> ()
+              | other -> failtestf "a shorter weight column: %A" other
+
+              let pastFloat = "1" + String.replicate 400 "0"
+
+              match
+                  Column.aggregateWeighted
+                      WeightedMean
+                      (mkCol "x" DecimalType [ Decimal pastFloat ])
+                      (mkCol "w" IntType [ Int 1 ])
+              with
+              | Error(AggregateOverflow _) -> ()
+              | other -> failtestf "a decimal past the float range: %A" other
+
+              match
+                  Column.aggregateWeighted
+                      WeightedMean
+                      (mkCol "x" DecimalType [ Decimal "1e3" ])
+                      (mkCol "w" IntType [ Int 1 ])
+              with
+              | Error(CellOutsideType("x", DecimalType, _)) -> ()
+              | Error e -> failtestf "decimal text that is not decimal: %A" e
+              | Ok c -> failtestf "decimal text that is not decimal answered %A" c
+
+          testCase "an answer past the float range over finite values is a named overflow"
+          <| fun _ ->
+              let values = mkCol "x" FloatType [ Float 1e300; Float 1e300 ]
+              let weights = mkCol "w" FloatType [ Float 1e10; Float 1e10 ]
+
+              match Column.aggregateWeighted WeightedSum values weights with
+              | Error(AggregateOverflow detail) -> Expect.stringContains detail "weightedSum" "names the aggregate"
+              | other -> failtestf "expected AggregateOverflow, got %A" other
+
+              // A value the column HOLDS as an infinity answers what IEEE arithmetic gives.
+              Expect.equal
+                  (Column.aggregateWeighted
+                      WeightedSum
+                      (mkCol "x" FloatType [ Float infinity ])
+                      (mkCol "w" FloatType [ Float 2.0 ]))
+                  (Ok(Float infinity))
+                  "an infinite value is not an overflow" ]
 
 /// A table whose one column `c` of type `ty` holds `cells`.
 let private oneColumn (ty: ColumnType) (cells: Cell list) : Table =

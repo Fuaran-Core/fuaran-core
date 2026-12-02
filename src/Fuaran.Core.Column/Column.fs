@@ -392,6 +392,19 @@ type AggFn =
     /// `-0.0`/`0.0` coincide, and two cells of different types never collide — the count is
     /// host-identical, not host-comparison-dependent.
     | CountDistinct
+    /// Phase 617 — the WEIGHTED sum `Σ wᵢxᵢ` over the present (value, weight) pairs, a `Float`. One
+    /// of four aggregates that read a weight column beside their values, which only
+    /// `Column.aggregateWeighted` evaluates (the one-column `aggregate` refuses it as
+    /// `WeightMissing`). `Null` where no pair is present or the weights sum to zero.
+    | WeightedSum
+    /// Phase 617 — the weighted mean `Σwx / Σw`, a `Float`; `Null` as `WeightedSum` is.
+    | WeightedMean
+    /// Phase 617 — the weighted POPULATION variance `Σ w(x − m)² / Σw`, `m` the weighted mean from a
+    /// first pass, a `Float` (population-scaled, as `StdDev` is); `Null` as `WeightedSum` is.
+    | WeightedVariance
+    /// Phase 617 — Kish's effective sample size `(Σw)² / Σw²` over the present pairs, a `Float`;
+    /// `Null` as `WeightedSum` is.
+    | EffectiveN
 
 /// Why an aggregate was refused (Phase 36) — recoverable + enumerated (GP5), never a throw (GP4). A
 /// numeric aggregate (`Sum`/`Mean`/`Median`/`StdDev`) over a non-numeric column names the expected
@@ -416,6 +429,17 @@ type AggregateError =
     /// decimal text as found, and `aggregate` reads a column without validating its table —
     /// `Table.validate` refuses the same text, as `MalformedShape`, only where a table is validated.
     | CellOutsideType of column: string * colType: ColumnType * cell: string
+    /// A weighted aggregate (`WeightedSum`, `WeightedMean`, `WeightedVariance`, `EffectiveN`) asked
+    /// of the one-column `aggregate`, which has no weight to read (Phase 617): `fn` names it, and
+    /// `Column.aggregateWeighted` is the evaluation that reads one.
+    | WeightMissing of fn: AggFn
+    /// A weight column handed to an aggregate that reads none (Phase 617): `Column.aggregateWeighted`
+    /// over an unweighted `fn`, which `aggregate` evaluates.
+    | WeightUnread of fn: AggFn
+    /// A weight column a weighted aggregate cannot read (Phase 617): a present weight that is
+    /// negative or not finite (never skipped), a column that holds no numbers, or one whose length is
+    /// not the values'. `column` is the weight column; `detail` says which, with the row and value.
+    | InvalidWeight of column: string * detail: string
 
 /// THE CODEC ENVELOPE — the closed set of refusals of the columnar codec, of `Table.validate` and of
 /// `Column.ofCells`, the substrate's recoverable error discipline (GP4/GP5): every failure *names
@@ -1288,6 +1312,10 @@ module Column =
         | First -> "first"
         | Last -> "last"
         | CountDistinct -> "countDistinct"
+        | WeightedSum -> "weightedSum"
+        | WeightedMean -> "weightedMean"
+        | WeightedVariance -> "weightedVariance"
+        | EffectiveN -> "effectiveN"
 
     /// A decimal column's present rows as `aggregate` admits them (Phase 299), walked in row order:
     /// each text CANONICALISED and handed to `step` with its row, so `1.50` and `1.5` are one value
@@ -1328,14 +1356,19 @@ module Column =
             Error(AggregateOverflow("sum overflowed int32: " + string r))
 
     /// The output column type of an aggregate over a source of type `srcType` (Phase 36) — `Count` is
-    /// int; `Mean`/`Median`/`StdDev` are float; the rest keep the source type.
+    /// int; `Mean`/`Median`/`StdDev` and the four weighted aggregates (Phase 617) are float; the rest
+    /// keep the source type.
     let aggType (fn: AggFn) (srcType: ColumnType) : ColumnType =
         match fn with
         | Count
         | CountDistinct -> IntType
         | Mean
         | Median
-        | StdDev -> FloatType
+        | StdDev
+        | WeightedSum
+        | WeightedMean
+        | WeightedVariance
+        | EffectiveN -> FloatType
         | Sum
         | Min
         | Max
@@ -1833,7 +1866,11 @@ module Column =
         | Count
         | First
         | Last
-        | CountDistinct -> false
+        | CountDistinct
+        | WeightedSum
+        | WeightedMean
+        | WeightedVariance
+        | EffectiveN -> false
 
     /// Every aggregate over a decimal column: the admission walk (`walkDecimals`), whose refusal
     /// outranks every answer, folding `Count`, `First`, `Last`, the exact `Sum` and the float-valued
@@ -1914,6 +1951,11 @@ module Column =
         | Median ->
             let refusal, acc = foldDecimals (keepsNumbers fn)
             answer refusal (fun () -> floatAnswer col fn (fun () -> snd (foldDecimals true)) acc)
+        // `aggregate` refuses these before it reaches a column (Phase 617).
+        | WeightedSum
+        | WeightedMean
+        | WeightedVariance
+        | EffectiveN -> Error(WeightMissing fn)
 
     /// Compute one aggregate over a column with the pinned null/coercion/float semantics (Phase 36) —
     /// the public surface the compute layer's `GroupBy`/`Pivot` *call* (the single source of truth, not
@@ -1961,6 +2003,10 @@ module Column =
     ///
     /// `StdDev` IS THE POPULATION FORM: the square root of the mean squared deviation, dividing by
     /// the count `n`, not the sample form's `n - 1`. One value has a standard deviation of `0`.
+    ///
+    /// The four weighted aggregates (Phase 617) read a weight column this function does not have:
+    /// each is refused by name, as `WeightMissing`, whatever the column; `aggregateWeighted`
+    /// evaluates them.
     let aggregate (fn: AggFn) (col: Column) : Result<Cell, AggregateError> =
         // The aggregate and the column are read by PATTERN, never by `=` (Phase 353): a union's `=`
         // is a structural-equality call under Fable, and a pivot calls this once per (group,
@@ -1976,6 +2022,7 @@ module Column =
             | Timestamps _ -> false
 
         match col.Data, fn with
+        | _, (WeightedSum | WeightedMean | WeightedVariance | EffectiveN) -> Error(WeightMissing fn)
         | Decimals(xs, v), _ -> aggregateDecimals fn col xs v
         | _, Count -> Ok(Int(presentRowCount (length col) (validity col)))
         | _, First -> Ok(cell 0 col)
@@ -1988,3 +2035,208 @@ module Column =
         | Ints(xs, v), Sum -> intSum xs v
         | _, (Sum | Mean | StdDev | Median) ->
             floatAnswer col fn (fun () -> foldNumbers col true) (foldNumbers col (keepsNumbers fn))
+
+    /// Is `fn` one of the four weighted aggregates (Phase 617) — `WeightedSum`, `WeightedMean`,
+    /// `WeightedVariance`, `EffectiveN` — which read a weight column beside their values, so that
+    /// `aggregateWeighted` evaluates them and `aggregate` refuses them?
+    let isWeighted (fn: AggFn) : bool =
+        match fn with
+        | WeightedSum
+        | WeightedMean
+        | WeightedVariance
+        | EffectiveN -> true
+        | Sum
+        | Mean
+        | Min
+        | Max
+        | Count
+        | Median
+        | StdDev
+        | First
+        | Last
+        | CountDistinct -> false
+
+    /// A numeric column read row by row for a weighted aggregate (Phase 617): whether each row is
+    /// present, and its number — an int as its float, a float as itself, a decimal canonicalised and
+    /// read at its nearest float, as `Mean` reads one. `None` for a column that holds no numbers. A
+    /// decimal whose text is not decimal text anywhere in the column is the named `CellOutsideType`;
+    /// otherwise the first decimal past the float range is the named `AggregateOverflow`, its
+    /// message ending `pastFloat`.
+    let private numbersByRow (col: Column) (pastFloat: string) : Result<(bool[] * float[]) option, AggregateError> =
+        let n = length col
+        let present: bool[] = Array.zeroCreate n
+        let numbers: float[] = Array.zeroCreate n
+        let rows = ColumnStorage.presentRows n (validity col)
+
+        match col.Data with
+        | Ints(xs, _) ->
+            for i in 0 .. rows.Count - 1 do
+                if ColumnStorage.isSet rows i then
+                    present[i] <- true
+                    numbers[i] <- float xs.Items[xs.Offset + i]
+
+            Ok(Some(present, numbers))
+        | Floats(xs, _) ->
+            for i in 0 .. rows.Count - 1 do
+                if ColumnStorage.isSet rows i then
+                    present[i] <- true
+                    numbers[i] <- xs.Items[xs.Offset + i]
+
+            Ok(Some(present, numbers))
+        | Decimals(xs, v) ->
+            let past = ref None
+
+            let outside =
+                walkDecimals col xs v (fun i text ->
+                    match DecimalText.tryToFloat text with
+                    | Some f ->
+                        present[i] <- true
+                        numbers[i] <- f
+                    | None ->
+                        if past.Value.IsNone then
+                            past.Value <-
+                                Some(
+                                    AggregateOverflow(
+                                        col.Name
+                                        + ": the decimal "
+                                        + text
+                                        + " is past the float range, and "
+                                        + pastFloat
+                                    )
+                                ))
+
+            match outside, past.Value with
+            | Some e, _
+            | None, Some e -> Error e
+            | None, None -> Ok(Some(present, numbers))
+        | Bools _
+        | Strs _
+        | Dates _
+        | Timestamps _ -> Ok None
+
+    /// Compute one WEIGHTED aggregate over a column of values and a column of weights, row for row
+    /// (Phase 617, `DECISIONS.md` D-entry of that phase) — the two-column evaluation the compute
+    /// layer's `GroupBy` calls for the four aggregates `aggregate` refuses. Every definition is a
+    /// sequential left-to-right fold over the PRESENT pairs, in row order and in `+ − × ÷` only (a
+    /// null in either column skips the pair), so the bits are pinned:
+    ///
+    ///  - `WeightedSum = Σ wᵢxᵢ`, each product rounded, then added to the running total from `0`.
+    ///  - `WeightedMean = Σwx / Σw`, the two totals of the same pass.
+    ///  - `WeightedVariance = Σ wᵢ((xᵢ − m)(xᵢ − m)) / Σw`, `m` the weighted mean of a FIRST pass —
+    ///    two passes, never the one-pass expansion `Σwx²/Σw − m²`, which cancels — and
+    ///    POPULATION-scaled (by `Σw`), as `StdDev` divides by `n`.
+    ///  - `EffectiveN = (Σw · Σw) / Σw²` (Kish), `Σw²` the running total of `wᵢ · wᵢ`.
+    ///
+    /// Each is a `Float` (`aggType`), a decimal read at its nearest float as `Mean` reads one. Over
+    /// weights of one, `WeightedSum` is a float `Sum`'s bits and `WeightedMean` is `Mean`'s (`1 · x`
+    /// is `x` exactly, and a sum of ones is exact); over equal weights `EffectiveN` is the count.
+    /// `Null` where no pair is present or the weights of the present pairs sum to zero.
+    ///
+    /// Refused by name, never skipped: an unweighted `fn` (`WeightUnread`); a weight column whose
+    /// length is not the values' (`InvalidWeight`); then every refusal of the VALUES — a decimal
+    /// text that is not decimal (`CellOutsideType`), a column of no numbers (`IncompatibleAggType`),
+    /// a decimal past the float range (`AggregateOverflow`) — before the weights' (the same two
+    /// decimal refusals, and a column of no numbers as `InvalidWeight`); then the first present
+    /// weight, in row order, that is negative or not finite (`InvalidWeight`), whether or not its
+    /// value is present. An answer that leaves the float range while every value read was finite is
+    /// a named `AggregateOverflow` — there is no second form, as a float `Sum` has none; a value
+    /// column that holds a NaN or an infinity answers what IEEE arithmetic gives.
+    let aggregateWeighted (fn: AggFn) (values: Column) (weights: Column) : Result<Cell, AggregateError> =
+        let n = length values
+
+        if not (isWeighted fn) then
+            Error(WeightUnread fn)
+        elif length weights <> n then
+            Error(
+                InvalidWeight(
+                    weights.Name,
+                    "the weight column has "
+                    + string (length weights)
+                    + " rows and the values "
+                    + string n
+                )
+            )
+        else
+            match numbersByRow values (aggFnTag fn + " is a float") with
+            | Error e -> Error e
+            | Ok None -> Error(IncompatibleAggType(fn, values.Type, [ IntType; FloatType; DecimalType ]))
+            | Ok(Some(xPresent, xs)) ->
+                match numbersByRow weights "a weight is read as a float" with
+                | Error e -> Error e
+                | Ok None ->
+                    Error(
+                        InvalidWeight(
+                            weights.Name,
+                            "a "
+                            + ColumnType.tag weights.Type
+                            + " column; a weight is an int, a float or a decimal"
+                        )
+                    )
+                | Ok(Some(wPresent, ws)) ->
+                    let invalid =
+                        Seq.init n id
+                        |> Seq.tryFind (fun i -> wPresent[i] && not (isFiniteFloat ws[i] && ws[i] >= 0.0))
+
+                    match invalid with
+                    | Some i ->
+                        // The value is not rendered: a float's text is the host's, and this message is
+                        // the same on every host.
+                        let why =
+                            if isFiniteFloat ws[i] then
+                                "is negative"
+                            else
+                                "is not finite"
+
+                        Error(InvalidWeight(weights.Name, "row " + string i + ": the weight " + why))
+                    | None ->
+                        let mutable pairs = 0
+                        let mutable sw = 0.0
+                        let mutable swx = 0.0
+                        let mutable sww = 0.0
+                        let mutable finite = true
+
+                        for i in 0 .. n - 1 do
+                            if xPresent[i] && wPresent[i] then
+                                pairs <- pairs + 1
+                                sw <- sw + ws[i]
+                                swx <- swx + ws[i] * xs[i]
+                                sww <- sww + ws[i] * ws[i]
+
+                                if not (isFiniteFloat xs[i]) then
+                                    finite <- false
+
+                        let answer =
+                            match fn with
+                            | WeightedSum -> Some(swx, finite)
+                            | WeightedMean -> Some(swx / sw, finite)
+                            | WeightedVariance ->
+                                let m = swx / sw
+                                let mutable squares = 0.0
+
+                                for i in 0 .. n - 1 do
+                                    if xPresent[i] && wPresent[i] then
+                                        let d = xs[i] - m
+                                        squares <- squares + ws[i] * (d * d)
+
+                                Some(squares / sw, finite)
+                            // It reads only the weights, each finite (checked above).
+                            | EffectiveN -> Some((sw * sw) / sww, true)
+                            | Sum
+                            | Mean
+                            | Min
+                            | Max
+                            | Count
+                            | Median
+                            | StdDev
+                            | First
+                            | Last
+                            | CountDistinct -> None
+
+                        match answer with
+                        | None -> Error(WeightUnread fn)
+                        | Some _ when pairs = 0 || sw = 0.0 -> Ok Null
+                        | Some(a, inputFinite) ->
+                            if isFiniteFloat a || not inputFinite then
+                                Ok(Float a)
+                            else
+                                Error(AggregateOverflow(values.Name + ": " + aggFnTag fn + " left the float range"))

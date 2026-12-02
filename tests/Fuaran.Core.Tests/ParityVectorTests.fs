@@ -601,7 +601,34 @@ let private expected: (string * string) list =
       "queryDecl/dispatch/parked-with-another-reads-grant",
       @"refused:0:{""$type"":""queryApprovalRequired"",""policy"":""ceiling""}"
       "queryDecl/dispatch/granted", "performed:1"
-      "queryDecl/dispatch/allowed", "performed:1" ]
+      "queryDecl/dispatch/allowed", "performed:1"
+      // Phase 617 — the four weighted aggregates over weights of one, equal weights, weights spanning 1e-6 to
+      // 1e6 and design weights with skipped pairs; the weights-of-one identities, the two Nulls and the refusals.
+      "weightedAggregate/weighted-sum/ones", "3.8000000000000003"
+      "weightedAggregate/weighted-mean/ones", "0.6333333333333334"
+      "weightedAggregate/weighted-variance/ones", "4.732222222222223"
+      "weightedAggregate/effective-n/ones", "6"
+      "weightedAggregate/weighted-sum/equal", "9.5"
+      "weightedAggregate/weighted-mean/equal", "0.6333333333333333"
+      "weightedAggregate/weighted-variance/equal", "4.732222222222222"
+      "weightedAggregate/effective-n/equal", "6"
+      "weightedAggregate/weighted-sum/span", "201691.3047001"
+      "weightedAggregate/weighted-mean/span", "0.20148921061866956"
+      "weightedAggregate/weighted-variance/span", "0.002274346503243571"
+      "weightedAggregate/effective-n/span", "1.0020060079999882"
+      "weightedAggregate/weighted-sum/design", "10.969999999999999"
+      "weightedAggregate/weighted-mean/design", "1.7983606557377048"
+      "weightedAggregate/weighted-variance/design", "4.69343993550121"
+      "weightedAggregate/effective-n/design", "3.3119715175789937"
+      "weightedAggregate/sum-of-ones-is-sum", "3.8000000000000003"
+      "weightedAggregate/mean-of-ones-is-mean", "0.6333333333333334"
+      "weightedAggregate/zero-weights-null", "<null>"
+      "weightedAggregate/no-pair-null", "<null>"
+      "weightedAggregate/negative-weight-refused", "<invalid-weight>"
+      "weightedAggregate/infinite-weight-refused", "<invalid-weight>"
+      "weightedAggregate/one-column-refused", "<refused>"
+      "weightedAggregate/unweighted-fn-refused", "<weight-unread>"
+      "weightedAggregate/overflow", "<overflow>" ]
 
 /// The families the table must keep covering. A vector set is only as good as what it reaches, and
 /// nothing about a green comparison says the list was not quietly emptied of the hard cases — the
@@ -617,6 +644,7 @@ let private families =
       "chain/"
       "confRng/"
       "aggregate/"
+      "weightedAggregate/"
       "tryUtf8Bytes/"
       "canonTryRender/"
       "render/"

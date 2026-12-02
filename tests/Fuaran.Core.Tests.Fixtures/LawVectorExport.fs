@@ -2157,6 +2157,9 @@ module LawVectorExport =
             | IncompatibleAggType _ -> "IncompatibleAggType"
             | AggregateOverflow _ -> "AggregateOverflow"
             | CellOutsideType _ -> "CellOutsideType"
+            | WeightMissing _ -> "WeightMissing"
+            | WeightUnread _ -> "WeightUnread"
+            | InvalidWeight _ -> "InvalidWeight"
 
         let aggFnTag (fn: AggFn) : string =
             match fn with
@@ -2170,6 +2173,10 @@ module LawVectorExport =
             | First -> "first"
             | Last -> "last"
             | CountDistinct -> "countDistinct"
+            | WeightedSum -> "weightedSum"
+            | WeightedMean -> "weightedMean"
+            | WeightedVariance -> "weightedVariance"
+            | EffectiveN -> "effectiveN"
 
         /// A one-column decimal document (column `c`) whose `values` array is `values`, raw JSON.
         let document (values: string list) : string =

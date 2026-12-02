@@ -322,6 +322,84 @@ let private decimalAggregate (fn: AggFn) (cells: Cell list) : string =
         | Error(IncompatibleAggType _) -> "<incompatible>"
         | Error(AggregateOverflow _) -> "<overflow>"
         | Error(CellOutsideType _) -> "<outside-type>"
+        | Error(WeightMissing _) -> "<weight-missing>"
+        | Error(WeightUnread _) -> "<weight-unread>"
+        | Error(InvalidWeight _) -> "<invalid-weight>"
+
+/// Phase 617 — `Column.aggregateWeighted` over a value column and a weight column, the float through
+/// the canonical layout, `Null` as `<null>`, or the refusal's class.
+let private weightedAggregate (fn: AggFn) (values: Column) (weights: Column) : string =
+    match Column.aggregateWeighted fn values weights with
+    | Ok(Float f) -> FloatLayout.canonical f
+    | Ok Null -> "<null>"
+    | Ok _ -> "<not-a-float>"
+    | Error(IncompatibleAggType _) -> "<incompatible>"
+    | Error(AggregateOverflow _) -> "<overflow>"
+    | Error(CellOutsideType _) -> "<outside-type>"
+    | Error(WeightMissing _) -> "<weight-missing>"
+    | Error(WeightUnread _) -> "<weight-unread>"
+    | Error(InvalidWeight _) -> "<invalid-weight>"
+
+/// A float column of the given cells, `None` a null (Phase 617's rows).
+let private floatsOrNull (name: string) (xs: float option list) : Column =
+    match Column.ofCells name FloatType (xs |> List.map (Option.map Float >> Option.defaultValue Null)) with
+    | Ok c -> c
+    | Error e -> failwithf "%A" e
+
+/// The values Phase 617's weighted rows read: tenths, whose sums round, so a reordered fold shows.
+let private weightedValues: float option list =
+    [ Some 0.1; Some 0.2; Some 0.3; Some 1.7; Some -2.9; Some 4.4 ]
+
+/// Phase 617 — the four weighted aggregates over four weightings of `weightedValues`: weights of
+/// one (`WeightedSum` is `Sum`'s bits, `WeightedMean` is `Mean`'s), equal weights of 2.5 (`EffectiveN`
+/// is the count), weights spanning `1e-6` to `1e6`, and design weights over a base with a null
+/// value and a null weight (each skips its pair); then the refusals and the two `Null`s.
+let private weightedRows: (string * string) list =
+    let values = floatsOrNull "x" weightedValues
+
+    let weightings =
+        [ "ones", List.replicate 6 (Some 1.0)
+          "equal", List.replicate 6 (Some 2.5)
+          "span", [ Some 1e-6; Some 1e6; Some 0.001; Some 1000.0; Some 3.0; Some 1e-3 ]
+          "design", [ Some 1.25; Some 0.8; None; Some 2.4; Some 0.55; Some 1.9 ] ]
+
+    let fns =
+        [ "weighted-sum", WeightedSum
+          "weighted-mean", WeightedMean
+          "weighted-variance", WeightedVariance
+          "effective-n", EffectiveN ]
+
+    let designBase =
+        floatsOrNull "x" [ Some 0.1; None; Some 0.3; Some 1.7; Some -2.9; Some 4.4 ]
+
+    [ for wName, ws in weightings do
+          for fName, fn in fns do
+              let xs = if wName = "design" then designBase else values
+              "weightedAggregate/" + fName + "/" + wName, weightedAggregate fn xs (floatsOrNull "w" ws) ]
+    @ [ "weightedAggregate/sum-of-ones-is-sum", floatAggregate Sum (weightedValues |> List.choose id)
+        "weightedAggregate/mean-of-ones-is-mean", floatAggregate Mean (weightedValues |> List.choose id)
+        "weightedAggregate/zero-weights-null",
+        weightedAggregate WeightedMean values (floatsOrNull "w" (List.replicate 6 (Some 0.0)))
+        "weightedAggregate/no-pair-null",
+        weightedAggregate WeightedSum values (floatsOrNull "w" (List.replicate 6 None))
+        "weightedAggregate/negative-weight-refused",
+        weightedAggregate
+            WeightedMean
+            values
+            (floatsOrNull "w" [ Some 1.0; Some -1.0; Some 1.0; Some 1.0; Some 1.0; Some 1.0 ])
+        "weightedAggregate/infinite-weight-refused",
+        weightedAggregate
+            EffectiveN
+            values
+            (floatsOrNull "w" [ Some 1.0; Some infinity; Some 1.0; Some 1.0; Some 1.0; Some 1.0 ])
+        "weightedAggregate/one-column-refused", floatAggregate WeightedSum (weightedValues |> List.choose id)
+        "weightedAggregate/unweighted-fn-refused",
+        weightedAggregate Mean values (floatsOrNull "w" (List.replicate 6 (Some 1.0)))
+        "weightedAggregate/overflow",
+        weightedAggregate
+            WeightedSum
+            (floatsOrNull "x" [ Some 1e300; Some 1e300 ])
+            (floatsOrNull "w" [ Some 1e10; Some 1e10 ]) ]
 
 /// The decimal column the aggregate rows read: two spellings of one value (`1.50` built directly,
 /// `1.5` canonical), a negative, an `Int` (the lossless promotion `widens` pins), and a `Null`.
@@ -1537,6 +1615,8 @@ let vectors: (string * string) list =
       "laws/queryLaws", lawSummary (Conformance.queryLaws 4242 200)
       "laws/policyLaws", lawSummary (Conformance.policyLaws 4242 200) ]
     @ queryDeclarationRows
+    // Phase 617 — appended after every earlier row, so each keeps its place.
+    @ weightedRows
 
 /// The hash SWEEP's inputs — absorbed from the retired `tests/hash-parity-probe` (Phase 217), so the
 /// arithmetic cases that separate the two pipelines are run on every cross-pipeline check rather

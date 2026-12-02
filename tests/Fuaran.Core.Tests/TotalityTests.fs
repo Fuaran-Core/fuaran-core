@@ -80,6 +80,10 @@ module private Before =
         | First -> "first"
         | Last -> "last"
         | CountDistinct -> "countDistinct"
+        | WeightedSum -> "weightedSum"
+        | WeightedMean -> "weightedMean"
+        | WeightedVariance -> "weightedVariance"
+        | EffectiveN -> "effectiveN"
 
     let private distinctToken (c: Cell) : string =
         match c with
@@ -164,6 +168,11 @@ module private Before =
                     Error(IncompatibleAggType(fn, col.Type, [ IntType; FloatType; DecimalType ]))
 
             match fn with
+            // The weighted four read a weight this oracle has no column for (Phase 617).
+            | WeightedSum
+            | WeightedMean
+            | WeightedVariance
+            | EffectiveN -> Error(WeightMissing fn)
             | Count -> Ok(Int(List.length (present ())))
             | CountDistinct -> Ok(Int(present () |> List.map distinctToken |> List.distinct |> List.length))
             | First ->
@@ -301,6 +310,10 @@ module private CellWalk =
         | First -> "first"
         | Last -> "last"
         | CountDistinct -> "countDistinct"
+        | WeightedSum -> "weightedSum"
+        | WeightedMean -> "weightedMean"
+        | WeightedVariance -> "weightedVariance"
+        | EffectiveN -> "effectiveN"
 
     /// A present cell as `aggregate` admits it (Phase 299): a `Decimal` cell passes CANONICALISED,
     /// and one whose text is not decimal text is a named `CellOutsideType`. Every other cell passes:
@@ -328,7 +341,11 @@ module private CellWalk =
         | CountDistinct -> IntType
         | Mean
         | Median
-        | StdDev -> FloatType
+        | StdDev
+        | WeightedSum
+        | WeightedMean
+        | WeightedVariance
+        | EffectiveN -> FloatType
         | Sum
         | Min
         | Max
@@ -695,6 +712,10 @@ module private CellWalk =
         // non-numeric column folds nothing and is refused once the pass has admitted every cell.
         let fold =
             match fn with
+            | WeightedSum
+            | WeightedMean
+            | WeightedVariance
+            | EffectiveN -> passFold (fun _ -> Error(WeightMissing fn))
             | Count -> passFold (fun p -> Ok(Int p.Count))
             | First -> passFold (fun p -> Ok p.First)
             | Last -> passFold (fun p -> Ok p.Last)
@@ -1001,7 +1022,11 @@ let private sameAnswer (fn: AggFn) (a: Result<Cell, AggregateError>) (b: Result<
             | Count
             | Median
             | StdDev
-            | CountDistinct -> false
+            | CountDistinct
+            | WeightedSum
+            | WeightedMean
+            | WeightedVariance
+            | EffectiveN -> false
 
         BitConverter.DoubleToInt64Bits x = BitConverter.DoubleToInt64Bits y
         || (not held && Double.IsNaN x && Double.IsNaN y)
