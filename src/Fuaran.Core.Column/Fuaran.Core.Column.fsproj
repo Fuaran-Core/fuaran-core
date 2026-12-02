@@ -13,6 +13,7 @@
     <Compile Include="Cell.fs" />
     <Compile Include="Field.fs" />
     <Compile Include="Vector.fs" />
+    <Compile Include="ColumnData.fs" />
     <Compile Include="Column.fs" />
     <Compile Include="Table.fs" />
     <Compile Include="Schema.fs" />
