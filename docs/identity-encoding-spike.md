@@ -168,7 +168,7 @@ A `value` is written in a form any JSON reader can hold without losing what the 
 | `{"obj": [[key, value], ...]}` | `JObj`, members in authored order, each key a `str` or `utf16` form |
 | `{"nested": {"depth": n, "leaf": v}}` | `v` inside `n` single-item arrays (so a value nested past a reader's cap is still one row) |
 
-`corpus` gives each conformance file's value count and its root's identity; `memberOrderClasses` counts the
+`corpus` gives each conformance file's value count and its root's identity, taken with every `kitVersion` string blanked (the stamp moves at each slot opening, the values do not, so the table holds across one); `memberOrderClasses` counts the
 identity classes with more than one authored text, and `memberOrderExamples` lists them.
 
 ## What is not shown

@@ -222,6 +222,22 @@ let private oracleNumber (f: float) : byte[] =
 
 // ---- the committed conformance corpus ---------------------------------------------------------
 
+/// `v` with every `kitVersion` member's string blanked, at any depth. The stamp names the kit slot a file
+/// was last re-stamped at, so it moves at every `open-slot` while the file's values do not; the table
+/// witnesses the values, so its identities are taken over the stamp-free form (the table then holds
+/// across a slot opening, which is a re-stamp and nothing else).
+let rec stampFree (v: JVal) : JVal =
+    match v with
+    | JArr xs -> JArr(List.map stampFree xs)
+    | JObj fs ->
+        fs
+        |> List.map (fun (k, x) ->
+            match k, x with
+            | "kitVersion", JStr _ -> k, JStr ""
+            | _ -> k, stampFree x)
+        |> JObj
+    | x -> x
+
 /// Every `.json` under conformance/, repository-relative with `/`, in ordinal order.
 let private corpusFiles: Lazy<(string * JVal) list> =
     lazy
@@ -232,7 +248,7 @@ let private corpusFiles: Lazy<(string * JVal) list> =
          |> Array.sortWith (fun (a, _) (b, _) -> String.CompareOrdinal(a, b))
          |> Array.map (fun (rel, f) ->
              match Json.parse (File.ReadAllText f) with
-             | Ok v -> rel, v
+             | Ok v -> rel, stampFree v
              | Error why -> failtestf "%s does not parse: %s" rel why)
          |> List.ofArray)
 
@@ -632,6 +648,39 @@ let tests =
                       |> List.distinct
 
                   Expect.equal sorted.Length 1 (sprintf "class %s differs in member order and nothing else" id))
+
+          testCase "the table does not move when a slot opening re-stamps kitVersion" (fun _ ->
+              let doc stamp =
+                  match
+                      Json.parse (
+                          sprintf
+                              "{\"kitVersion\": \"%s\", \"laws\": [{\"kitVersion\": \"%s\", \"n\": 1}]}"
+                              stamp
+                              stamp
+                      )
+                  with
+                  | Ok v -> v
+                  | Error why -> failtestf "%s" why
+
+              Expect.equal
+                  (idHex (stampFree (doc "0.47.1")))
+                  (idHex (stampFree (doc "0.47.2")))
+                  "stamp-free identity ignores the stamp"
+
+              Expect.notEqual
+                  (idHex (doc "0.47.1"))
+                  (idHex (doc "0.47.2"))
+                  "the stamped identity does move: the probe sees the stamp"
+
+              let moved =
+                  match
+                      Json.parse "{\"kitVersion\": \"0.47.1\", \"n\": 1}",
+                      Json.parse "{\"kitVersion\": \"0.47.1\", \"n\": 2}"
+                  with
+                  | Ok a, Ok b -> idHex (stampFree a) <> idHex (stampFree b)
+                  | _ -> failtest "parse"
+
+              Expect.isTrue moved "a changed value still moves the identity")
 
           testCase "the vector table is what this run writes, byte for byte" (fun _ ->
               let text = vectorsText ()
