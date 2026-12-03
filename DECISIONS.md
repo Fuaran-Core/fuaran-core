@@ -24,6 +24,8 @@ and the commit that closes the slot refuses it (D275).
 |---|---|---|---|
 | D297 | 2026-12-02 | the weighted aggregates and Kish's effective n are `AggFn` cases, evaluated over two columns by `Column.aggregateWeighted` as sequential folds over the present pairs, a two-pass population variance, every one a float, and refused by name by the one-column `aggregate` | Live |
 | D296 | 2026-12-01 | a hashed path takes the encoding it hashes under by name: `EncodingProfile` is the one name, a chain path takes the config derived from it, the cross-host forms are named on the rendering side, a record with no name reads as `v2`, an attestation names its chain hash, and no byte seam is added yet | Live |
+| D295 | 2026-12-03 | never minted | Never-minted |
+| D294 | 2026-12-03 | never minted | Never-minted |
 | D293 | 2026-11-28 | the F\* target never models a vocabulary the declaration check refuses; a value a presence-keyed case synthesises is held to the canonical-value rule; the certified vocabulary holds every form the model's type takes (amends D289.2, D289.3, D292.2 and D292.3) | Live |
 | D292 | 2026-11-28 | the declaration check refuses an alias spelt as a key its object already carries and a declared default that is not canonical, so no backend meets either; the F\* model's refusal of the first is gone, and of the second only a value written in another spelling reaches it (amends D190.1, D190.2 and D291.3) | Amended-by D293 |
 | D291 | 2026-11-28 | refusing an alias or a presence condition is the exception: the F\* model carries one beside a presence-keyed union, on the node envelope and in a declared default where the condition holds, and refuses only what its type cannot state; a generated F# module holding both a presence-keyed union and an alias or a condition compiles (amends D290.4 and D290.5) | Amended-by D292 |
@@ -318,6 +320,23 @@ and the commit that closes the slot refuses it (D275).
 | D2 | 2026-06-17 | `OpStream` and `Wire` are standalone; the rest depend on `Tree` | Amended-by D199 |
 | D1 | 2026-06-17 | `Severity` is `[<RequireQualifiedAccess>]` | Live |
 <!-- decisions-index:end -->
+
+## 2026-12-03 — D295: never minted
+
+**Status:** Never-minted
+
+No decision on `main` carries D295. A branch that has not landed (`b666d461`, the argument law file's reading
+of a tree as authored) wrote the number; the `0.47.0` release closes the slot, and D275 refuses a missing number
+there, so the number is given up here and the branch takes a new one when it lands. It is not reused.
+
+## 2026-12-03 — D294: never minted
+
+**Status:** Never-minted
+
+No decision on `main` carries D294. It was held by a change that had not landed when D296 was recorded above
+it (Phase 759's driver numbered past D294 and D295 for that reason); the `0.47.0` release closes the slot, and
+D275 refuses a missing number there, so the number is given up here and the change that held it takes a new one
+when it lands. It is not reused.
 
 ## 2026-12-02 — D297: the weighted aggregates and Kish's effective n are `AggFn` cases, evaluated over two columns by `Column.aggregateWeighted` as sequential folds over the present pairs, a two-pass population variance, every one a float, and refused by name by the one-column `aggregate`
 
