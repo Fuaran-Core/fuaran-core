@@ -406,8 +406,8 @@ families credit are credited over nested batches as well as flat ones.
 | `Fuaran.Core.Idl.Cli` | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
 | `Fuaran.Core.Idl.Codegen` | 56 | 9 | 0 | 0 | 0 | 0 | 0 | 47 |
 | `Fuaran.Core.Observer` | 12 | 0 | 7 | 1 | 0 | 0 | 0 | 4 |
-| `Fuaran.Core.OpStream` | 130 | 28 | 39 | 3 | 2 | 0 | 2 | 56 |
-| `Fuaran.Core.OpStream.Dag` | 87 | 38 | 26 | 0 | 0 | 0 | 0 | 23 |
+| `Fuaran.Core.OpStream` | 132 | 28 | 39 | 3 | 2 | 0 | 2 | 58 |
+| `Fuaran.Core.OpStream.Dag` | 88 | 38 | 26 | 0 | 0 | 0 | 0 | 24 |
 | `Fuaran.Core.Ops` | 63 | 21 | 12 | 14 | 0 | 0 | 0 | 16 |
 | `Fuaran.Core.Projection` | 13 | 0 | 8 | 0 | 0 | 0 | 0 | 5 |
 | `Fuaran.Core.Propagation` | 27 | 8 | 5 | 0 | 0 | 0 | 0 | 14 |
@@ -418,7 +418,7 @@ families credit are credited over nested batches as well as flat ones.
 | `Fuaran.Core.Unit` | 9 | 8 | 0 | 1 | 0 | 0 | 0 | 0 |
 | `Fuaran.Core.Validator` | 65 | 0 | 25 | 3 | 0 | 0 | 0 | 37 |
 | `Fuaran.Core.Wire` | 193 | 116 | 11 | 3 | 4 | 0 | 0 | 59 |
-| **Total** | 1432 | 397 | 435 | 38 | 15 | 0 | 3 | 544 |
+| **Total** | 1435 | 397 | 435 | 38 | 15 | 0 | 3 | 547 |
 <!-- operation-coverage:end -->
 
 ## Exit criteria, with evidence

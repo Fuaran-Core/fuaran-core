@@ -197,6 +197,12 @@ module EncodingProfileVectors =
     /// The genesis node's pre-image for one actor and the empty op, under `reveal`.
     let private nodePreimage (actor: string) : string = "#" + actor + "|{}"
 
+    /// The other of the two profiles: the one whose spelling a positive control holds apart.
+    let private otherOf (p: EncodingProfile) : EncodingProfile =
+        match p with
+        | EncodingProfile.V1 -> EncodingProfile.V2
+        | EncodingProfile.V2 -> EncodingProfile.V1
+
     /// The capture the table pins: effect `read<TAB>line`, determinism `io<LF>wall`, value `"v"`.
     let private captureEff = "read\tline"
 
@@ -209,6 +215,26 @@ module EncodingProfileVectors =
             p
             """{"capture":true,"seq":0,"eff":"read\tline","det":"io\nwall","value":"v"}"""
             """{"capture":true,"seq":0,"eff":"read\u0009line","det":"io\u000awall","value":"v"}"""
+
+    /// The attestation claim the table pins (Phase 760): `party` attests, and its one evidence pair's
+    /// verdict is `verdict`; every other string is control-free.
+    let private claimBy (party: Actor) (verdict: string) : AttestationClaim =
+        { StreamId = "s"
+          Head = { Seq = 1; PrevHash = "p" }
+          Party = party
+          Algorithm = "alg"
+          SignedAt = 7L
+          KeyId = "k"
+          Evidence = [ "c", verdict ] }
+
+    /// `claimBy`'s encoding with the party spelled `party` and the verdict spelled `verdict` (both as
+    /// JSON text): the bytes `AttestationDescriptor.encode` has written since Phase 491 under `V2`.
+    let private claimText (party: string) (verdict: string) : string =
+        """{"stream":"s","head":{"seq":1,"prevHash":"p"},"party":"""
+        + party
+        + ""","algorithm":"alg","signedAt":7,"keyId":"k","evidence":[["c","""
+        + verdict
+        + "]]}"
 
     /// `true` when some string or member key inside `v` carries a line feed, carriage return or tab —
     /// the three characters the profiles spell differently.
@@ -245,10 +271,7 @@ module EncodingProfileVectors =
               // the positive control: where the columns differ, the OTHER profile moves a byte of
               // this profile's text and does not accept it as canonical
               if v.V1 <> v.V2 then
-                  let other =
-                      match p with
-                      | EncodingProfile.V1 -> EncodingProfile.V2
-                      | EncodingProfile.V2 -> EncodingProfile.V1
+                  let other = otherOf p
 
                   let name =
                       tag
@@ -335,7 +358,8 @@ module EncodingProfileVectors =
                fail name (sprintf "columns differ: %b; carries LF/CR/TAB: %b" (v.V1 <> v.V2) (carriesShortForm v.Value))) ]
 
     /// Every check one actor vector makes: the actor's spelling, the chain payload the profile's config
-    /// builds around it, and the node id `Dag.nodeId` folds it into over that config, under each profile.
+    /// builds around it, the node id `Dag.nodeId` folds it into over that config, and the attestation
+    /// subject and claim encoding that spell it as a party (Phase 760), under each profile.
     let private runActor (a: ActorVector) : Corpus.Outcome list =
         [ for wp in EncodingProfile.all do
               let tag = a.Name + " / " + EncodingProfile.name wp
@@ -355,12 +379,59 @@ module EncodingProfileVectors =
                   "nodeId"
                   (nodePreimage expected)
                   (Dag.nodeId (bareStream cfg) [] a.Actor ())
-          expect (a.Name + " / Actor.encode is V2") "Actor.encode" a.V2 (Actor.encode a.Actor) ]
+
+              // Phase 760 — the attestation's two hashed paths spell the party as the config does
+              expect
+                  (tag + " / Attestation.attestationSubjectIn pre-image")
+                  "attestationSubjectIn"
+                  ("h#attest|" + expected)
+                  (Attestation.attestationSubjectIn cfg reveal a.Actor "h")
+
+              expect
+                  (tag + " / AttestationDescriptor.encodeIn party")
+                  "AttestationDescriptor.encodeIn"
+                  (claimText expected "\"pass\"")
+                  (AttestationDescriptor.encodeIn cfg (claimBy a.Actor "pass"))
+          expect (a.Name + " / Actor.encode is V2") "Actor.encode" a.V2 (Actor.encode a.Actor)
+          // the entries that name no encoding write the V2 bytes, as at the commit Phase 760 starts from
+          expect
+              (a.Name + " / Attestation.attestationSubject is V2")
+              "attestationSubject"
+              ("h#attest|" + a.V2)
+              (Attestation.attestationSubject reveal a.Actor "h")
+
+          expect
+              (a.Name + " / AttestationDescriptor.encode is V2")
+              "AttestationDescriptor.encode"
+              (claimText a.V2 "\"pass\"")
+              (AttestationDescriptor.encode (claimBy a.Actor "pass")) ]
+
+    /// `bareStream` under the default chain hash: a DAG write refuses a parent id holding a comma, and
+    /// an id `reveal` mints holds the actor's object.
+    let private hashedStream (cfg: StreamConfig) : Stream<unit, unit, unit> =
+        OpStream.ofConfig cfg OpStream.defaultHash (bareStream cfg).Witness
+
+    /// A checkpoint-rooted DAG written under `wp`'s config (Phase 760): genesis and one child, each by
+    /// an actor holding a line feed, compacted at the child. `None` when a write or the compaction is
+    /// refused, which the caller reports.
+    let private checkpointedUnder (wp: EncodingProfile) : (Dag.Checkpoint<unit> * Dag.T<unit>) option =
+        let s = hashedStream (configOf wp)
+        let actor = Human "a\nb"
+
+        Dag.append s actor () "" Dag.empty
+        |> Result.toOption
+        |> Option.bind (fun g -> Dag.append s actor () g.Id g.Dag |> Result.toOption)
+        |> Option.bind (fun n ->
+            Dag.compactAt s.HashFn (fun () -> "null") s.Witness () n.Dag n.Id
+            |> Result.toOption
+            |> Option.map (fun c -> c.Checkpoint, c.Dag))
 
     /// The checks no single vector owns: the DAG's parents are sorted into a profiled id exactly as into
     /// an unprofiled one; the capture
-    /// pre-image each profile hashes; and guard parity — the canonical writer refuses, under every
-    /// profile, each value the other guarded renderers refuse (Phase 495).
+    /// pre-image each profile hashes; the attestation claim and seal over a string holding a line feed,
+    /// and the checkpoint-rooted DAG each profile verifies from its checkpoint (Phase 760); and guard
+    /// parity — the canonical writer refuses, under every profile, each value the other guarded
+    /// renderers refuse (Phase 495).
     let private runShared () : Corpus.Outcome list =
         [ for wp in EncodingProfile.all do
               expect
@@ -384,6 +455,69 @@ module EncodingProfileVectors =
               match EffectCapture.firstCaptureBreak (configOf wp) reveal [ capture ] with
               | None -> pass name
               | Some b -> fail name (sprintf "the capture did not recompute: %A" b)
+          // Phase 760 — a string of the attestation claim holding a line feed: the claim's encoding and
+          // the seal over it are spelled by the stream's config, and the unnamed entry writes V2
+          let plain = """{"kind":"human","id":"alice"}"""
+
+          for wp in EncodingProfile.all do
+              let tag = "attestation claim with LF in a verdict / " + EncodingProfile.name wp
+              let text = claimText plain (column wp "\"ok\\nnoted\"" "\"ok\\u000anoted\"")
+              let claim = claimBy (Human "alice") "ok\nnoted"
+
+              expect
+                  (tag + " / AttestationDescriptor.encodeIn")
+                  "encodeIn"
+                  text
+                  (AttestationDescriptor.encodeIn (configOf wp) claim)
+
+              expect
+                  (tag + " / AttestationDescriptor.seal pre-image")
+                  "AttestationDescriptor.seal"
+                  ("p#{\"attestation\":1,\"seq\":1,\"claim\":" + text + "}")
+                  (AttestationDescriptor.seal (bareStream (configOf wp)) { Seq = 1; PrevHash = "p" } claim).Seal
+
+          expect
+              "attestation claim with LF in a verdict / AttestationDescriptor.encode is V2"
+              "AttestationDescriptor.encode"
+              (claimText plain "\"ok\\u000anoted\"")
+              (AttestationDescriptor.encode (claimBy (Human "alice") "ok\nnoted"))
+          // Phase 760 — a DAG that begins at a checkpoint verifies from it under the config it was written
+          // under, and under the other profile its first node id does not recompute; the entry that names
+          // no stream reads it as V2
+          for wp in EncodingProfile.all do
+              let other = otherOf wp
+
+              let tag = "checkpoint-rooted DAG written under " + EncodingProfile.name wp
+              let w = (hashedStream (configOf wp)).Witness
+
+              match checkpointedUnder wp with
+              | None -> fail tag "the DAG was not written and compacted"
+              | Some(cp, dag) ->
+                  let under p =
+                      Dag.firstBreakFromIn (hashedStream (configOf p)) (fun () -> "null") cp dag
+
+                  let unnamed = Dag.firstBreakFrom OpStream.defaultHash (fun () -> "null") w cp dag
+
+                  (let name =
+                      tag + " / Dag.firstBreakFromIn verifies it under " + EncodingProfile.name wp
+
+                   match under wp with
+                   | None -> pass name
+                   | Some b -> fail name (sprintf "%A" b))
+
+                  (let name =
+                      tag + " / Dag.firstBreakFromIn refuses it under " + EncodingProfile.name other
+
+                   match under other with
+                   | Some(Dag.CheckpointBreak.Node b) when b.Reason = DagBreakReason.ContentIdMismatch -> pass name
+                   | b -> fail name (sprintf "%A" b))
+
+                  (let name = tag + " / Dag.firstBreakFrom reads it as V2"
+
+                   if unnamed = under EncodingProfile.V2 then
+                       pass name
+                   else
+                       fail name (sprintf "firstBreakFrom %A; under v2 %A" unnamed (under EncodingProfile.V2)))
           // Phase 495 — guard parity. The three values no profile renders as text that parses back,
           // one per refused class; the canonical writer refuses each under every profile, as the other
           // two guarded renderers do. Not rows of the rendered table: that pins the renderings of

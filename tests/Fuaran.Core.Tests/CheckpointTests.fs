@@ -673,3 +673,55 @@ let checkpointSealedTests =
                       ))
                       "a changed state is the seal's break"
           } ]
+
+// ---- Phase 760: a DAG that begins at a checkpoint, verified under a named encoding ----
+
+/// An actor whose id holds a line feed, which `v1` spells short and `v2` as `\u000a`.
+let private lf = Human "x\ny"
+
+/// genesis g and child c, both by `lf`, written under `s`, compacted at c.
+let private compactedUnder (s: Stream<CounterOp, int, string>) =
+    let g, d1 = Dag.append s lf (Inc 1) "" Dag.empty |> Reference.built
+    let c, d2 = Dag.append s lf (Inc 2) g d1 |> Reference.built
+    let k = Dag.compactAt h enc sw 0 d2 c |> ok
+    k.Checkpoint, k.Dag
+
+[<Tests>]
+let namedEncodingTests =
+    testList
+        "Dag checkpoints under a named encoding (Phase 760)"
+        [ testCase
+              "firstBreakFromIn verifies a checkpoint-rooted DAG written under v1 when told so, and refuses it under v2"
+          <| fun _ ->
+              let v1 = OpStream.ofConfig StreamConfig.legacyEscape h sw
+              let v2 = OpStream.canonical h sw
+              let cp, dag = compactedUnder v1
+              Expect.isNone (Dag.firstBreakFromIn v1 enc cp dag) "it verifies under the config it was written under"
+
+              match Dag.firstBreakFromIn v2 enc cp dag with
+              | Some(Dag.CheckpointBreak.Node b) ->
+                  Expect.equal b.Reason DagBreakReason.ContentIdMismatch "a node id does not recompute under v2"
+              | other -> failtestf "expected a content-id break under v2, got %A" other
+
+              Expect.equal
+                  (Dag.firstBreakFrom h enc sw cp dag)
+                  (Dag.firstBreakFromIn v2 enc cp dag)
+                  "firstBreakFrom reads it as v2"
+
+          testCase
+              "firstBreakFrom is firstBreakFromIn over the canonical stream, and a DAG written under v2 verifies only there"
+          <| fun _ ->
+              let v1 = OpStream.ofConfig StreamConfig.legacyEscape h sw
+              let v2 = OpStream.canonical h sw
+              let cp, dag = compactedUnder v2
+              Expect.isNone (Dag.firstBreakFrom h enc sw cp dag) "the canonical DAG verifies as it did"
+              Expect.isNone (Dag.firstBreakFromIn v2 enc cp dag) "and under the canonical stream"
+              Expect.isSome (Dag.firstBreakFromIn v1 enc cp dag) "but not under v1, where the actor holds a line feed"
+
+          testCase "a DAG whose actors hold no line feed, carriage return or tab verifies under both"
+          <| fun _ ->
+              let _, _, _, m, _, dag = forkMergeTail ()
+              let k = Dag.compactAt h enc sw 0 dag m |> ok
+
+              for s in [ OpStream.canonical h sw; OpStream.ofConfig StreamConfig.legacyEscape h sw ] do
+                  Expect.isNone (Dag.firstBreakFromIn s enc k.Checkpoint k.Dag) "one id under both spellings" ]

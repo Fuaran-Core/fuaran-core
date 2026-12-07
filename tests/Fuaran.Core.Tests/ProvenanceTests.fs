@@ -535,3 +535,94 @@ let descriptorTests =
                   "a descriptor that does not describe the records is refused before the sink is asked"
 
               Expect.isNone (Attestation.ofDescriptor Attestation.noAttestation d) "the no-op sink signs nothing" ]
+
+// ---- Phase 760: the attestation's hashed paths under a named encoding ----
+
+/// A stream over the `v1` config, `0.30.0`'s short escapes.
+let private legacyStream = OpStream.ofConfig StreamConfig.legacyEscape h sw
+
+/// A claim whose party and one verdict each hold a line feed.
+let private lineFed: AttestationClaim =
+    { StreamId = "s"
+      Head = { Seq = 2; PrevHash = "abc" }
+      Party = Human "a\nb"
+      Algorithm = "alg"
+      SignedAt = 7L
+      KeyId = "k"
+      Evidence = [ "c1", "ok\nnoted" ] }
+
+/// `lineFed`'s encoding with the line feed spelled `lf`.
+let private lineFedText (lf: string) =
+    "{\"stream\":\"s\",\"head\":{\"seq\":2,\"prevHash\":\"abc\"},\"party\":{\"kind\":\"human\",\"id\":\"a"
+    + lf
+    + "b\"},\"algorithm\":\"alg\",\"signedAt\":7,\"keyId\":\"k\",\"evidence\":[[\"c1\",\"ok"
+    + lf
+    + "noted\"]]}"
+
+[<Tests>]
+let namedEncodingTests =
+    testList
+        "Provenance under a named encoding (Phase 760)"
+        [ testCase "encodeIn spells the claim's strings and party as the config does; encode is the canonical one"
+          <| fun _ ->
+              Expect.equal (AttestationDescriptor.encode lineFed) (lineFedText "\\u000a") "the bytes since Phase 491"
+
+              Expect.equal
+                  (AttestationDescriptor.encodeIn StreamConfig.canonical lineFed)
+                  (AttestationDescriptor.encode lineFed)
+                  "encode is encodeIn canonical"
+
+              Expect.equal
+                  (AttestationDescriptor.encodeIn StreamConfig.legacyEscape lineFed)
+                  (lineFedText "\\n")
+                  "v1 spells the line feed short, in the party and in the verdict"
+
+          testCase "seal and firstFault spell the claim as the stream's config does"
+          <| fun _ ->
+              let anchor = { Seq = 1; PrevHash = "prev" }
+              let v1 = AttestationDescriptor.seal legacyStream anchor lineFed
+              let v2 = AttestationDescriptor.seal stream anchor lineFed
+
+              Expect.equal
+                  v1.Seal
+                  (h "prev" ("{\"attestation\":1,\"seq\":1,\"claim\":" + lineFedText "\\n" + "}"))
+                  "a v1 stream seals the v1 spelling"
+
+              Expect.equal
+                  v2.Seal
+                  (h "prev" ("{\"attestation\":1,\"seq\":1,\"claim\":" + lineFedText "\\u000a" + "}"))
+                  "a canonical stream seals the bytes it sealed before"
+
+              // over the empty segment, whose tip is the anchor
+              let atAnchor = { lineFed with Head = anchor }
+              let seal1 = AttestationDescriptor.seal legacyStream anchor atAnchor
+              let seal2 = AttestationDescriptor.seal stream anchor atAnchor
+              Expect.isNone (AttestationDescriptor.firstFault legacyStream seal1 []) "v1 verifies under v1"
+              Expect.isNone (AttestationDescriptor.firstFault stream seal2 []) "v2 verifies under v2"
+
+              Expect.isSome (AttestationDescriptor.firstFault stream seal1 []) "the v1 seal does not recompute under v2"
+              Expect.isSome (AttestationDescriptor.firstFault legacyStream seal2 []) "nor the v2 seal under v1"
+
+          testCase "attestationSubjectIn spells the party as the config does; attestationSubject is the canonical one"
+          <| fun _ ->
+              let party = Human "a\nb"
+
+              Expect.equal
+                  (Attestation.attestationSubject h party "head")
+                  (h "head" "attest|{\"kind\":\"human\",\"id\":\"a\\u000ab\"}")
+                  "the bytes since Phase 311"
+
+              Expect.equal
+                  (Attestation.attestationSubjectIn StreamConfig.canonical h party "head")
+                  (Attestation.attestationSubject h party "head")
+                  "attestationSubject is attestationSubjectIn canonical"
+
+              Expect.equal
+                  (Attestation.attestationSubjectIn StreamConfig.legacyEscape h party "head")
+                  (h "head" "attest|{\"kind\":\"human\",\"id\":\"a\\nb\"}")
+                  "v1 spells the party's line feed short"
+
+              Expect.equal
+                  (Attestation.attestationSubjectIn StreamConfig.legacyEscape h alice "head")
+                  (Attestation.attestationSubject h alice "head")
+                  "a party with no line feed, carriage return or tab is one subject under both" ]
