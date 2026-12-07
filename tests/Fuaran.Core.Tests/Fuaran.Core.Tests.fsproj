@@ -589,6 +589,10 @@
          which writes and holds docs/identity-encoding-spike-vectors.json. Appended (append-only). -->
     <Compile Include="CborIdentitySpike.fs" />
     <Compile Include="CborIdentitySpikeTests.fs" />
+    <!-- Phase 762 - the function and query hashed paths name their encoding: the content pack's
+         fingerprint, a slot tree's spelling and the registries' keyed journals, each pinned to the bytes
+         of the commit it starts from. Appended (append-only). -->
+    <Compile Include="HashedPathEncodingTests.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
   <ItemGroup>

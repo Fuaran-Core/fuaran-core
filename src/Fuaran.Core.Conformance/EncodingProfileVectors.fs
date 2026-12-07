@@ -426,10 +426,172 @@ module EncodingProfileVectors =
             |> Result.toOption
             |> Option.map (fun c -> c.Checkpoint, c.Dag))
 
+    /// The signature the fingerprint checks hash (Phase 762): one enum hole whose member holds a line feed.
+    let private lfSignature: Signature =
+        { Name = "s"
+          Holes =
+            [ { Addr = "e"
+                Name = "e"
+                Kind = ValueHole(Enum [ "a\nb" ])
+                Required = true } ]
+          Effect = Effect.pureDeterministic }
+
+    /// `lfSignature`'s tool schema with its enum member spelled `memberText` (as JSON text): the bytes
+    /// `ContentPack.signatureFingerprint` has hashed since `0.33.0` under `V2`.
+    let private lfSchemaText (memberText: string) : string =
+        """{"kind":"signature","name":"s","effect":{"host":"pure","determinism":"deterministic"},"holes":[{"addr":"e","name":"e","kind":"value","required":true,"space":{"kind":"enum","values":["""
+        + memberText
+        + """]}}],"required":["e"]}"""
+
+    /// A network capability over one slot hole of kind `p`, with a tab in its id (Phase 762): its tree
+    /// argument and the key a keyed record quotes each carry a control character.
+    let private tabbedCapability: Capability =
+        Capability.create
+            "c\tx"
+            { Name = "c"
+              Holes =
+                [ { Addr = "t"
+                    Name = "t"
+                    Kind = SlotHole(Some "p")
+                    Required = true } ]
+              Effect =
+                { Host = ReadsHost
+                  Determinism = Effect.network } }
+            Server
+            (Returns.Value AnyString)
+
+    /// The tree argument the checks read: authored as `{"kind":"p","x":"a<LF>b"}`.
+    let private lfTree: JVal = JObj [ "kind", JStr "p"; "x", JStr "a\nb" ]
+
+    /// The checks on the function and query hashed paths (Phase 762, DECISIONS.md D300), under each profile:
+    /// the signature fingerprint hashes the schema spelled by the profile, and a pack naming no encoding is
+    /// read as `V2` (D296.3); a slot tree is spelled by the profile, members as authored; a keyed record's
+    /// key is quoted by the config the registry is handed. The entries that name none are `V2`.
+    let private hashedPathChecks () : Corpus.Outcome list =
+        let enc (s: string) = "\"" + s + "\""
+
+        let fpText p =
+            lfSchemaText (column p "\"a\\nb\"" "\"a\\u000ab\"")
+
+        let treeText p =
+            column p "{\"kind\":\"p\",\"x\":\"a\\nb\"}" "{\"kind\":\"p\",\"x\":\"a\\u000ab\"}"
+
+        let packs: Result<FunctionRegistry<unit>, InvokeError> =
+            FunctionRegistry.register
+                (FunctionRegistry.entry (Capability.create "base" lfSignature BuildTime (Returns.Value AnyString)))
+                FunctionRegistry.empty
+
+        // `None` when the base did not register, which every check below reports as a failure.
+        let loads (version: string) =
+            packs
+            |> Result.toOption
+            |> Option.map (
+                ContentPack.load
+                    { PackId = "pk"
+                      Domain = "d"
+                      PackVersion = 1
+                      Functions =
+                        [ { NewId = "n"
+                            BaseId = "base"
+                            BaseSignatureVersion = version
+                            BoundNames = Set.empty } ] }
+            )
+
+        let fpOf p = Hash.fnv1a (fpText p)
+
+        let journalled (dispatch: CapabilityRegistry<unit> -> KeyedCapture list) =
+            match CapabilityRegistry.register tabbedCapability CapabilityRegistry.empty with
+            | Error e -> Error(sprintf "the capability did not register: %A" e)
+            | Ok reg ->
+                match dispatch reg with
+                | [ attempt ] -> Ok attempt
+                | j -> Error(sprintf "expected one attempt, got %A" j)
+
+        let treeArgs = [ "t", treeText EncodingProfile.V2 ]
+        let key = Capability.invocationKey tabbedCapability treeArgs
+        let keySuffix = key.Substring(key.IndexOf '#')
+
+        let attemptPayload p =
+            "{\"capture\":\"keyed\",\"seq\":0,\"key\":"
+            + column p ("\"c\\tx" + keySuffix + "\"") ("\"c\\u0009x" + keySuffix + "\"")
+            + ",\"occ\":0,\"det\":\"network\",\"phase\":\"attempted\",\"value\":null}"
+
+        let checkAttempt name p (r: Result<KeyedCapture, string>) =
+            match r with
+            | Error e -> fail name e
+            | Ok a -> expect name "the attempt's pre-image" (a.PrevHash + "#" + attemptPayload p) a.Hash
+
+        [ for wp in EncodingProfile.all do
+              let tag = EncodingProfile.name wp
+
+              expect
+                  ("signature fingerprint with LF in an enum member / " + tag)
+                  "ContentPack.signatureFingerprintIn"
+                  (fpOf wp)
+                  (ContentPack.signatureFingerprintIn wp lfSignature)
+
+              (let name = "content pack naming " + tag + " / loads at its fingerprint under " + tag
+
+               match loads (EncodingProfile.name wp + ":" + fpOf wp) with
+               | Some(Ok _) -> pass name
+               | other -> fail name (sprintf "%A" other))
+
+              (let name = "slot tree with LF / " + tag
+
+               match CapabilityCodec.decodeArgsJsonIn wp tabbedCapability (JObj [ "t", lfTree ]) with
+               | Ok [ "t", spelled ] -> expect name "CapabilityCodec.decodeArgsJsonIn" (treeText wp) spelled
+               | other -> fail name (sprintf "%A" other))
+
+              checkAttempt
+                  ("keyed record with a tab in its key / " + tag)
+                  wp
+                  (journalled (fun reg ->
+                      (CapabilityRegistry.dispatchCapturedIn
+                          (configOf wp)
+                          reveal
+                          enc
+                          reg
+                          ()
+                          None
+                          "c\tx"
+                          treeArgs
+                          (fun _ () -> Pending)
+                          [])
+                          .Journal))
+          expect
+              "signature fingerprint with LF in an enum member / signatureFingerprint is V2"
+              "ContentPack.signatureFingerprint"
+              (fpOf EncodingProfile.V2)
+              (ContentPack.signatureFingerprint lfSignature)
+          // D296.3 — a pack that names no encoding is read as a literal V2: the bare V2 fingerprint loads,
+          // the bare V1 fingerprint does not
+          (let name = "content pack naming no encoding / loads at the V2 fingerprint"
+
+           match loads (fpOf EncodingProfile.V2) with
+           | Some(Ok _) -> pass name
+           | other -> fail name (sprintf "%A" other))
+          (let name = "content pack naming no encoding / is refused at the V1 fingerprint"
+
+           match loads (fpOf EncodingProfile.V1) with
+           | Some(Error(SignatureVersionMismatch _)) -> pass name
+           | other -> fail name (sprintf "%A" other))
+          (let name = "slot tree with LF / decodeArgsJson is V2"
+
+           match CapabilityCodec.decodeArgsJson tabbedCapability (JObj [ "t", lfTree ]) with
+           | Ok [ "t", spelled ] -> expect name "CapabilityCodec.decodeArgsJson" (treeText EncodingProfile.V2) spelled
+           | other -> fail name (sprintf "%A" other))
+          checkAttempt
+              "keyed record with a tab in its key / dispatchCaptured is V2"
+              EncodingProfile.V2
+              (journalled (fun reg ->
+                  (CapabilityRegistry.dispatchCaptured reveal enc reg () None "c\tx" treeArgs (fun _ () -> Pending) [])
+                      .Journal)) ]
+
     /// The checks no single vector owns: the DAG's parents are sorted into a profiled id exactly as into
     /// an unprofiled one; the capture
     /// pre-image each profile hashes; the attestation claim and seal over a string holding a line feed,
-    /// and the checkpoint-rooted DAG each profile verifies from its checkpoint (Phase 760); and guard
+    /// and the checkpoint-rooted DAG each profile verifies from its checkpoint (Phase 760); the content
+    /// pack's fingerprint, a slot tree's spelling and a keyed record's key (Phase 762); and guard
     /// parity — the canonical writer refuses, under every profile, each value the other guarded
     /// renderers refuse (Phase 495).
     let private runShared () : Corpus.Outcome list =
@@ -518,6 +680,8 @@ module EncodingProfileVectors =
                        pass name
                    else
                        fail name (sprintf "firstBreakFrom %A; under v2 %A" unnamed (under EncodingProfile.V2)))
+
+          yield! hashedPathChecks ()
           // Phase 495 — guard parity. The three values no profile renders as text that parses back,
           // one per refused class; the canonical writer refuses each under every profile, as the other
           // two guarded renderers do. Not rows of the rendered table: that pins the renderings of

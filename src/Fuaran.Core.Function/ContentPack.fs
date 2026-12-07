@@ -32,8 +32,10 @@ namespace Fuaran.Core
 /// One curried artifact-function in a content pack: curry the base function `BaseId` (a registered
 /// `FunctionEntry`) by binding `BoundNames` (qualified names, Phase 712), registering the narrowed
 /// result under `NewId` (its nominal tag in the catalogue). `BaseSignatureVersion` is the fingerprint of
-/// the base signature the pack was authored against (canonically `ContentPack.signatureFingerprint`);
-/// loading recomputes the live fingerprint and refuses a mismatch. Carries NO node / body — content-free
+/// the base signature the pack was authored against (canonically `ContentPack.signatureFingerprint`),
+/// after the name of the encoding it was minted under and a colon where that is not `v2` (`v1:8da20e6c`,
+/// `ContentPack.packIn`, Phase 762); loading recomputes the live fingerprint under that encoding and
+/// refuses a mismatch. Carries NO node / body — content-free
 /// (FGP 6): it is the typed DECLARATION of a partial application, not the curried tree itself.
 type PackedFunction =
     {
@@ -42,7 +44,8 @@ type PackedFunction =
         /// The function curried: any id in the registry when this entry loads, including one an earlier
         /// entry of the same pack registered.
         BaseId: string
-        /// The base signature's fingerprint at authoring time; it must equal the live one at load.
+        /// The base signature's fingerprint at authoring time, named `<encoding>:` unless minted under
+        /// `v2`; it must equal the live one under that encoding at load.
         BaseSignatureVersion: string
         /// The data holes bound away, by qualified name (Phase 712, D281; `BoundAddrs` before); an
         /// action hole or an undeclared name refuses the load.
@@ -102,18 +105,63 @@ module ContentPack =
     /// version check (a renamed / re-typed / dropped hole shifts the fingerprint) rather than binding
     /// against holes that no longer mean what the pack assumed. Deterministic + Fable-clean (the
     /// same FNV-1a arithmetic class as the rest of the substrate's portable hashing).
+    ///
+    /// Since Phase 762 (DECISIONS.md D300) the schema is rendered under the encoding the caller names
+    /// (`Json.renderWith profile`), so a pack minted under one encoding keeps loading when the spine's
+    /// own rendering moves on. The hash is always FNV-1a, so no hash is named.
+    let signatureFingerprintIn (profile: EncodingProfile) (sg: Signature) : string =
+        Function.toSchema sg |> Json.renderWith profile |> Hash.fnv1a
+
+    /// `signatureFingerprintIn` under a literal `EncodingProfile.V2`: the bytes this entry has hashed
+    /// since `0.33.0`, which do not move when `EncodingProfile.current` does.
     let signatureFingerprint (sg: Signature) : string =
-        Function.toSchema sg |> Json.render |> Hash.fnv1a
+        signatureFingerprintIn EncodingProfile.V2 sg
+
+    /// A fingerprint as a pack records it (Phase 762, D300): bare under `V2`, the encoding an unnamed
+    /// record is read as, and after the encoding's name and a colon under any other (`v1:8da20e6c`).
+    let private recorded (profile: EncodingProfile) (fingerprint: string) : string =
+        match profile with
+        | EncodingProfile.V2 -> fingerprint
+        | other -> EncodingProfile.name other + ":" + fingerprint
+
+    /// The live fingerprint a pack's recorded `declared` version is compared with, spelled as it is: under
+    /// the encoding `declared` names before its first colon, with that name kept, and bare under a literal
+    /// `V2` where it names none or a name `EncodingProfile.tryParse` does not know (D296.3).
+    let private liveVersion (declared: string) (sg: Signature) : string =
+        let i = declared.IndexOf ':'
+
+        match
+            (if i > 0 then
+                 EncodingProfile.tryParse (declared.Substring(0, i))
+             else
+                 None)
+        with
+        | Some profile -> declared.Substring(0, i + 1) + signatureFingerprintIn profile sg
+        | None -> signatureFingerprint sg
 
     /// Build a `PackedFunction` against a base ENTRY, fingerprinting its current signature — the
     /// authoring helper, so a pack pins the live shape it was actually curried from (the honest path; a
     /// hand-written `BaseSignatureVersion` is still accepted by the `PackedFunction` literal, and a wrong
     /// one is exactly what the load-time check catches).
-    let pack (newId: string) (boundNames: Set<string>) (baseEntry: FunctionEntry) : PackedFunction =
+    ///
+    /// Since Phase 762 (D300) the encoding is the caller's: the pack records the fingerprint under
+    /// `profile`, with the encoding's name before it unless it is `V2` (`v1:8da20e6c`), and `load` reads
+    /// that name back. `pack` is `packIn EncodingProfile.V2`.
+    let packIn
+        (profile: EncodingProfile)
+        (newId: string)
+        (boundNames: Set<string>)
+        (baseEntry: FunctionEntry)
+        : PackedFunction =
         { NewId = newId
           BaseId = baseEntry.Capability.Id
-          BaseSignatureVersion = signatureFingerprint baseEntry.Capability.Signature
+          BaseSignatureVersion = recorded profile (signatureFingerprintIn profile baseEntry.Capability.Signature)
           BoundNames = boundNames }
+
+    /// `packIn` under a literal `EncodingProfile.V2`: the bare fingerprint, as this entry has recorded it
+    /// since `0.33.0`.
+    let pack (newId: string) (boundNames: Set<string>) (baseEntry: FunctionEntry) : PackedFunction =
+        packIn EncodingProfile.V2 newId boundNames baseEntry
 
     /// Load a content pack into a signature-typed registry (Phase 57). Each `PackedFunction` curries its
     /// base function (`FunctionRegistry.narrow` — the content-pack formalism) and registers the
@@ -122,8 +170,10 @@ module ContentPack =
     ///   1. the base function must be registered (an unknown base is `UnknownBaseFunction`, enumerating
     ///      the known ids) — a pack cannot conjure a function the host did not register;
     ///   2. the pack's declared base signature version must equal the registry's LIVE fingerprint for
-    ///      that base (a mismatch is `SignatureVersionMismatch`, naming both declared + actual) — a pack
-    ///      authored against a since-changed signature fails loudly, never binds stale;
+    ///      that base, under the encoding the version names and spelled with that name (a literal `V2`,
+    ///      bare, where it names none, Phase 762) (a mismatch is `SignatureVersionMismatch`, naming both
+    ///      declared + actual) — a pack authored against a since-changed signature fails loudly, never
+    ///      binds stale;
     ///   3. every bound name must be a bindable hole of the base (`UnknownBoundName`, naming the
     ///      bindable holes — Phase 295);
     ///   4. the narrowed entry must register without collision (a duplicate `NewId` surfaces the
@@ -139,7 +189,7 @@ module ContentPack =
                 match FunctionRegistry.tryFind pf.BaseId acc with
                 | None -> Error(UnknownBaseFunction(manifest.PackId, pf.BaseId, FunctionRegistry.ids acc))
                 | Some baseEntry ->
-                    let actual = signatureFingerprint baseEntry.Capability.Signature
+                    let actual = liveVersion pf.BaseSignatureVersion baseEntry.Capability.Signature
 
                     if actual <> pf.BaseSignatureVersion then
                         Error(SignatureVersionMismatch(manifest.PackId, pf.BaseId, pf.BaseSignatureVersion, actual))

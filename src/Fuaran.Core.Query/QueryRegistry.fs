@@ -318,7 +318,12 @@ module QueryRegistry =
     /// invocation answers. A refusal before the resolver journals nothing; a deterministic query
     /// journals nothing. The `Outcome` is exactly `dispatch`'s; a `CapturedDispatch` since Phase 391
     /// (a positional triple before `0.37.0`).
-    let dispatchCaptured
+    ///
+    /// The journal is chained under `cfg`, the config the caller's journal is written and verified under
+    /// (Phase 762, DECISIONS.md D300); each captured verb and `settleCaptured` has such a twin, and the
+    /// verb that names none is it under `StreamConfig.canonical`.
+    let dispatchCapturedIn
+        (cfg: StreamConfig)
         (hashFn: HashFn)
         (encode: QueryResult -> string)
         (r: QueryRegistry<'Ctx>)
@@ -329,7 +334,8 @@ module QueryRegistry =
         (resolve: Query -> Deferred<QueryResult>)
         (journal: KeyedCapture list)
         : CapturedDispatch<QueryResult, QueryError> =
-        Seam.dispatchCaptured
+        Seam.dispatchCapturedIn
+            cfg
             hashFn
             encode
             unpaged
@@ -341,9 +347,50 @@ module QueryRegistry =
             (fun q -> Query.invoke q args resolve)
             journal
 
+    /// `dispatchCapturedIn` under `StreamConfig.canonical`.
+    let dispatchCaptured
+        (hashFn: HashFn)
+        (encode: QueryResult -> string)
+        (r: QueryRegistry<'Ctx>)
+        (ctx: 'Ctx)
+        (grant: Grant option)
+        (id: string)
+        (args: (string * Cell) list)
+        (resolve: Query -> Deferred<QueryResult>)
+        (journal: KeyedCapture list)
+        : CapturedDispatch<QueryResult, QueryError> =
+        dispatchCapturedIn StreamConfig.canonical hashFn encode r ctx grant id args resolve journal
+
     /// `dispatchPage`, journalled under `Query.invocationKeyPage` (Phase 318), so every page of a
     /// non-deterministic query has its own capture and replays from it. A page's capture left open is
     /// settled with `settleCaptured` under the same page token, as `dispatchCaptured` says.
+    let dispatchPageCapturedIn
+        (cfg: StreamConfig)
+        (hashFn: HashFn)
+        (encode: QueryResult -> string)
+        (r: QueryRegistry<'Ctx>)
+        (ctx: 'Ctx)
+        (grant: Grant option)
+        (id: string)
+        (args: (string * Cell) list)
+        (pageToken: string option)
+        (resolve: Query -> string option -> Deferred<QueryResult>)
+        (journal: KeyedCapture list)
+        : CapturedDispatch<QueryResult, QueryError> =
+        Seam.dispatchCapturedIn
+            cfg
+            hashFn
+            encode
+            (paged pageToken)
+            r.Seam
+            ctx
+            grant
+            id
+            args
+            (fun q -> Query.invokePage q args pageToken resolve)
+            journal
+
+    /// `dispatchPageCapturedIn` under `StreamConfig.canonical`.
     let dispatchPageCaptured
         (hashFn: HashFn)
         (encode: QueryResult -> string)
@@ -356,17 +403,7 @@ module QueryRegistry =
         (resolve: Query -> string option -> Deferred<QueryResult>)
         (journal: KeyedCapture list)
         : CapturedDispatch<QueryResult, QueryError> =
-        Seam.dispatchCaptured
-            hashFn
-            encode
-            (paged pageToken)
-            r.Seam
-            ctx
-            grant
-            id
-            args
-            (fun q -> Query.invokePage q args pageToken resolve)
-            journal
+        dispatchPageCapturedIn StreamConfig.canonical hashFn encode r ctx grant id args pageToken resolve journal
 
     /// `dispatchCaptured` with the typed resolver (Phase 385): `dispatchWithArgs`, journalled under
     /// `Query.invocationKey`, so a `ResolveFault` is captured as the refusal it names
@@ -374,7 +411,8 @@ module QueryRegistry =
     /// `dispatchReplayedWith` answers it back unchanged. The result is exactly `dispatchWithArgs`'s. A
     /// capture left open is settled with `settleCaptured`, a fault in the typed resolver's words, as
     /// `dispatchCaptured` says.
-    let dispatchCapturedWith
+    let dispatchCapturedWithIn
+        (cfg: StreamConfig)
         (hashFn: HashFn)
         (encode: QueryResult -> string)
         (r: QueryRegistry<'Ctx>)
@@ -385,7 +423,8 @@ module QueryRegistry =
         (resolve: Query -> (string * Cell) list -> Result<Deferred<QueryResult>, ResolveFault>)
         (journal: KeyedCapture list)
         : CapturedDispatch<QueryResult, QueryError> =
-        Seam.dispatchCaptured
+        Seam.dispatchCapturedIn
+            cfg
             hashFn
             encode
             unpaged
@@ -397,10 +436,51 @@ module QueryRegistry =
             (fun q -> Query.invokeWithArgs q args resolve)
             journal
 
+    /// `dispatchCapturedWithIn` under `StreamConfig.canonical`.
+    let dispatchCapturedWith
+        (hashFn: HashFn)
+        (encode: QueryResult -> string)
+        (r: QueryRegistry<'Ctx>)
+        (ctx: 'Ctx)
+        (grant: Grant option)
+        (id: string)
+        (args: (string * Cell) list)
+        (resolve: Query -> (string * Cell) list -> Result<Deferred<QueryResult>, ResolveFault>)
+        (journal: KeyedCapture list)
+        : CapturedDispatch<QueryResult, QueryError> =
+        dispatchCapturedWithIn StreamConfig.canonical hashFn encode r ctx grant id args resolve journal
+
     /// `dispatchPageCaptured` with the typed resolver (Phase 385): `dispatchPageWith`, journalled
     /// under `Query.invocationKeyPage`, so each page's answer — a result or a `ResolveFault` — is
     /// captured under that page's key. The result is exactly `dispatchPageWith`'s. A page's capture left
     /// open is settled with `settleCaptured` under the same page token, as `dispatchCaptured` says.
+    let dispatchPageCapturedWithIn
+        (cfg: StreamConfig)
+        (hashFn: HashFn)
+        (encode: QueryResult -> string)
+        (r: QueryRegistry<'Ctx>)
+        (ctx: 'Ctx)
+        (grant: Grant option)
+        (id: string)
+        (args: (string * Cell) list)
+        (pageToken: string option)
+        (resolve: Query -> string option -> (string * Cell) list -> Result<Deferred<QueryResult>, ResolveFault>)
+        (journal: KeyedCapture list)
+        : CapturedDispatch<QueryResult, QueryError> =
+        Seam.dispatchCapturedIn
+            cfg
+            hashFn
+            encode
+            (paged pageToken)
+            r.Seam
+            ctx
+            grant
+            id
+            args
+            (fun q -> Query.invokePageWithArgs q args pageToken resolve)
+            journal
+
+    /// `dispatchPageCapturedWithIn` under `StreamConfig.canonical`.
     let dispatchPageCapturedWith
         (hashFn: HashFn)
         (encode: QueryResult -> string)
@@ -413,17 +493,7 @@ module QueryRegistry =
         (resolve: Query -> string option -> (string * Cell) list -> Result<Deferred<QueryResult>, ResolveFault>)
         (journal: KeyedCapture list)
         : CapturedDispatch<QueryResult, QueryError> =
-        Seam.dispatchCaptured
-            hashFn
-            encode
-            (paged pageToken)
-            r.Seam
-            ctx
-            grant
-            id
-            args
-            (fun q -> Query.invokePageWithArgs q args pageToken resolve)
-            journal
+        dispatchPageCapturedWithIn StreamConfig.canonical hashFn encode r ctx grant id args pageToken resolve journal
 
     /// SETTLE a pending query capture (Phase 695, DECISIONS.md D268): the capture a captured verb left
     /// open under `ticket` when its resolver answered `Pending`, settled with the `answer` the fetch came
@@ -450,7 +520,8 @@ module QueryRegistry =
     /// occurrence with no attempt and `AlreadySettled` for one already settled. Everything that reads the
     /// ticket is in this verb. `KeyedCapture.settleEffectKeyed` used directly on a query's ticket runs no
     /// step: what it journals is under the result writers' contract (`QueryCodec.encodeResult`).
-    let settleCaptured
+    let settleCapturedIn
+        (cfg: StreamConfig)
         (hashFn: HashFn)
         (encode: QueryResult -> string)
         (query: AdmittedQuery)
@@ -491,11 +562,24 @@ module QueryRegistry =
                       Ticket = Some ticket
                       Journal = journal }
             | Some s ->
-                KeyedCapture.settleEffectKeyed StreamConfig.canonical hashFn encode key occurrence s journal
+                KeyedCapture.settleEffectKeyed cfg hashFn encode key occurrence s journal
                 |> Result.map (fun j ->
                     { Outcome = outcome
                       Ticket = Some ticket
                       Journal = j })
+
+    /// `settleCapturedIn` under `StreamConfig.canonical`.
+    let settleCaptured
+        (hashFn: HashFn)
+        (encode: QueryResult -> string)
+        (query: AdmittedQuery)
+        (args: (string * Cell) list)
+        (pageToken: string option)
+        (ticket: string * int)
+        (answer: Result<QueryResult, ResolveFault>)
+        (journal: KeyedCapture list)
+        : Result<CapturedDispatch<QueryResult, QueryError>, KeyedCaptureFault> =
+        settleCapturedIn StreamConfig.canonical hashFn encode query args pageToken ticket answer journal
 
     /// REPLAY a query invocation from the keyed journal instead of resolving it (Phase 318). The id,
     /// the parameters and the policy run exactly as `dispatchPage` (a refusal there is answered as
