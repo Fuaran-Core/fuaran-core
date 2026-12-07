@@ -18,7 +18,11 @@ While a slot is the standing DRAFT its entries are files of their own beside its
 that closes the slot (the release commit, with `CORE_APPROVE_DOCS=ledger-index`, or `open-slot`'s advance) prints
 them into the slot's file, a section per class, and removes them (DECISIONS.md D274).
 
-## 0.47.2 — DRAFT
+## 0.48.0 — DRAFT
+
+[`0.48.0.md`](0.48.0.md)
+
+## 0.47.2 — never released; its entries ship in `0.48.0`
 
 [`0.47.2.md`](0.47.2.md)
 
