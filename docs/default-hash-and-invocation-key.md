@@ -326,3 +326,39 @@ encoding's rules: the payload, the quoting, the genesis and the actor's spelling
 field, and a hash name on the config is option (b) under another title, with its cost. A hash name belongs on
 the one kind of record a party reads without otherwise knowing the hash, the attestation, where D296.4 already
 put it. The content pack and the keyed journals carry none, as D296.4 rules, because their reader fixes the hash.
+
+## Recommendation
+
+**The chain hash: (c), with the cycle complement.** The default stays FNV-1a. The tamper-evident paths, an
+attestation of a head and a descriptor's seal, refuse to mint under `fnv1a-32` and read an `fnv1a-32` record only
+through a verb that names the legacy hash. Separately, a DAG whose nodes do not all drain is a break under every
+hash. The reasons, in order:
+
+1. The measurement puts the loss exactly where a value is pinned against a forger (cases 2 and 4) and in a cycle
+   (case 3). Where nothing is pinned, a forger rewrites the whole chain under SHA-256 as cheaply as under FNV-1a,
+   so a stronger default there buys nothing and costs every persisted store.
+2. (c) moves no persisted byte in the estate: every attestation, seal and ledger writer found already runs under
+   SHA-256. (a) refuses or silently forks every store the default wrote (the table above) for a gain only those
+   writers need, and they have it. (b) needs a hash name on every `Stream`, which Core cannot infer from a function
+   and which a host's own digest does not have.
+3. (c) rides fuaran-core#765, which already makes the attestation record breaking and gives it the `ChainHash`
+   name: the refusal is one more rule on a record not yet minted, so no record is ever written under a named
+   `fnv1a-32`. (d) leaves a signature over a forgeable head mintable with nothing to say so.
+4. The cycle check reads no hash, so it closes case 3 for a host's own `HashFn` as well, which no choice of
+   default can.
+
+**The invocation key: (K2).** The keys keep their bytes (D296.2, D300.4), and the keyed journal binds the
+invocation's identity in its attempt record, so a replay never answers one invocation with another's capture.
+The key is a lookup key at every reader and a security boundary at none: the grant is the boundary and reads the
+pre-image (Phase 638). K1 moves every journalled key and every corpus key to close a defect K2 closes without
+moving any; K3 leaves a measured wrong answer in place, which this repository's debt posture does not admit.
+
+**Neither choice is balanced on the measurement.** On the chain, (c) and (d) move the same persisted bytes (none),
+and (c) closes a measured forgery; on the key, K2 moves fewer persisted bytes than K1 and closes what K3 leaves.
+
+**What fuaran-core#781's hardware SHA-256 should assume.** No default swap follows: `OpStream.defaultHash` stays
+FNV-1a, so the hot SHA-256 callers are the ones that chose it (`OpStream.sha256Hash` chains, the `Tree` digests,
+`ContentAddress`), not every chain. The accelerated path must stay value-identical to the pure one on every
+SHA-256 vector, including the U+FFFD replacement a lone surrogate gets (`OpStream.sha256Hash`'s documented
+behaviour), and the pure path stays for Fable. If K2's identity is a SHA-256 digest, each captured dispatch hashes
+once more, a caller #781 can measure.
