@@ -336,9 +336,10 @@ leave 32-bit FNV-1a. The design that measures what each protects and weighs the 
 measurement, and rules its questions as the design recommends. Five cases were built against `80150259` and run:
 two payloads sharing a default chain hash (749,193 payloads), a forged chain landing on a pinned head (717,149
 FNV-1a steps), a self-parented DAG node that `Dag.verifyDag` and `Dag.fromJsonlVerified` accept (762,409 steps), a
-genesis rewritten under an honest child (852,205 steps) and a second pre-image of an invocation key (727,903 steps):
-the collision in under a second, each targeted case in under a fifth, and each failing under `OpStream.sha256Hash`. No byte, vector, public surface or
-version moves under this ruling. The build it implies is not started.
+genesis rewritten under an honest child (852,205 steps) and a second pre-image of an invocation key (727,903
+steps): the collision in under a second, each targeted case in under a fifth, and each failing under
+`OpStream.sha256Hash`. No byte, vector, public surface or version moves under this ruling. The build it implies
+is not started.
 
 **D302.1 — the default stays; the paths a signature pins require a cryptographic digest.** `OpStream.defaultHash`
 keeps its value. Where nothing pins a head, a forger rewrites a chain end to end under SHA-256 as cheaply as under
