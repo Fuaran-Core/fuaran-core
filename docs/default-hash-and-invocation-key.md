@@ -186,7 +186,7 @@ Named by the public package that writes them. A consumer that is not public is c
 | `Fuaran.UI.ServerDriven` (`GridEditLog`) | an edit log chained over `OpStream.canonical OpStream.defaultHash`; held in memory, persisted only where a host writes it |
 | `Fuaran.Modelling` (`ReferenceBackend`) | artifact references `ref:<defaultHash of the fit key>` and derived diagnostic values; a value derivation, not a chain |
 | `Fuaran.UI.OpStream.Abstractions`, `Fuaran.UI.OpStream.Dag.Merge` | nothing: their chains and checkpoints run under `OpStream.sha256Hash` |
-| five domain packages that are not public | each domain's op stream is built over the default; whether it persists is its host's choice |
+| five packages that are not public | each one's op stream is built over the default; whether it persists is its host's choice |
 | two applications that are not public | an op-DAG store and a session stream, each persisted as JSONL and read back verified |
 | a planning store that is not public | frozen legacy streams from before it moved to SHA-256, accepted by verifying under the default as a fallback |
 | every attestation, seal and ledger writer found | nothing: each one found runs its chain under SHA-256, so no estate attestation covers a default-hash head |
@@ -205,3 +205,67 @@ What a changed default (option (a) below) does to each kind of store:
 
 No store **still verifies** under a changed default, except one that never verified. That is the price the
 `STABILITY.md` posture names, measured.
+
+## The options for the chain hash
+
+**(a) The default becomes SHA-256, and FNV-1a stays as a named legacy hash.** `OpStream.defaultHash` would hash
+`prev + "|" + payload` under `Hash.sha256Hex`, and a new name would keep FNV-1a for stores written before.
+
+- *Moves:* the value of a name every consumer above passes. Each store in the table refuses or silently forks
+  until its writer switches to the legacy name, and a writer that does not hear of the change forks rather than
+  fails. `hashFnAdversarialLaws` loses its admitting arm, whose whole point is that the default admits a collision.
+- *Cost:* breaking (`STABILITY.md`: a hash's values are the contract, so a value change is breaking though no
+  signature moves); one additive line in `api/Fuaran.Core.OpStream.txt` for the legacy name. 128 parity values
+  move (`defaultHash/genesis`, the three `chain/*` rows, the default column of the 124 `hashSweep` rows), on the
+  .NET and Fable pipelines; no corpus file moves and no other host's vector moves, since their chains are
+  SHA-256 already. Every consumer that persists under the default raises and chooses a name, in the same cohort
+  sweep, and Core cuts a breaking minor.
+- *Buys:* a consumer that passed the default by habit gets SHA-256. Measured, that is only worth something where a
+  head is pinned (cases 2 and 4), and every writer that pins one, the attestation and ledger writers, already
+  passes `OpStream.sha256Hash`.
+
+**(b) The default stays, and the verifying entries refuse a non-cryptographic `HashFn` unless the caller names
+it.** `HashFn` is `string -> string -> string`: Core cannot tell a cryptographic one from another, and a host's
+own digest (an HSM's, or a platform `SHA256.HashData` chain such as a ledger's) has no name.
+
+- *Moves:* every `Stream` would carry a hash name (a `ChainHash`, or a host case beside it), so every
+  `OpStream.canonical` / `ofConfig` call, every verify verb and every journal verb changes signature. The cache
+  streams (edit logs, in-memory sessions), whose verification guards against accidental corruption only, must
+  name the legacy hash to keep verifying.
+- *Cost:* breaking across `api/Fuaran.Core.OpStream.txt`, `Fuaran.Core.OpStream.Dag.txt`,
+  `Fuaran.Core.Function.txt` and the conformance kit; no byte moves, so no vector moves; every consumer that
+  builds a `Stream` raises. It amends D296.4 ("the axes vary independently, so no composite name is minted"
+  stays, but the hash name moves onto the stream) and Phase 516's one-value stream gains a second identity field.
+- *Buys:* a loud refusal where a cache stream is verified, which is where SHA-256 buys nothing.
+
+**(c) The default stays, and the tamper-evident paths are the ones required to take a cryptographic digest.** A
+path is tamper-evident when a signature or another party's record pins a value the chain must reproduce: an
+attestation of a head (`Attestation.attestHead`, `attestHeadAs`, `Dag.attestHead`), and a descriptor's seal
+(`AttestationDescriptor.seal`, `Attestation.ofDescriptor`). fuaran-core#765 gives the attestation the closed
+`ChainHash` name D296.4 rules (`fnv1a-32`, `sha256`). Under (c) minting an attestation or a sealed descriptor
+under `fnv1a-32` is refused, and a record that names `fnv1a-32`, or names none and so reads as `fnv1a-32`, verifies
+only through a verb whose name says it accepts the legacy hash.
+
+- *Moves:* no hash, id, key or stored byte. What moves is a verb's answer: an attestation over a default-hash
+  head, which binds nothing against a forger (case 2), is no longer mintable by name, and an old one is read only
+  by a caller who asks for the legacy verb. The verbs that take a raw `HashFn` stay for a host's own digest, as
+  D296.4 already has them.
+- *Cost:* breaking behavioural, on the slot fuaran-core#765 already makes breaking (its record gains two names);
+  one refusal case and one legacy verb in `api/Fuaran.Core.OpStream.txt` and `Fuaran.Core.OpStream.Dag.txt`. No
+  existing vector moves: 765's planned attestation vectors gain the refusal and the legacy read. No host has
+  adopted an attestation vector yet. No consumer found has to change: every attestation and seal writer in the
+  table runs under SHA-256. A consumer outside this estate that attested a default-hash head reads it back through
+  the legacy verb, named, rather than silently.
+- *Buys:* case 2 closed where it matters, the one path whose purpose is adversarial; and case 4 closed wherever the
+  held id is the one a party signed. Case 4 elsewhere, a node id another replica holds unsigned, stays the stream's
+  choice of hash, as the posture already says.
+
+**(d) The posture stands as recorded.** Nothing moves. Case 2 stays open on the attestation path, where a host
+can sign a default-hash head and nothing tells it that the signature binds nothing; and case 3 stays open on
+every hash that is not collision-resistant.
+
+**A complement that no option above supplies: a cycle is a break whatever the hash.** Case 3 needs no pinned head.
+`Dag.firstBreak` already drains the DAG and holds the undrained nodes (those on or below a cycle) in hand, and a
+store built through `Dag.append` / `Dag.merge` can never hold one. Naming the earliest undrained node as a break
+closes case 3 under every `HashFn`, a host's own included, and moves no byte. Its cost is one `DagBreakReason`
+case (a closed union, so breaking), its wire string, the `dagBreakReasonLaws` roster, and the Rust spine's twin.
