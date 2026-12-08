@@ -499,7 +499,7 @@ is `packIn V2`, the bare fingerprint it has always recorded. `load` reads the na
 prefix `tryParse` does not know, is read as unnamed: a literal `V2`, compared bare, so every version that loaded
 before loads and every one refused before is refused (an FNV-1a fingerprint is eight hexadecimal digits and holds
 no colon). A pack minted under `0.30.0` to `0.32.0` over a schema with a line feed, carriage return or tab keeps
-failing, and loads once `v1:` is recorded before its fingerprint (D296.3). A reader older than `0.47.2` compares
+failing, and loads once `v1:` is recorded before its fingerprint (D296.3). A reader older than `0.48.0` compares
 the whole string with the bare fingerprint, so it refuses every named pack, `v2:` included: it fails closed.
 *Alternatives:* a field on `PackedFunction` or on `PackManifest` (rejected for this slot: a record that gains a
 field is breaking, and every literal a consumer writes stops compiling, for a fact the version string can carry
@@ -571,7 +571,7 @@ the canonical rule whatever its config was, the one verb left that read a config
 STABILITY.md's Phase 516 paragraph names as the breaking kind. They now seal and recompute under `s.Config`. Over a
 stream built by `OpStream.canonical` nothing moves. One byte can: a descriptor sealed over a stream whose config is
 not `canonical` (`legacyEscape`, `legacyActor`, or a host's own `Quote`), whose claim holds a line feed, carriage
-return or tab in a string or in the party, sealed before `0.47.2` under the canonical spelling and now recomputed
+return or tab in a string or in the party, sealed before `0.48.0` under the canonical spelling and now recomputed
 under its stream's, and `firstFault` refuses it as `Broken(SnapshotHash …)`. The descriptor is Phase 491's
 (`0.40.3`), after the spelling moved in `0.33.0` (D120): such a record exists only where a host sealed one over a
 non-canonical stream with such a string, and it is re-sealed under its stream. *Alternative:* keep the seal
@@ -606,7 +606,8 @@ checks do not touch, so no row, corpus pin or host adoption record moves.
 
 **D299.6 — the class is additive**, on the `0.47.2` slot: three methods join `api/Fuaran.Core.OpStream.txt` and
 `api/Fuaran.Core.OpStream.Dag.txt`, no row leaves, and no byte any entry writes over a canonical stream moves.
-D299.2 states the one byte a non-canonical stream's descriptor can move.
+The `0.47.2` draft was advanced to `0.48.0` by Phase 779 before any release, so this ships in `0.48.0`. D299.2
+states the one byte a non-canonical stream's descriptor can move.
 
 ## 2026-12-04 — D298: a tree argument is handed on as authored and never canonicalised: `decodeArgs` writes a slot's object under `Rendering.V2`, its members in authored order, and `Space.canonical` hands a tree's text on unchanged; the argument law file's description said a tree is read as its cross-host canonical text, and is corrected; canonicalising a tree at the seam is declined
 
@@ -670,7 +671,8 @@ fails both. The twenty earlier vectors are unchanged. The family is not a copy i
 and every host's adoption of it is `proposed`, so no adoption record moves (D273).
 
 **D298.6 — the class is additive**, on the `0.47.2` slot: a conformance file gains two vectors and its description
-changes. No `api/` or `api/wire/` row, no verdict and no byte Core renders moves.
+changes. No `api/` or `api/wire/` row, no verdict and no byte Core renders moves. The `0.47.2` draft was advanced to
+`0.48.0` by Phase 779 before any release, so this ships in `0.48.0`.
 
 ## 2026-12-03 — D295: never minted
 
