@@ -298,3 +298,31 @@ journal written before) reads as unchecked, as D296.3 reads an absent name.
   made for the memo cache: the 32-bit hash finds the record, and the exact identity decides it.
 
 **(K3) The key stands as recorded.** Nothing moves; case 5 stays a defect of reproduction, documented.
+
+## The relation to the identity-encoding rulings
+
+D296 ruled what a hashed path names about its **encoding**. This document is about its **hash function**, the
+other axis D296.4 says varies independently. What each part of D296 has built, or will, and where the hash enters:
+
+- **D296.1** (a chain path takes the rule inside its `Stream`): built by fuaran-core#760 (D299: the attestation
+  descriptor and subject take a `StreamConfig`, the checkpoint walk a `Stream`) and #762 (D300: the fingerprint
+  and the slot-tree spelling take an `EncodingProfile`, the registry journals the caller's `StreamConfig`). A
+  `Stream` is one value of three fields, the config, the `HashFn` and the witness (Phase 516), so every chain path
+  #760 and #762 touched already takes its hash from the same value as its encoding. Nothing here moves that.
+- **D296.2** (the names in force; the keys keep their bytes): the cross-host names are fuaran-core#764's work, not
+  started. D300.4 repeats the key rule for #762's verbs. K2 keeps it; K1 would supersede it for the keys.
+- **D296.3** (a record with no name reads as `v2`): K2 reads a journal record with no identity the same way, as
+  the state in force before the field existed (unchecked).
+- **D296.4** (an encoding name covers the encoding; the attestation also names its chain hash): fuaran-core#765's
+  work, not started. Under (c) it stands, and gains one rule: `fnv1a-32` stays in the vocabulary so old records
+  can be read, minting under it is refused, and a record naming it, or naming none, verifies only through the
+  legacy verb. Under (a) its sentence "an attestation with no hash name reads as `fnv1a-32`, the default in force
+  before the field existed" would have to be pinned as a literal, as D296.3 pins `V2`, because "the default"
+  would move. Under (b) its "no composite name" would survive while the hash name moved onto the stream.
+- **D296.5** (no byte seam yet): unaffected. `HashFn` stays a text seam under every option here.
+
+**Whether a hash name belongs beside the encoding name on a stream config: no.** `StreamConfig` holds the
+encoding's rules: the payload, the quoting, the genesis and the actor's spelling. The hash is the `Stream`'s other
+field, and a hash name on the config is option (b) under another title, with its cost. A hash name belongs on
+the one kind of record a party reads without otherwise knowing the hash, the attestation, where D296.4 already
+put it. The content pack and the keyed journals carry none, as D296.4 rules, because their reader fixes the hash.
