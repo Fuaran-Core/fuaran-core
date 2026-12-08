@@ -48,31 +48,140 @@ module JDoc =
 
     // ---- reading ----
 
-    /// The reading of one value as a `JDoc` through `Reader`'s token surface — a `null` through
-    /// `Reader.readNull`, a number through `Reader.numberText`, a container through the scanner's
-    /// own member and item loops, and a string or a boolean through `Reader.value` — so a host
-    /// reading its own shape can take any value inside it losslessly. There is no grammar here:
+    // One container the reading has open (Phase 779): its frame in the scanner, what it holds so far,
+    // and, in an object, the member being read.
+    [<Sealed>]
+    type private OpenDoc(isObject: bool, top: int) =
+        member val IsObject = isObject
+        member val Top = top
+        member val Count = 0 with get, set
+        member val Key: string = null with get, set
+        member val KeyAt = 0 with get, set
+        member val Items = ResizeArray<JDoc>()
+        member val Fields = ResizeArray<string * JDoc>()
+        member val Names = Json.MemberNames()
+
+    /// The reading of one value as a `JDoc` through `Reader`'s token surface — a `null` as
+    /// `Reader.readNull` reads it, a number as `Reader.numberText` does, a container through the
+    /// scanner's own item and member steps, and a string or a boolean as `Reader.value` does — so a
+    /// host reading its own shape can take any value inside it losslessly. There is no grammar here:
     /// every token, bound and refusal is the scanner's.
-    let rec reading (r: Reader) : JDoc =
-        match Reader.peek r with
-        | JsonToken.Null ->
-            Reader.readNull r
-            DNull
-        | JsonToken.Number -> DNum(Reader.numberText r)
-        | JsonToken.Array ->
-            let acc = ResizeArray<JDoc>()
-            Reader.items (fun r -> acc.Add(reading r)) r
-            DArr(List.ofSeq acc)
-        | JsonToken.Object ->
-            let acc = ResizeArray<string * JDoc>()
-            Reader.members (fun k r -> acc.Add((k, reading r))) r
-            DObj(List.ofSeq acc)
-        | JsonToken.String
-        | JsonToken.Bool ->
-            match Reader.value r with
-            | JStr s -> DStr s
-            | JBool b -> DBool b
-            | other -> invalidOp ("JDoc.reading: the scanner read " + JVal.kindName other + " at a scalar token")
+    ///
+    /// Since Phase 779 the open containers are held on an explicit stack, in the heap, as `Json.read`
+    /// holds them (Phase 663), and not one call level each: the depth cap is reached on any thread
+    /// stack and refuses by name, where the recursive reading ended the process on a 256 KB thread
+    /// short of the default cap. The steps run in the order `Reader.items` and `Reader.members` run
+    /// them, a container at the reader's depth plus the containers open above it, so every answer and
+    /// refusal is the recursive reading's.
+    let reading (r: Reader) : JDoc =
+        Reader.take r
+        let s = r.Scan
+        let containers = ResizeArray<OpenDoc>()
+        let mutable parsed = DNull
+
+        // The value at the cursor: true when a container opened there (its first item or member is
+        // due), false when `parsed` holds the whole value.
+        let start () : bool =
+            match s.Token() with
+            | JsonToken.Array ->
+                let top = s.OpenArray(r.Depth + containers.Count)
+
+                if top < 0 then
+                    parsed <- DArr []
+                    false
+                else
+                    containers.Add(OpenDoc(false, top))
+                    true
+            | JsonToken.Object ->
+                let top = s.OpenObject(r.Depth + containers.Count)
+
+                if top < 0 then
+                    parsed <- DObj []
+                    false
+                else
+                    containers.Add(OpenDoc(true, top))
+                    true
+            | JsonToken.Null ->
+                r.Admitted.Add s.Pos |> ignore
+                s.Null()
+                parsed <- DNull
+                false
+            | JsonToken.Number ->
+                r.Admitted.Add s.Pos |> ignore
+                parsed <- DNum(s.NumberText())
+                false
+            | JsonToken.String ->
+                parsed <- DStr(s.String())
+                false
+            | JsonToken.Bool ->
+                parsed <-
+                    match s.Value(r.Depth + containers.Count) with
+                    | JBool b -> DBool b
+                    | other -> invalidOp ("JDoc.reading: the scanner read " + JVal.kindName other + " at a bool token")
+
+                false
+
+        // The innermost container closed: its value built into `parsed`, its frame popped.
+        let leave () =
+            let c = containers[containers.Count - 1]
+
+            parsed <-
+                if c.IsObject then
+                    DObj(List.ofSeq c.Fields)
+                else
+                    DArr(List.ofSeq c.Items)
+
+            s.Close c.Top
+            containers.RemoveAt(containers.Count - 1)
+
+        // `parsed` goes to the innermost container `c`, and the separator after it is read: true when
+        // another item or member of `c` is due, false when `c` closed.
+        let afterValue (c: OpenDoc) : bool =
+            c.Count <- c.Count + 1
+
+            let more =
+                if c.IsObject then
+                    c.Fields.Add((c.Key, parsed))
+                    s.MemberAccumulated(c.Names, c.Key, c.KeyAt)
+                    s.MemberDone()
+                else
+                    c.Items.Add parsed
+                    s.ItemDone c.Top
+
+            if not more then
+                leave ()
+
+            more
+
+        let mutable headDue = start ()
+
+        while headDue || containers.Count > 0 do
+            let c = containers[containers.Count - 1]
+
+            if not headDue then
+                headDue <- afterValue c
+            elif c.IsObject then
+                let struct (key, keyAt, erased) = s.MemberDue(c.Top, c.Count)
+
+                if erased then
+                    // An erased member null (a host reading under `EraseMemberNull`): no value, and the
+                    // separator is due at once.
+                    if not (s.MemberDone()) then
+                        leave ()
+                        headDue <- false
+                else
+                    c.Key <- key
+                    c.KeyAt <- keyAt
+
+                    if not (start ()) then
+                        headDue <- afterValue c
+            else
+                s.ItemDue(c.Top, c.Count)
+
+                if not (start ()) then
+                    headDue <- afterValue c
+
+        parsed
 
     /// Read `input` as a document under `limits` — the grammar, the bounds and the refusals of
     /// `Json.read`, with every null kept (nothing is erased) and every number read as written. A

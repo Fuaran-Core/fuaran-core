@@ -918,9 +918,9 @@ module Json =
     // The member names one object has accumulated, for the repeated-name refusal (Phase 462): the first
     // held alone, and the set built only when a second member arrives, so a one-member object builds none.
     // `Reset` empties it for the next object, keeping the set it built (Phase 663: the parse reuses one per
-    // nesting level).
+    // nesting level). Internal since Phase 779: the lossless document reading holds one per open object.
     [<Sealed>]
-    type private MemberNames() =
+    type internal MemberNames() =
         let mutable first: string = null
         let mutable seen: System.Collections.Generic.HashSet<string> = null
         let mutable setInUse = false
@@ -995,11 +995,21 @@ module Json =
     /// the `Depth` breach), so every reader reports one refusal the one way (Phase 519). Under
     /// `JsonLimits.depthOnly` none of the three other bounds can fire.
     [<Sealed>]
-    type internal Scanner(policy: NullPolicy, limits: JsonLimits, input: string, admitted: int[]) =
+    type internal Scanner
+        (policy: NullPolicy, limits: JsonLimits, input: string, admitted: System.Collections.Generic.HashSet<int>) =
         let tolerateMemberNull =
             match policy with
             | RejectNull -> false
             | EraseMemberNull -> true
+
+        // A null input is read as the empty text (Phase 779): refused as the end of input at position 0,
+        // where it was a `NullReferenceException` on .NET and a `TypeError` under Fable.
+        let input = if isNull input then "" else input
+
+        // The positions a `Reader` reading admitted (Phase 779: a set, where an array of them was searched
+        // once per token the re-scan met, quadratic in the tokens a reading admits); none for every other read.
+        let isAdmitted (at: int) =
+            not (isNull admitted) && admitted.Contains at
 
         let maxDepth = limits.MaxDepth
         let n = input.Length
@@ -1336,7 +1346,7 @@ module Json =
             | '"' -> JStr(parseString ())
             | 't' -> parseLiteral "true" (JBool true)
             | 'f' -> parseLiteral "false" (JBool false)
-            | 'n' when Array.contains i admitted ->
+            | 'n' when isAdmitted i ->
                 // A null a `Reader` reading already read on its own rule (`Reader.readNull`, Phase
                 // 467), at this exact position: this is the re-scan `Reader.read` runs after a
                 // shape mismatch to find the document's own refusal, and a null the host admitted
@@ -1344,11 +1354,7 @@ module Json =
                 // in as is never read, since the re-scan's tree is discarded and only its refusal
                 // is kept — and every null the reading did NOT reach is still the policy's.
                 parseLiteral "null" (JBool true)
-            | c when
-                (c = '-' || (c >= '0' && c <= '9'))
-                && admitted.Length > 0
-                && Array.contains i admitted
-                ->
+            | c when (c = '-' || (c >= '0' && c <= '9')) && isAdmitted i ->
                 // A number a `Reader` reading already read as TEXT (`Reader.numberText`, Phase 640),
                 // at this exact position: the same re-scan, the same rule. The token is held to the
                 // grammar, as the reading held it, and no value is read from it, so a token the
@@ -1550,7 +1556,7 @@ module Json =
                 Ok v
 
         /// The scanner every read runs: no null is admitted but by `policy`.
-        new(policy: NullPolicy, limits: JsonLimits, input: string) = Scanner(policy, limits, input, Array.empty)
+        new(policy: NullPolicy, limits: JsonLimits, input: string) = Scanner(policy, limits, input, null)
 
         member _.Length = n
         member _.Pos = i
@@ -1572,6 +1578,27 @@ module Json =
         member _.Null() : unit = nullToken ()
         member _.Array(depth: int, item: unit -> unit) : unit = arrayLoop depth item
         member _.Object(depth: int, onMember: string -> unit) : unit = objectLoop depth onMember
+
+        // The container steps themselves (Phase 779), for a reading that keeps its open containers on an
+        // explicit stack of its own, as `parseValue` does (the lossless document reading): the steps
+        // `arrayLoop` and `objectLoop` run, in the order they run them. An open answers the container's
+        // frame, or -1 where it closed at once, empty, with no frame pushed; `Close` pops the frame.
+
+        member _.OpenArray(depth: int) : int =
+            if openContainer depth '[' ']' then pushFrame () else -1
+
+        member _.OpenObject(depth: int) : int =
+            if openContainer depth '{' '}' then pushFrame () else -1
+
+        member _.ItemDue(top: int, count: int) : unit = itemDue top count
+        member _.ItemDone(top: int) : bool = itemDone top
+        member _.MemberDue(top: int, count: int) : struct (string * int * bool) = memberDue top count
+
+        member _.MemberAccumulated(names: MemberNames, key: string, keyAt: int) : unit =
+            memberAccumulated names key keyAt
+
+        member _.MemberDone() : bool = memberDone ()
+        member _.Close(top: int) : unit = popFrame top
 
         /// The decode path to the value being read, root first — the frames the scanner holds at
         /// this position (Phase 519: the path `Reader.read` reports a shape mismatch at).
@@ -1622,8 +1649,11 @@ module Json =
     /// The document-bytes bound (Phase 465), checked before a character is read: the breach at the
     /// root, or `None` when the input encodes within it. One comparison when the input cannot
     /// encode past the bound (three bytes a unit is the most a unit costs; a pair is four for two),
-    /// the count otherwise. `Reader.read` checks it too, so every reader enforces all five bounds.
+    /// the count otherwise. `Reader.read` checks it too, so every reader enforces all five bounds. A null
+    /// input is the empty text, as the scanner reads it (Phase 779).
     let internal documentBytesBreach (limits: JsonLimits) (input: string) : JsonRefusal option =
+        let input = if isNull input then "" else input
+
         let bytesOver =
             int64 input.Length * 3L > int64 limits.MaxDocumentBytes
             && Hash.utf8ByteCount input > int64 limits.MaxDocumentBytes
@@ -1661,9 +1691,14 @@ module Json =
     /// `read` with the `null` tokens at `admitted` (0-based positions of their `n`) admitted as
     /// values whatever `options.Null` says — the re-scan `Reader.read` runs after a shape mismatch,
     /// to find the document's own refusal without refusing a null the reading read on its rule
-    /// (`Reader.readNull`, Phase 467). Its value is never read: a `JBool true` stands in for each
-    /// admitted null.
-    let internal readAdmitting (options: ReadOptions) (admitted: int[]) (input: string) : Result<JVal, JsonRefusal> =
+    /// (`Reader.readNull`, Phase 467), nor a number it read as text (`Reader.numberText`, Phase 640).
+    /// Its value is never read: a `JBool true` stands in for each admitted token. Each position is
+    /// looked up in the set, once (Phase 779).
+    let internal readAdmitting
+        (options: ReadOptions)
+        (admitted: System.Collections.Generic.HashSet<int>)
+        (input: string)
+        : Result<JVal, JsonRefusal> =
         match documentBytesBreach options.Limits input with
         | Some breach -> Error breach
         | None -> Scanner(options.Null, options.Limits, input, admitted).Document()

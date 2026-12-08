@@ -1410,3 +1410,183 @@ let smallStack =
 
                       Expect.equal deep expected fault
           } ]
+
+// Phase 779: the wire reading's totality. `JDoc.reading` was the library's one body-recursive reading
+// (five frames a level through `Reader.items` / `Reader.members`), so a document within the default
+// cap ended the process on a 256 KB thread, as `Json.read` did before Phase 663; a null input was a
+// `NullReferenceException`; and the re-scan after a shape mismatch looked each admitted position up
+// in an array of all of them.
+
+/// The nesting of a read `[[…]]` or `{"a":{"a":…}}` document, counted without recursion.
+let private docNesting (d: JDoc) : int =
+    let mutable n = 0
+    let mutable cur = ValueSome d
+
+    while cur.IsSome do
+        match cur.Value with
+        | DArr [ x ]
+        | DObj [ (_, x) ] ->
+            n <- n + 1
+            cur <- ValueSome x
+        | DArr []
+        | DObj [] ->
+            n <- n + 1
+            cur <- ValueNone
+        | other -> failtestf "unexpected document %A" other
+
+    n
+
+/// The best of three timings of `f`, in milliseconds.
+let private bestOf3 (f: unit -> unit) : float =
+    [ for _ in 1..3 ->
+          let clock = System.Diagnostics.Stopwatch.StartNew()
+          f ()
+          clock.Elapsed.TotalMilliseconds ]
+    |> List.min
+
+[<Tests>]
+let totality =
+    testList
+        "Json reading totality (Phase 779)"
+        [ test
+              "on a 256 KB thread JDoc.read admits a document at the cap, refuses one past it, and a lifted cap reads far past it" {
+              let cap = Json.defaultMaxDepth
+
+              for objects in [ false; true ] do
+                  let shape = if objects then "objects" else "arrays"
+
+                  let path =
+                      List.replicate cap (if objects then PathSegment.Key "a" else PathSegment.Index 0)
+
+                  let atCap, pastCap =
+                      onSmallStack (fun () ->
+                          JDoc.read ReadOptions.strict.Limits (nested objects cap),
+                          JDoc.read ReadOptions.strict.Limits (nested objects (cap + 1)))
+
+                  match atCap with
+                  | Ok d -> Expect.equal (docNesting d) cap (shape + ": the document at the cap reads")
+                  | Error e -> failtestf "%s: the document at the cap was refused: %A" shape e
+
+                  Expect.equal
+                      pastCap
+                      (Decoder.parse ReadOptions.strict (nested objects (cap + 1))
+                       |> Result.map (fun _ -> DNull))
+                      (shape + ": past the cap is the Depth breach the parse names, at its path")
+
+                  match pastCap with
+                  | Error e -> Expect.equal e.Path path (shape + ": at the container that passed the cap")
+                  | Ok _ -> ()
+
+                  match onSmallStack (fun () -> JDoc.read (JsonLimits.depthOnly 200000) (nested objects 100000)) with
+                  | Ok d -> Expect.equal (docNesting d) 100000 (shape + ": 100,000 levels read")
+                  | Error e -> failtestf "%s: refused under a lifted cap: %A" shape e
+          }
+
+          test "on a 256 KB thread JDoc.reading inside a host's reading counts the host's levels toward the cap" {
+              let cap = Json.defaultMaxDepth
+
+              let inside (input: string) =
+                  onSmallStack (fun () ->
+                      Reader.read
+                          ReadOptions.strict
+                          (fun r ->
+                              let acc = ResizeArray<JDoc>()
+                              Reader.items (fun r -> acc.Add(JDoc.reading r)) r
+                              List.ofSeq acc)
+                          input)
+
+              match inside ("[" + nested false (cap - 1) + "]") with
+              | Ok [ d ] -> Expect.equal (docNesting d) (cap - 1) "the cap's last level, under the host's array"
+              | other -> failtestf "expected one document, got %A" (Result.map List.length other)
+
+              Expect.equal
+                  (inside ("[" + nested false cap + "]") |> Result.map (fun _ -> DNull))
+                  (Decoder.parse ReadOptions.strict ("[" + nested false cap + "]")
+                   |> Result.map (fun _ -> DNull))
+                  "one level past it is the parse's Depth breach"
+          }
+
+          test "a null input is read as the empty text, by every entry point, and refused as it is" {
+              let empty = Json.parse ""
+              Expect.isError empty "the empty text is refused"
+              Expect.equal (Json.parse null) empty "Json.parse"
+
+              for policy in [ ReadOptions.strict; ReadOptions.tolerantOfNull ] do
+                  Expect.equal (Json.read policy null) (Json.read policy "") "Json.read"
+                  Expect.equal (Decoder.parse policy null) (Decoder.parse policy "") "Decoder.parse"
+
+                  Expect.equal (Reader.read policy Reader.value null) (Reader.read policy Reader.value "") "Reader.read"
+
+                  Expect.equal
+                      (Reader.read policy Reader.strings null)
+                      (Reader.read policy Reader.strings "")
+                      "a typed reading"
+
+              Expect.equal
+                  (JDoc.read ReadOptions.strict.Limits null)
+                  (JDoc.read ReadOptions.strict.Limits "")
+                  "JDoc.read"
+
+              let bounded =
+                  { ReadOptions.strict with
+                      Limits =
+                          { ReadOptions.strict.Limits with
+                              MaxDocumentBytes = 0 } }
+
+              Expect.equal (Json.read bounded null) (Json.read bounded "") "under a document-bytes bound"
+          }
+
+          test "the re-scan after a shape mismatch is linear in the positions the reading admitted" {
+              // A reading that takes every number as text and then meets a string: the mismatch's re-scan
+              // admits each number the reading read. Eight times the numbers costs about eight times the
+              // time; a look-up over all admitted positions per token made it sixty-four.
+              let document (n: int) =
+                  "[" + String.replicate n "1," + "\"x\"]"
+
+              let readIt (input: string) () =
+                  match
+                      Reader.read
+                          ReadOptions.strict
+                          (fun r -> Reader.items (fun r -> Reader.numberText r |> ignore) r)
+                          input
+                  with
+                  | Error e when e.Code = DecodeCode.WrongKind -> ()
+                  | other -> failtestf "expected the mismatch at the string, got %A" other
+
+              let small, large = document 10000, document 80000
+              readIt small ()
+              let tSmall = bestOf3 (readIt small)
+              let tLarge = bestOf3 (readIt large)
+
+              Expect.isLessThan
+                  tLarge
+                  (24.0 * tSmall + 50.0)
+                  (sprintf "80,000 admitted tokens took %.1f ms; 10,000 took %.1f ms" tLarge tSmall)
+          }
+
+          test "an erased member null is not a member: MaxObjectMembers counts what the object holds (D159.2)" {
+              // The tolerant read IS the strict read of the document with its member nulls deleted, under a
+              // bound too; the erased members accumulate nothing, and the document-bytes bound bounds the work.
+              let limits =
+                  { ReadOptions.strict.Limits with
+                      MaxObjectMembers = 1 }
+
+              let tolerant =
+                  { ReadOptions.tolerantOfNull with
+                      Limits = limits }
+
+              let strict =
+                  { ReadOptions.strict with
+                      Limits = limits }
+
+              let nulls = String.concat "," [ for k in 1..1000 -> sprintf "\"n%d\":null" k ]
+              let input = "{" + nulls + ",\"a\":1}"
+
+              Expect.equal (Json.read tolerant input) (Json.read strict "{\"a\":1}") "the erased document's strict read"
+              Expect.equal (Json.read tolerant input) (Ok(JObj [ "a", JInt 1 ])) "one member held"
+
+              match Json.read tolerant ("{" + nulls + ",\"a\":1,\"b\":2}") with
+              | Error(JsonRefusal.LimitExceeded b) ->
+                  Expect.equal b.Limit JsonLimit.ObjectMembers "the second held member"
+              | other -> failtestf "expected the members breach, got %A" other
+          } ]

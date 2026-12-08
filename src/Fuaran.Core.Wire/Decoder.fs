@@ -521,8 +521,8 @@ type Reader internal (scan: Json.Scanner) =
     let mutable depth = 0
     // The positions of the tokens the reading read on its own rule — the `null` tokens
     // (`Reader.readNull`, Phase 467) and the numbers read as text (`Reader.numberText`, Phase 640) —
-    // in reading order: what the re-scan after a shape mismatch admits.
-    let admitted = ResizeArray<int>()
+    // as a set (Phase 779): what the re-scan after a shape mismatch admits, one look-up a token.
+    let admitted = System.Collections.Generic.HashSet<int>()
     member internal _.Scan = scan
     member internal _.Admitted = admitted
 
@@ -564,7 +564,8 @@ module Reader =
     let private mismatch (s: Json.Scanner) (at: int) (expected: string) : 'a =
         raise (ReadMismatch(s.Path, expected, at))
 
-    let private take (r: Reader) =
+    // The value due is read: refused where none is. Internal for the lossless document reading (Phase 779).
+    let internal take (r: Reader) =
         if not r.Due then
             invalidOp "Reader: a value was read where none was due (a reading reads exactly one value)"
 
@@ -644,7 +645,7 @@ module Reader =
         if s.ValueStart() <> 'n' then
             mismatch s s.Pos "null"
 
-        r.Admitted.Add s.Pos
+        r.Admitted.Add s.Pos |> ignore
         s.Null()
 
     /// The number token where one is due, as its TEXT (Phase 640): scanned and held to the number
@@ -661,7 +662,7 @@ module Reader =
         if not (c = '-' || (c >= '0' && c <= '9')) then
             mismatch s s.Pos "a number"
 
-        r.Admitted.Add s.Pos
+        r.Admitted.Add s.Pos |> ignore
         s.NumberText()
 
     /// An array of strings, into a `string[]`.
@@ -761,7 +762,7 @@ module Reader =
                 // nulls the reading read on its own rule (`readNull`), which are values to it; a
                 // null the reading never reached is answered by the read's policy, as every
                 // value past a mismatch is.
-                match Json.readAdmitting options (r.Admitted.ToArray()) input with
+                match Json.readAdmitting options r.Admitted input with
                 | Error refusal -> Error(DecodeError.ofJsonRefusal refusal)
                 | Ok _ ->
                     let found = "the value at position " + string at
