@@ -362,3 +362,31 @@ FNV-1a, so the hot SHA-256 callers are the ones that chose it (`OpStream.sha256H
 SHA-256 vector, including the U+FFFD replacement a lone surrogate gets (`OpStream.sha256Hash`'s documented
 behaviour), and the pure path stays for Fable. If K2's identity is a SHA-256 digest, each captured dispatch hashes
 once more, a caller #781 can measure.
+
+## The build that follows
+
+Candidates, none filed or started here. All of them sit on this library's side; no consumer has to change,
+because no attestation or seal writer found runs under the default and K2 moves no key.
+
+1. **The tamper-evident paths refuse `fnv1a-32`** (absorbed by fuaran-core#765 before it starts, or its
+   successor): minting an attestation or a sealed descriptor under `fnv1a-32` refused by name; a legacy verb
+   that reads an `fnv1a-32` or unnamed record and says so in its name; 765's vectors gain both;
+   `STABILITY.md`'s "Hash-chain integrity posture" says which paths require a cryptographic digest and quotes the
+   cases measured here. Breaking, on 765's slot.
+2. **A cycle is a DAG break**: `DagBreakReason` gains the case, `Dag.firstBreak` names the earliest undrained
+   node, `fromJsonlVerified` refuses a cyclic store, `dagBreakReasonLaws` and the roster follow, the Rust spine's
+   `dag.rs` twin follows in the same phase (as fuaran-core#779 carried its), and `proofs/Chain.fst`'s sentence that
+   a cycle "needs a collision" is stated as what it is, a consequence of `hash_injective`. Breaking.
+3. **The keyed journal binds the invocation** (K2): the attempt record's identity, the replay refusal, the seam
+   verbs that pass the identity, and a keyed-capture vector for the refusal; the positional journal's guidance
+   says to thread `invocationPreimage`, not the key, as `eff`. Breaking.
+
+## Found while checking, outside this design
+
+- `proofs/Chain.fst`'s header says a DAG whose ids all recompute cannot carry a cycle. That holds under the
+  `hash_injective` premise the file states and is measured false under the default (case 3). Candidate 2 above.
+- `PipelineSeamLaws` holds a pipeline's node keys distinct by sampling a domain's generator, so "the per-node
+  capture journal cannot hand one node another's recorded value". Nothing refuses a colliding pair at run time.
+  Candidate 3 above closes the journal half.
+- `STABILITY.md` lists what `verifyChain` / `verifyDag` detect (reordering, a dropped link, a bit flip) and says
+  nothing about a cycle. Candidate 1's posture text is where that sentence is corrected.
