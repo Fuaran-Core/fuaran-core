@@ -1163,3 +1163,82 @@ let walkRewriteTests =
                       <> PreviousWalks.totalOrderBy true (fun _ -> 0) dag)
 
               Expect.isTrue differs "the sample has frontiers wider than one node" ]
+
+// ---- Phase 779 — a parent id carrying the pre-image's other separator ----
+
+/// A witness whose op is its own encoding: the pre-image a write hashes is visible, byte for byte.
+let private rawOps: StreamWitness<string, string, string> =
+    { Apply = fun _ st -> Ok st
+      Encode = id
+      Decode = Ok }
+
+[<Tests>]
+let pipeTests =
+    testList
+        "Dag parent ids (Phase 779)"
+        [ testCase
+              "a parent id carrying the bar splices into another node's pre-image, and a write naming one is refused"
+          <| fun _ ->
+              // The pre-image is the sorted parents joined by ",", then "|", the actor, "|" and the op: the
+              // canonical HashFns hash `prev + "|" + payload`. Two comma-free ids, one holding a "|", sort and
+              // join to `!|{"kind":"human","id":"x"}`, so the cut after the parents moves to the bar inside
+              // the first, the join's comma rebuilds an actor's text after it, and a one-parent node by that
+              // actor names the same bytes.
+              let first = "!|{\"kind\":\"human\""
+              let second = "\"id\":\"x\"}"
+              let writer = Human "y"
+              let preimage: HashFn = fun prev payload -> prev + "|" + payload
+
+              for hashFn, name in
+                  [ preimage, "the pre-image"
+                    h, "the default id"
+                    OpStream.sha256Hash, "the SHA-256 id" ] do
+                  let s = OpStream.canonical hashFn rawOps
+
+                  Expect.equal
+                      (Dag.nodeId s [ first; second ] writer "op")
+                      (Dag.nodeId s [ "!" ] (Human "x") (Actor.encode writer + "|op"))
+                      (name + ": two node descriptions, one value")
+
+              let s = OpStream.canonical h rawOps
+
+              let held (id: string) : DagNode<string> =
+                  { Id = id
+                    Parents = []
+                    Actor = Human "a"
+                    Op = "" }
+
+              let dag =
+                  match Dag.ofNodes (Map.ofList [ for id in [ "!"; first; second ] -> id, held id ]) with
+                  | Ok d -> d
+                  | Error m -> failtestf "a well-filed map was refused: %A" m
+
+              // A write naming such a parent is refused for what it is, before it is looked up, as a
+              // comma-bearing one is; the DAG holds every id here, so nothing else refuses it.
+              let refused = Error(DagAppendFault.PipeInParentId first)
+              Expect.equal (Dag.appendOn s writer "op" [ second; first ] dag) refused "appendOn"
+              Expect.equal (Dag.mergeAll s writer "op" [ second; first ] dag) refused "mergeAll, judged sorted"
+              Expect.equal (Dag.merge s writer "op" second first dag) refused "merge"
+              Expect.equal (Dag.append s writer "op" first dag) refused "append"
+
+              Expect.equal
+                  (Dag.append s writer "op" "p|q" dag)
+                  (Error(DagAppendFault.PipeInParentId "p|q"))
+                  "an absent bar-bearing id is refused for the bar"
+
+              Expect.equal
+                  (Dag.append s writer "op" "p,q|r" dag)
+                  (Error(DagAppendFault.CommaInParentId "p,q|r"))
+                  "the comma is judged first, as before"
+
+              Expect.equal
+                  (DagAppendFault.toString (DagAppendFault.PipeInParentId "p|q"))
+                  "the parent id \"p|q\" carries a bar, the separator after the parents in the content-hash pre-image"
+                  "the sentence"
+
+              // The ids the DAG mints are hex, so nothing it builds carries either separator.
+              let built, _ =
+                  Dag.append (OpStream.canonical h sw) (Human "x") (Inc 1) "" Dag.empty
+                  |> Reference.built
+
+              Expect.isFalse (built.Contains "|" || built.Contains ",") "a minted id" ]

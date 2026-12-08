@@ -158,7 +158,9 @@ type MergeConflict<'Op> =
 /// `parent_splice_unambiguous` (proofs/Chain.fst) proves the comma-join injective exactly for
 /// non-empty, comma-free ids; those two refusals are that premise, stated where the ids enter. Phase
 /// 296 adds the two the DAG's own content decides: a parent it does not hold, and an id it already
-/// holds for a different node.
+/// holds for a different node. Phase 779 adds the pre-image's other separator: the canonical `HashFn`s
+/// hash `prev + "|" + payload`, so a parent id carrying a `|` moves the cut between the parents and
+/// the actor, and two node descriptions name one pre-image (DECISIONS.md D301).
 [<RequireQualifiedAccess>]
 type DagAppendFault =
     /// A merge was handed `""` for a parent — `append`'s genesis marker, not a node id.
@@ -171,6 +173,9 @@ type DagAppendFault =
     /// differ (Phase 296) — a hash collision, which under the 32-bit FNV-1a default is a real event,
     /// or a node loaded from a file that was not built by this module. The node held first stays.
     | ContentIdCollision of nodeId: string
+    /// A parent id carries a `|` — the separator the canonical `HashFn`s join the parents to the
+    /// actor and the op with (Phase 779). Judged after the comma, before the parent is looked up.
+    | PipeInParentId of parentId: string
 
 /// Render a `DagAppendFault` for a log line or an exception message (Phase 300).
 [<CompilationRepresentation(CompilationRepresentationFlags.ModuleSuffix)>]
@@ -185,6 +190,10 @@ module DagAppendFault =
             "the parent id \""
             + p
             + "\" carries a comma, the separator of the content-hash pre-image"
+        | DagAppendFault.PipeInParentId p ->
+            "the parent id \""
+            + p
+            + "\" carries a bar, the separator after the parents in the content-hash pre-image"
         | DagAppendFault.UnknownParent p -> "the parent id \"" + p + "\" names no node of the DAG"
         | DagAppendFault.ContentIdCollision id ->
             "the DAG already holds node \""
@@ -318,16 +327,19 @@ module Dag =
 
         Map.foldBack (fun id _ acc -> if parents.Contains id then acc else id :: acc) dag.Nodes []
 
-    /// The splice premise on one parent id (Phase 300): not a comma-bearing id. `""` is judged by the
-    /// caller, because it means genesis to `append` and nothing at all to `merge`.
+    /// The splice premises on one parent id: not a comma-bearing id (Phase 300), then not a bar-bearing
+    /// one (Phase 779). `""` is judged by the caller, because it means genesis to `append` and nothing at
+    /// all to `merge`.
     let private parentFault (p: string) : DagAppendFault option =
         if p.Contains "," then
             Some(DagAppendFault.CommaInParentId p)
+        elif p.Contains "|" then
+            Some(DagAppendFault.PipeInParentId p)
         else
             None
 
-    /// A parent id the DAG must already hold (Phase 296) — after the splice premise, since a
-    /// comma-bearing id is refused for what it IS, not for being absent.
+    /// A parent id the DAG must already hold (Phase 296) — after the splice premises, since a comma-
+    /// or bar-bearing id is refused for what it IS, not for being absent.
     let private knownParent (dag: T<'Op>) (p: string) : DagAppendFault option =
         match parentFault p with
         | Some f -> Some f
@@ -430,7 +442,7 @@ module Dag =
     /// (one parent) and `merge` (two) are the cases of. `[]` is a genesis node. The parents are stored
     /// in the order given (the content id sorts them, so the order changes no id) and are judged in
     /// that order, the first refusal returned: `EmptyParentId` for `""` (here a parent id, never the
-    /// genesis marker — genesis is the empty list), `CommaInParentId`, `UnknownParent`, and
+    /// genesis marker — genesis is the empty list), `CommaInParentId`, `PipeInParentId`, `UnknownParent`, and
     /// `ContentIdCollision` exactly as for `append`. A parent named twice is kept twice, as `merge x x`
     /// keeps it; `mergeAll` is the form that deduplicates. `appendOn [ p ]` is `append p` for a
     /// non-empty `p`, and `appendOn [ l; r ]` is `merge l r`, byte for byte — both are written over it.
@@ -450,9 +462,11 @@ module Dag =
     /// Append `op` as a child of `parentId` (`""` for genesis). Appending onto a node that already has
     /// a child *forks* a branch. Answers the node's `Written`: its content id and the extended DAG.
     ///
-    /// **Refusals, typed (Phase 300, Phase 296)** — the DAG is returned only when the node is sound:
+    /// **Refusals, typed (Phase 300, Phase 296, Phase 779)** — the DAG is returned only when the node is sound:
     ///   - `CommaInParentId` — the parent id carries the separator the content-hash pre-image joins
     ///     parent ids with, so its id would splice into a merge's;
+    ///   - `PipeInParentId` — the parent id carries the separator the canonical `HashFn`s join the
+    ///     parents to the actor with, so the cut after the parents could move into it (Phase 779);
     ///   - `UnknownParent` — a non-empty `parentId` the DAG does not hold (a typo'd parent used to
     ///     build a node `verifyDag` then rejected as `MissingParent`);
     ///   - `ContentIdCollision` — the DAG already holds this id for a node whose parents (modulo
@@ -484,8 +498,9 @@ module Dag =
     /// commit's own reconciliation op (a domain no-op where the merge adds nothing).
     ///
     /// Refusals, typed, the left parent judged first: `EmptyParentId` (`""` is `append`'s genesis
-    /// marker, not a node id), `CommaInParentId`, `UnknownParent`, and `ContentIdCollision` exactly as
-    /// for `append`. With the first two, no merge id can equal an append id built through this module:
+    /// marker, not a node id), `CommaInParentId`, `PipeInParentId`, `UnknownParent`, and
+    /// `ContentIdCollision` exactly as for `append`. With the first two, no merge id can equal an append
+    /// id built through this module:
     /// an append's pre-image names ONE comma-free parent, a merge's two joined by a comma — and a node
     /// loaded from a file that tries it anyway is refused as a collision, because the comparison is
     /// over the parents themselves, not the id.

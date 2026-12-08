@@ -515,6 +515,7 @@ module StructuralVectorExport =
         | DagAppendFault.CommaInParentId p -> Canonical.typed "commaInParentId" [ "parentId", JStr p ]
         | DagAppendFault.UnknownParent p -> Canonical.typed "unknownParent" [ "parentId", JStr p ]
         | DagAppendFault.ContentIdCollision id -> Canonical.typed "contentIdCollision" [ "nodeId", JStr id ]
+        | DagAppendFault.PipeInParentId p -> Canonical.typed "pipeInParentId" [ "parentId", JStr p ]
 
     /// A scenario built: the DAG, each write's outcome in order, and every label's node id.
     type Built =

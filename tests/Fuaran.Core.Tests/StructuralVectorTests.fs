@@ -461,6 +461,8 @@ let tests =
 
                   // dag: every write refusal; `contentIdCollision` is reached by a write on a held, forged
                   // node (Phase 568), since a write from an empty DAG reaches it only by a SHA-256 collision.
+                  // `pipeInParentId` (Phase 779) has no vector: `DagTests` pins it, since one moves the family's
+                  // count and every host's adoption record (DECISIONS.md D301.6).
                   Expect.equal
                       (reached (family "dag") (fun e ->
                           if has "writes" e then
