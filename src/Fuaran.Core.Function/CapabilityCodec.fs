@@ -311,7 +311,16 @@ module CapabilityCodec =
     /// document that is not an object `WrongKind` at the root. Undeclared and repeated members come
     /// first, in authored order, then each hole's defect in declaration order. An `Ok` is a list
     /// `Capability.validateArgs` admits.
-    let decodeArgsJson (c: Capability) (el: JVal) : Result<(string * string) list, DecodeError list> =
+    ///
+    /// A tree's object is spelled under `profile` (Phase 762, DECISIONS.md D300): authored member order
+    /// and the round-trip float layout under either, as D298 rules, with the strings' control characters
+    /// as the profile spells them. That spelling is what `Capability.invocationKey` and the grant read,
+    /// so a caller names the encoding its capture journal and grants were keyed under.
+    let decodeArgsJsonIn
+        (profile: EncodingProfile)
+        (c: Capability)
+        (el: JVal)
+        : Result<(string * string) list, DecodeError list> =
         match el with
         | JObj members ->
             let holes = c.Signature.Holes |> List.filter _.Space.IsSome
@@ -338,7 +347,7 @@ module CapabilityCodec =
                     match members |> List.tryFind (fun (n, _) -> n = h.Name), h.Space with
                     | Some(_, v), Some space ->
                         Some(
-                            Function.readArgument space v
+                            Function.readArgument profile space v
                             |> Result.map (fun spelled -> h.Name, spelled)
                             |> Result.mapError (DecodeError.under (PathSegment.Key h.Name))
                         )
@@ -363,12 +372,26 @@ module CapabilityCodec =
             | _ -> Error faults
         | other -> Error [ Decoder.wrongKind "object" other ]
 
-    /// `decodeArgsJson` over text, parsed strictly: text that is not JSON, or that repeats a member,
+    /// `decodeArgsJsonIn` under a literal `EncodingProfile.V2`: a tree spelled as `Json.render` spells
+    /// it, the bytes this entry has answered since Phase 714, which do not move when
+    /// `EncodingProfile.current` does.
+    let decodeArgsJson (c: Capability) (el: JVal) : Result<(string * string) list, DecodeError list> =
+        decodeArgsJsonIn EncodingProfile.V2 c el
+
+    /// `decodeArgsJsonIn` over text, parsed strictly: text that is not JSON, or that repeats a member,
     /// is the parser's one refusal, at the root.
-    let decodeArgs (c: Capability) (s: string) : Result<(string * string) list, DecodeError list> =
+    let decodeArgsIn
+        (profile: EncodingProfile)
+        (c: Capability)
+        (s: string)
+        : Result<(string * string) list, DecodeError list> =
         match Decoder.parse ReadOptions.strict s with
         | Error e -> Error [ e ]
-        | Ok el -> decodeArgsJson c el
+        | Ok el -> decodeArgsJsonIn profile c el
+
+    /// `decodeArgsIn` under a literal `EncodingProfile.V2`.
+    let decodeArgs (c: Capability) (s: string) : Result<(string * string) list, DecodeError list> =
+        decodeArgsIn EncodingProfile.V2 c s
 
     // ---- Deferred<'T> async-result envelope (Phase 32) ----
     // Phase 551: the envelope's codec is DERIVED (`CapabilitySeamCodec.encodeDeferred` /

@@ -23,6 +23,7 @@ and the commit that closes the slot refuses it (D275).
 | Id | Date | Decision | Status |
 |---|---|---|---|
 | D301 | 2026-12-07 | the readers are total over their input: `JDoc.reading` keeps its open containers on an explicit stack, a null input is the empty text, and the re-scan after a shape mismatch looks each admitted token up in a set; an erased member null still counts toward no bound; a DAG write refuses a parent id carrying the pre-image's bar separator as `DagAppendFault.PipeInParentId`, and no hash function, node id or vector moves | Live |
+| D300 | 2026-12-07 | the signature fingerprint and a slot tree's spelling take an `EncodingProfile` (`ContentPack.signatureFingerprintIn`, `packIn`, `CapabilityCodec.decodeArgsJsonIn`, `decodeArgsIn`), a pack records the encoding in its `BaseSignatureVersion` as `<name>:<fingerprint>` with none for `v2`, and the registries' captured verbs take the journal's `StreamConfig` (`…In`); each entry that names none delegates under a literal `V2` or `StreamConfig.canonical`, and the keys keep the names they have | Live |
 | D299 | 2026-12-07 | the attestation descriptor and subject take a `StreamConfig` and the checkpoint walk a `Stream` (`AttestationDescriptor.encodeIn`, `Attestation.attestationSubjectIn`, `Dag.firstBreakFromIn`), each entry that names none delegating under `StreamConfig.canonical`; `seal` and `firstFault` spell the claim as their stream's config does; the party-bound attestation verbs keep the canonical subject until the attestation names its encoding | Live |
 | D298 | 2026-12-04 | a tree argument is handed on as authored and never canonicalised: `decodeArgs` writes a slot's object under `Rendering.V2`, its members in authored order, and `Space.canonical` hands a tree's text on unchanged; the argument law file's description said a tree is read as its cross-host canonical text, and is corrected; canonicalising a tree at the seam is declined | Live |
 | D297 | 2026-12-02 | the weighted aggregates and Kish's effective n are `AggFn` cases, evaluated over two columns by `Column.aggregateWeighted` as sequential folds over the present pairs, a two-pass population variance, every one a float, and refused by name by the one-column `aggregate` | Live |
@@ -394,6 +395,84 @@ act of its own. The refusal is pinned in each host's own suite instead (`DagTest
 
 **D301.7 — the class is breaking**, on the `0.48.0` slot: `DagAppendFault` is a closed union and gains a case. The
 reader changes are additive (a null input that threw is now answered, and no answer to a non-null input moved).
+
+## 2026-12-07 — D300: the signature fingerprint and a slot tree's spelling take an `EncodingProfile` (`ContentPack.signatureFingerprintIn`, `packIn`, `CapabilityCodec.decodeArgsJsonIn`, `decodeArgsIn`), a pack records the encoding in its `BaseSignatureVersion` as `<name>:<fingerprint>` with none for `v2`, and the registries' captured verbs take the journal's `StreamConfig` (`…In`); each entry that names none delegates under a literal `V2` or `StreamConfig.canonical`, and the keys keep the names they have
+
+**Status:** Live
+
+Phase 762, the second of the paths D296 rules. Three hashed paths in the function and query packages spelled their
+text by the live rule: the content pack's signature fingerprint (`Function.toSchema sg |> Json.render |>
+Hash.fnv1a`, which a pack records and `load` compares), the keyed journal both registries chain a capture into
+(`KeyedCapture.captureEffectKeyed StreamConfig.canonical` inside the seam's captured dispatch, and
+`settleEffectKeyed StreamConfig.canonical` in `QueryRegistry.settleCaptured`), and a slot tree's spelling
+(`Json.render` of the object in `Function.argumentForm`, which reaches `Capability.invocationKey` and the grant
+through `CapabilityCodec.decodeArgs`). Each now takes the rule it hashes under, as D296.1 rules: the two value paths
+an `EncodingProfile`, the chain path the `StreamConfig` from its caller. No key, fingerprint or journal hash moves:
+`HashedPathEncodingTests` pins each against the bytes of the commit the phase starts from.
+
+**D300.1 — the value paths.** `ContentPack.signatureFingerprintIn profile sg` is `Function.toSchema sg |>
+Json.renderWith profile |> Hash.fnv1a`; `signatureFingerprint` is it under a literal `EncodingProfile.V2`, never
+`current` (D296.3). `CapabilityCodec.decodeArgsJsonIn profile` and `decodeArgsIn profile` spell a tree's object
+under `Json.renderWith profile`; `decodeArgsJson` and `decodeArgs` are each under a literal `V2`. This squares with
+D298: "as authored" is the member order and the float layout, which `Rendering.ofProfile` keeps for both profiles
+(`Authored`, `RoundTrip`). The profile names only the string escape, the one axis D298.3 described as "the spine's
+escape", which was the live rule this phase names. Under `V2` the spelling is D298's byte for byte, so no vector of
+the argument law file moves. A document is spelled under the profile too, but `Space.canonical` parses it and
+writes it again under `Rendering.CrossHost`, so no byte of a document argument depends on it. The hash is FNV-1a
+whatever the encoding, so the fingerprint names no hash (D296.4). *Alternative:* a `Rendering` parameter (rejected
+by D296.1: one name, `EncodingProfile`).
+
+**D300.2 — a pack records its encoding in `BaseSignatureVersion`.** `ContentPack.packIn profile` records the
+fingerprint under `profile`, after the encoding's name and a colon unless the profile is `V2` (`v1:8da20e6c`); `pack`
+is `packIn V2`, the bare fingerprint it has always recorded. `load` reads the name before the first colon with
+`EncodingProfile.tryParse` and compares the fingerprint under that encoding, spelled with the same name, so a
+`SignatureVersionMismatch` names the declared and the live version in one form. A version with no colon, or with a
+prefix `tryParse` does not know, is read as unnamed: a literal `V2`, compared bare, so every version that loaded
+before loads and every one refused before is refused (an FNV-1a fingerprint is eight hexadecimal digits and holds
+no colon). A pack minted under `0.30.0` to `0.32.0` over a schema with a line feed, carriage return or tab keeps
+failing, and loads once `v1:` is recorded before its fingerprint (D296.3). A reader older than `0.47.2` compares
+the whole string with the bare fingerprint, so it refuses every named pack, `v2:` included: it fails closed.
+*Alternatives:* a field on `PackedFunction` or on `PackManifest` (rejected for this slot: a record that gains a
+field is breaking, and every literal a consumer writes stops compiling, for a fact the version string can carry
+since the pack is its only reader); a record beside `PackedFunction` (rejected: two shapes of one declaration); a
+new `PackLoadError` case for an unknown name (rejected: a closed union gaining a case is breaking, and an unknown
+name refused as a mismatch is what the starting commit answered); writing `v2:` for `V2` (rejected: a pack `packIn
+V2` minted would stop loading under every older reader).
+
+**D300.3 — the journals take their config from the caller.** `Seam.dispatchCapturedIn cfg`,
+`CapabilityRegistry.dispatchCapturedIn cfg` and, on `QueryRegistry`, `dispatchCapturedIn`, `dispatchPageCapturedIn`,
+`dispatchCapturedWithIn`, `dispatchPageCapturedWithIn` and `settleCapturedIn` take the `StreamConfig` the caller's
+journal is written and verified under, first, as `KeyedCapture`'s verbs take it. Each verb that names none is its
+twin under `StreamConfig.canonical`. A config and never a profile (D296.1: a chain path takes the rule, not a
+name beside it), until `StreamConfig.ofProfile` (Phase 764) gives a caller the config a name derives. The replay
+verbs hash nothing and gain no twin. A keyed journal has no `v1` history (D120), so the canonical default is exact.
+*Alternative:* a config carried by the registry value (rejected: one registry journals into as many journals as its
+callers keep, and the journal is the value verified under the config).
+
+**D300.4 — the keys keep the names they have (D296.2).** `Capability.invocationKey` and `invocationPreimage`,
+`Query.invocationKey`, `invocationKeyPage` and `invocationPreimage`, `Cell.token` and
+`CapabilityPipeline.nodeInvocationKey` take no encoding and are not touched. A key is an identity nobody reads back,
+and a grant whose pre-image moved would ask for approval again. A key computed over a tree spelled under `v1` by
+`decodeArgsJsonIn` differs from the `v2` key: that is the caller naming the spelling its journal and grants were
+keyed under, and the key's own rule does not move.
+
+**D300.5 — the evidence.** `HashedPathEncodingTests` pins, at the starting commit (`645dd62b`), the fingerprint of a
+signature over every value space and of a control-free one, the invocation key over each value space's argument
+and over all of them, the grant pre-image's hash, and the hashes of a capability journal and of every captured
+query verb's and the settled capture's. Beside them: a pack naming `v1` loads at its `v1` fingerprint and an
+unnamed one at the same fingerprint is refused; a named mismatch reports the live version under its name; under
+`v1` only a tree holding a control character is spelled apart; each journal twin under `canonical` is its unnamed
+verb, and under `legacyEscape` or a host's own genesis it verifies under that config and not under `canonical`.
+`EncodingProfileVectors` gains checks, not rows: the fingerprint's pre-image, a slot tree's spelling and a keyed
+record's quoted key under each profile, the unnamed entries as `V2`, and the D296.3 vector, a pack naming no
+encoding loading at the `V2` fingerprint and refused at the `V1` one. The tests were run red first, against entries that
+ignored their profile or config: the seven that read a profile or a config failed, among them a `v1`-named pack
+refused at its own fingerprint, which is the defect itself at the starting commit. The pins were then filled from
+the bytes that build computed through the entries that name none, which it had not changed. The vector checks
+came with the fix. The committed table does not move.
+
+**D300.6 — the class is additive**, on the `0.47.2` slot: six methods join `api/Fuaran.Core.Function.txt` and five
+`api/Fuaran.Core.Query.txt`, no row leaves, and no byte any existing entry writes moves.
 
 ## 2026-12-07 — D299: the attestation descriptor and subject take a `StreamConfig` and the checkpoint walk a `Stream` (`AttestationDescriptor.encodeIn`, `Attestation.attestationSubjectIn`, `Dag.firstBreakFromIn`), each entry that names none delegating under `StreamConfig.canonical`; `seal` and `firstFault` spell the claim as their stream's config does; the party-bound attestation verbs keep the canonical subject until the attestation names its encoding
 

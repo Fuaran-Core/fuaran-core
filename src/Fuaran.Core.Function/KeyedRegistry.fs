@@ -310,12 +310,14 @@ module internal KeyedRegistry =
         : Result<Deferred<'r>, 'E> =
         admitted v gated policy ctx grants id args m |> Result.bind run
 
-    /// `dispatch`, journalled in the KEYED capture journal under `c.Key` and `c.Label`: the attempt
+    /// `dispatch`, journalled in the KEYED capture journal under `c.Key` and `c.Label`, chained under
+    /// `cfg` (Phase 762): the attempt
     /// after the invocation was admitted and before `run`; `run`'s answer settles it — `Ready` as
     /// `Completed` (`encode`), a refusal as `Refused` with `c.Record`'s reason — and `Pending` leaves
     /// it open under the returned `Ticket`. A refusal before `run` journals nothing, and neither does
     /// the `deterministic` label. The `Outcome` is exactly `dispatch`'s.
     let dispatchCaptured
+        (cfg: StreamConfig)
         (v: SeamVocabulary<'Decl, 'Args, 'E>)
         (c: SeamCapture<'Decl, 'Args, 'E>)
         (hashFn: HashFn)
@@ -349,7 +351,7 @@ module internal KeyedRegistry =
 
                 let captured =
                     KeyedCapture.captureEffectKeyed
-                        StreamConfig.canonical
+                        cfg
                         hashFn
                         encode
                         det
@@ -612,8 +614,13 @@ module Seam =
     /// it open under the returned `Ticket`, which `KeyedCapture.settleEffectKeyed` settles later. A
     /// refusal before `run`, or the `deterministic` label, journals nothing. The `Outcome` is exactly
     /// `dispatch`'s.
+    ///
+    /// The journal is chained under `cfg` (Phase 762, DECISIONS.md D300): the config the caller's journal
+    /// is written and verified under (`KeyedCapture.verifyKeyedCaptures cfg`), so a journal does not move
+    /// when the canonical config does.
     [<MethodImpl(MethodImplOptions.NoInlining)>]
-    let dispatchCaptured
+    let dispatchCapturedIn
+        (cfg: StreamConfig)
         (hashFn: HashFn)
         (encode: 'r -> string)
         (capture: SeamCapture<'Decl, 'Args, 'E>)
@@ -626,6 +633,7 @@ module Seam =
         (journal: KeyedCapture list)
         : CapturedDispatch<'r, 'E> =
         KeyedRegistry.dispatchCaptured
+            cfg
             s.Vocabulary
             capture
             hashFn
@@ -639,6 +647,23 @@ module Seam =
             run
             journal
             s.Entries
+
+    /// `dispatchCapturedIn` under `StreamConfig.canonical`: the journal this entry has written since
+    /// Phase 509.
+    [<MethodImpl(MethodImplOptions.NoInlining)>]
+    let dispatchCaptured
+        (hashFn: HashFn)
+        (encode: 'r -> string)
+        (capture: SeamCapture<'Decl, 'Args, 'E>)
+        (s: Seam<'Ctx, 'Decl, 'Args, 'E>)
+        (ctx: 'Ctx)
+        (grant: Grant option)
+        (id: string)
+        (args: 'Args)
+        (run: 'Decl -> Result<Deferred<'r>, 'E>)
+        (journal: KeyedCapture list)
+        : CapturedDispatch<'r, 'E> =
+        dispatchCapturedIn StreamConfig.canonical hashFn encode capture s ctx grant id args run journal
 
     /// REPLAY an invocation from the keyed capture journal: admitted exactly as `dispatch` (a refusal
     /// there consults no journal), then answered from the journal by `capture.Key` — a completion as

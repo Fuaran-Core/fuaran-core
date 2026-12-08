@@ -217,6 +217,31 @@
       "through": "CapabilityCodec.decodeArgsJson",
       "standIn": "tests/Fuaran.Core.Tests/FunctionLawsTests.fs"
     },
+    {
+      "members": [
+        "CapabilityCodec.decodeArgsIn",
+        "CapabilityCodec.decodeArgsJsonIn",
+        "ContentPack.packIn",
+        "ContentPack.signatureFingerprintIn"
+      ],
+      "class": "measured-elsewhere",
+      "reason": "The value paths under a named encoding (Phase 762, D300): `decodeArgs`, `decodeArgsJson`, `ContentPack.pack` and `signatureFingerprint` are each one of these under a literal `V2`, so what covers those reaches these there. The stand-in pins every key and fingerprint to the bytes of the commit the phase starts from, and holds the `v1` spelling, the recorded encoding and the unnamed-as-`v2` reading; `EncodingProfileVectors` holds each per profile.",
+      "standIn": "tests/Fuaran.Core.Tests/HashedPathEncodingTests.fs"
+    },
+    {
+      "members": [
+        "CapabilityRegistry.dispatchCapturedIn",
+        "QueryRegistry.dispatchCapturedIn",
+        "QueryRegistry.dispatchCapturedWithIn",
+        "QueryRegistry.dispatchPageCapturedIn",
+        "QueryRegistry.dispatchPageCapturedWithIn",
+        "QueryRegistry.settleCapturedIn",
+        "Seam.dispatchCapturedIn"
+      ],
+      "class": "measured-elsewhere",
+      "reason": "The registries' keyed journals under the caller's config (Phase 762, D300): each captured verb that names no config is its twin under `StreamConfig.canonical`, so the keyed-capture family that lists those reaches these there. The stand-in pins each journal's hashes to the commit the phase starts from and holds every twin under `canonical`, `legacyEscape` and a host's own genesis to verify under its config and not under `canonical`; `EncodingProfileVectors` holds a keyed record's quoted key per profile.",
+      "standIn": "tests/Fuaran.Core.Tests/HashedPathEncodingTests.fs"
+    },
 
     {
       "members": [

@@ -1060,14 +1060,15 @@ module Function =
     /// How a value of a space is written in a model's argument object: the JSON-Schema keywords
     /// that state it, the JSON kind they name (a phrase for a `WrongKind` refusal; `None` where any
     /// JSON value is admitted), and the reading of one JSON value of that kind into the seam's
-    /// spelling (`None` for a value of another kind). ONE entry per space, read by both
+    /// spelling under a named encoding (`None` for a value of another kind; Phase 762, D300: only a
+    /// tree's and a document's spelling read the encoding). ONE entry per space, read by both
     /// `toJsonSchema` (the keywords) and `CapabilityCodec.decodeArgs` (the kind and the spelling,
     /// then the seam's own membership, `Space.canonical`), so the schema a model is given and the
     /// reader of its answer cannot drift apart.
     type internal ArgumentForm =
         { Keywords: (string * JVal) list
           Kind: string option
-          Spell: JVal -> string option }
+          Spell: EncodingProfile -> JVal -> string option }
 
     /// An integer's spelling: a JSON integer, or a number with no fractional part (JSON Schema's
     /// `integer`). One past the 32-bit range is spelled as the number it is, which the integer
@@ -1098,33 +1099,35 @@ module Function =
         | IntRange(lo, hi) ->
             { Keywords = [ "type", JStr "integer"; "minimum", JInt lo; "maximum", JInt hi ]
               Kind = Some "an integer"
-              Spell = integerSpelling }
+              Spell = fun _ -> integerSpelling }
         | FloatRange(lo, hi) ->
             { Keywords = [ "type", JStr "number"; "minimum", JFloat lo; "maximum", JFloat hi ]
               Kind = Some "a number"
               Spell =
-                function
-                | JInt n -> Some(string n)
-                | JFloat f -> Some(FloatLayout.canonical f)
-                | _ -> None }
+                fun _ ->
+                    function
+                    | JInt n -> Some(string n)
+                    | JFloat f -> Some(FloatLayout.canonical f)
+                    | _ -> None }
         | StringLen(lo, hi) ->
             { Keywords = [ "type", JStr "string"; "minLength", JInt lo; "maxLength", JInt hi ]
               Kind = str
-              Spell = text }
+              Spell = fun _ -> text }
         | Enum xs ->
             { Keywords = [ "enum", JArr(xs |> List.map JStr) ]
               Kind = str
-              Spell = text }
+              Spell = fun _ -> text }
         | AnyString ->
             { Keywords = [ "type", JStr "string" ]
               Kind = str
-              Spell = text }
+              Spell = fun _ -> text }
         // A tree is an object whose string `kind` is the slot's constraint where it has one: what
         // `Space.slotKindOf` reads, stated so the schema refuses what the seam refuses (D282).
         //
         // Its spelling is the object AS AUTHORED, and not a canonical form (DECISIONS.md D298):
-        // `Json.render` is `Rendering.V2`, so the members keep their authored order at every depth and
-        // a float zero keeps its sign, and `Space.canonical` hands that text on unchanged. Only the
+        // `Json.renderWith` under either profile keeps the members in authored order at every depth and
+        // a float zero's sign, and `Space.canonical` hands that text on unchanged. The profile spells the
+        // strings' control characters (Phase 762, D300); `V2` is `Json.render`, D298's bytes. Only the
         // `Document` arm below ends in `Rendering.CrossHost` text. This text is what
         // `Capability.invocationKey` and `invocationPreimage` read, so sorting it here would move
         // every capture key and grant over a tree whose members are not already in sorted order.
@@ -1140,27 +1143,30 @@ module Function =
                 @ [ "properties", JObj [ "kind", kind ]; "required", JArr [ JStr "kind" ] ]
               Kind = Some "an object"
               Spell =
-                function
-                | JObj _ as o -> Some(Json.render o)
-                | _ -> None }
+                fun profile ->
+                    function
+                    | JObj _ as o -> Some(Json.renderWith profile o)
+                    | _ -> None }
         // A document is any JSON value, so it projects NO `type` keyword: a schema that said
-        // `object` would refuse a list, and the type's own schema is its owner's to emit.
+        // `object` would refuse a list, and the type's own schema is its owner's to emit. Its text is
+        // parsed and written again under `Rendering.CrossHost` by `Space.canonical`, so the profile it
+        // is spelled under reaches no byte of the argument.
         | Document c ->
             { Keywords =
                 match c with
                 | Some t -> [ "description", JStr("document of type: " + t) ]
                 | None -> []
               Kind = None
-              Spell = fun v -> Some(Json.render v) }
+              Spell = fun profile v -> Some(Json.renderWith profile v) }
 
     /// One JSON value read as an argument in `s`: its kind first (`WrongKind`, expecting the kind
     /// the schema names), then the seam's membership (`OutOfRange`, expecting the space in words),
-    /// answering the space's canonical spelling. The refusal is at the value; the caller puts it
-    /// under the member.
-    let internal readArgument (s: ValueSpace) (v: JVal) : Result<string, DecodeError> =
+    /// answering the space's canonical spelling, a tree's under `profile` (Phase 762, D300). The
+    /// refusal is at the value; the caller puts it under the member.
+    let internal readArgument (profile: EncodingProfile) (s: ValueSpace) (v: JVal) : Result<string, DecodeError> =
         let form = argumentForm s
 
-        match form.Spell v with
+        match form.Spell profile v with
         | None -> Error(Decoder.wrongKind (defaultArg form.Kind "a JSON value") v)
         | Some spelled ->
             match Space.canonical s spelled with

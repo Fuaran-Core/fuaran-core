@@ -730,6 +730,36 @@ module CapabilityRegistry =
     /// refusal before the body journals nothing, so a policy refusal leaves no capture; a
     /// deterministic capability journals nothing either (`Ticket = None`). The `Outcome` is exactly
     /// `dispatch`'s; a `CapturedDispatch` since Phase 391.
+    ///
+    /// The journal is chained under `cfg`, the config the caller's journal is written and verified under
+    /// (Phase 762, DECISIONS.md D300).
+    let dispatchCapturedIn
+        (cfg: StreamConfig)
+        (hashFn: HashFn)
+        (encode: 'v -> string)
+        (r: CapabilityRegistry<'Ctx>)
+        (ctx: 'Ctx)
+        (grant: Grant option)
+        (id: string)
+        (args: (string * string) list)
+        (body: Capability -> unit -> Deferred<'v>)
+        (journal: KeyedCapture list)
+        : CapturedDispatch<'v, InvokeError> =
+        Seam.dispatchCapturedIn
+            cfg
+            hashFn
+            encode
+            capture
+            r.Seam
+            ctx
+            grant
+            id
+            args
+            (fun c -> InvokeError.settle (body c ()))
+            journal
+
+    /// `dispatchCapturedIn` under `StreamConfig.canonical`: the journal this entry has written since
+    /// Phase 318.
     let dispatchCaptured
         (hashFn: HashFn)
         (encode: 'v -> string)
@@ -741,17 +771,7 @@ module CapabilityRegistry =
         (body: Capability -> unit -> Deferred<'v>)
         (journal: KeyedCapture list)
         : CapturedDispatch<'v, InvokeError> =
-        Seam.dispatchCaptured
-            hashFn
-            encode
-            capture
-            r.Seam
-            ctx
-            grant
-            id
-            args
-            (fun c -> InvokeError.settle (body c ()))
-            journal
+        dispatchCapturedIn StreamConfig.canonical hashFn encode r ctx grant id args body journal
 
     /// REPLAY an invocation from the keyed capture journal instead of running its body (Phase 318) —
     /// so a `Network` capability's replay is exact. The id resolves, the arguments validate and the
