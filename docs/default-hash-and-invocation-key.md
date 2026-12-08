@@ -109,3 +109,33 @@ let solve (prefix: string) (suffix: string) (target: uint32) (k: int) =
 Each case reads its prefix and suffix from the verb itself: a stream whose `HashFn` answers its own pre-image
 (`fun prev payload -> prev + "|" + payload`) is handed to `OpStream.append` or `Dag.nodeId` with a marker in the
 op, and the text is cut at the marker. So the pre-image solved is the one the verifier hashes, not a model of it.
+
+## Measured: the invocation key
+
+Four keys share one builder, `Hash.keyedBy prefix fields` (`src/Fuaran.Core.Text/Hash.fs`): the prefix, `#`, then
+`Hash.fnv1a` of the fields' canonical pre-image (`Hash.canonicalFields`). They are `Capability.invocationKey`,
+`Query.invocationKey`, `Query.invocationKeyPage` and `CapabilityPipeline.nodeInvocationKey`. The prefix is the
+capability, query or node id, so two keys collide only within one declaration. `Cell.token` is not a hash: it is
+an injective text token (`i:`, `f:`, `s:` and so on) that enters `Query.invocationKey`'s pre-image as a field, and
+it is in D296.2's list for its float spelling, not for any hash.
+
+**Case 5.** A capability `lookup` with one `AnyString` hole `q`; invocation A binds `q = account-alice` and keys
+as `lookup#4359b30a`. The meet in the middle over the pre-image's text (read from `Hash.canonicalFields`, and held
+equal to `Capability.invocationKey` before the search was trusted) found B, `q = acct-h7UbhB`, with the same key,
+in 727,903 steps and 0.12 s. The attacker needs the target key only, not A's arguments: the key is what a journal
+stores. What B then reaches:
+
+| Reader of the key | What a colliding B gets | Boundary or lookup |
+|---|---|---|
+| A `Grant` (`Capability.grant`, `Query.grant`) | nothing: a grant is `Grant.ofInvocation` of the pre-image, which differs (measured: preimages and grants unequal). `PolicySeamLaws` certifies that a grant built from a key is not honoured. | the grant is the boundary, and it reads no hash (Phase 638) |
+| The keyed journal's replay (`KeyedCapture.replayEffectKeyed`, reached by `Seam`, `CapabilityRegistry` and `QueryRegistry` `dispatchReplayed`) | A's recorded answer: with A captured, replaying B answers `alice-balance-1000`. With both captured, a B-first replay gives B A's answer and A B's. | lookup; B is admitted under its own grant first |
+| The keyed journal's occurrence count (`attemptsOf`) and the ticket `(key, occurrence)` a pending dispatch returns | one counter for both: in record order each settles and replays as its own, so the cross-answer needs a replay order that differs from the record order, which the keyed journal exists to permit | lookup |
+| The positional journal's identity guard (`EffectCapture.replayEffect` and `replayEffectStrict`, when a consumer threads the key as `eff`) | A's value at A's position instead of `IdentityMismatch` | lookup; it turns a detected divergence into a wrong value |
+| A pipeline's node keys (`PipelineSeamLaws`, "no two of its nodes share a `nodeInvocationKey`") | a pipeline holding a colliding pair fails the law; the law samples a domain's generator and refuses nothing at run time | lookup |
+
+So **the key is a lookup key at every reader, and a security boundary at none.** Phase 638 moved the one place
+where a key decided an authorisation (the grant) onto the pre-image; `Function.memoKey` had already stopped hashing
+for the same reason and keys its cache on the whole pre-image. What a second pre-image still buys is a wrong
+answer in a replay: the journal answers by key, and the key does not determine the invocation. The party who
+receives a replay's answers is the host replaying its own journal, not the attacker, so this is an integrity
+defect of reproduction rather than a disclosure, unless a host serves a live session from a replayed journal.
