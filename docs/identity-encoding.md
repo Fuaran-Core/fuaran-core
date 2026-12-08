@@ -11,6 +11,11 @@ vectors stay byte-identical throughout.
 Checked against the tree at `e7d6a7d1` (the `0.47.0` draft slot, cut from `v0.46.0`). Every site below is cited
 as `src/<path>.fs` and the symbol; a line number is a reading aid and goes stale.
 
+**Built since.** Phase 760 ([D299](../DECISIONS.md)) and Phase 762 ([D300](../DECISIONS.md)) have given each
+path in [the live-rule table](#paths-that-name-the-live-rule) the rule it hashes under; the column "Built" there
+names the entry each now has. The keyed rehash (fuaran-core#761), the versioned constructor (fuaran-core#764) and
+the attestation that names its encoding (fuaran-core#765) are not built.
+
 ## The question
 
 A hashed path is any function whose output is a hash, or is folded into one, over text this repository renders:
@@ -92,18 +97,19 @@ Each of these already has a route across a change of encoding. Nothing in this d
 
 ### Paths that name the live rule
 
-Each of these hashes text spelled by the live rule. Each has no route, and each moves when the live rule moves.
-"Takes today" is the type the path would take if it were given a parameter in the tree as it stands.
+At `e7d6a7d1` each of these hashed text spelled by the live rule, had no route, and moved when the live rule
+moved. "Takes today" is the type the path would take if it were given a parameter in the tree as it stood then.
+"Built" names the entry that now takes it; each entry that names none delegates to the bytes it wrote before.
 
-| Path | Site | Hashes | Held by | Takes today |
-|---|---|---|---|---|
-| Signature fingerprint | `ContentPack.signatureFingerprint` (`src/Fuaran.Core.Function/ContentPack.fs`) | `Function.toSchema sg \|> Json.render \|> Hash.fnv1a` | a pack's `BaseSignatureVersion`; loading refuses a mismatch | `EncodingProfile`, rendering through `Json.renderWith` |
-| Attestation descriptor | `AttestationDescriptor.encode`, sealed by `AttestationDescriptor.seal` (`src/Fuaran.Core.OpStream/Capture.fs`) | every string through `JsonString.quote`, the party through `Actor.encode` | the descriptor's seal | `StreamConfig` (its `Quote` and `StreamConfig.spellActor`). `seal` already takes a `Stream`, so its config is in hand. |
-| Attestation subject | `Attestation.attestationSubject` (`src/Fuaran.Core.OpStream/Capture.fs`) | `hashFn head ("attest\|" + Actor.encode party)` | a signature made by another party's key | `StreamConfig`: `attestHeadAs` and `verifyAttestationAs` already take one, for the head |
-| Checkpoint-rooted DAG | `Dag.firstBreakFrom` (`src/Fuaran.Core.OpStream.Dag/DagOpStream.fs`) | each node id recomputed by the private `nodeHash`, which is `nodeHashAs Actor.encode` | every node id of a DAG that begins at a checkpoint | a `Stream`, as `Dag.firstBreak` takes one and spells through `StreamConfig.spellActor s.Config` |
-| Keyed registry journal | `KeyedRegistry` (`src/Fuaran.Core.Function/KeyedRegistry.fs`), `KeyedCapture.captureEffectKeyed StreamConfig.canonical` | a keyed capture's chain | the journal's chain | `StreamConfig`, the type `KeyedCapture` takes |
-| Query registry journal | `QueryRegistry` (`src/Fuaran.Core.Query/QueryRegistry.fs`), `KeyedCapture.settleEffectKeyed StreamConfig.canonical` | the same | the journal's chain | `StreamConfig` |
-| Slot-tree argument | `Function.readArgument` (`src/Fuaran.Core.Function/Function.fs`, internal) through `argumentForm`, whose `Spell` for a slot space is `Json.render` of the object; `Space.canonical` keeps that spelling as it is | the argument's spelling, which reaches `Capability.invocationKey` and `invocationPreimage` through `CapabilityCodec` | a capture journal's key, and a grant | `EncodingProfile` |
+| Path | Site | Hashes | Held by | Takes today | Built |
+|---|---|---|---|---|---|
+| Signature fingerprint | `ContentPack.signatureFingerprint` (`src/Fuaran.Core.Function/ContentPack.fs`) | `Function.toSchema sg \|> Json.render \|> Hash.fnv1a` | a pack's `BaseSignatureVersion`; loading refuses a mismatch | `EncodingProfile`, rendering through `Json.renderWith` | Phase 762, D300.1–2: `ContentPack.signatureFingerprintIn`, and `packIn`, which records the name in `BaseSignatureVersion` |
+| Attestation descriptor | `AttestationDescriptor.encode`, sealed by `AttestationDescriptor.seal` (`src/Fuaran.Core.OpStream/Capture.fs`) | every string through `JsonString.quote`, the party through `Actor.encode` | the descriptor's seal | `StreamConfig` (its `Quote` and `StreamConfig.spellActor`). `seal` already takes a `Stream`, so its config is in hand. | Phase 760, D299.1–2: `AttestationDescriptor.encodeIn`; `seal` spells under its stream's config |
+| Attestation subject | `Attestation.attestationSubject` (`src/Fuaran.Core.OpStream/Capture.fs`) | `hashFn head ("attest\|" + Actor.encode party)` | a signature made by another party's key | `StreamConfig`: `attestHeadAs` and `verifyAttestationAs` already take one, for the head | Phase 760, D299.1 and D299.3: `Attestation.attestationSubjectIn`; the party-bound verbs keep the canonical subject until fuaran-core#765 |
+| Checkpoint-rooted DAG | `Dag.firstBreakFrom` (`src/Fuaran.Core.OpStream.Dag/DagOpStream.fs`) | each node id recomputed by the private `nodeHash`, which is `nodeHashAs Actor.encode` | every node id of a DAG that begins at a checkpoint | a `Stream`, as `Dag.firstBreak` takes one and spells through `StreamConfig.spellActor s.Config` | Phase 760, D299.1 and D299.4: `Dag.firstBreakFromIn` |
+| Keyed registry journal | `KeyedRegistry` (`src/Fuaran.Core.Function/KeyedRegistry.fs`), `KeyedCapture.captureEffectKeyed StreamConfig.canonical` | a keyed capture's chain | the journal's chain | `StreamConfig`, the type `KeyedCapture` takes | Phase 762, D300.3: `Seam.dispatchCapturedIn`, `CapabilityRegistry.dispatchCapturedIn` |
+| Query registry journal | `QueryRegistry` (`src/Fuaran.Core.Query/QueryRegistry.fs`), `KeyedCapture.settleEffectKeyed StreamConfig.canonical` | the same | the journal's chain | `StreamConfig` | Phase 762, D300.3: `dispatchCapturedIn`, `dispatchPageCapturedIn`, `dispatchCapturedWithIn`, `dispatchPageCapturedWithIn`, `settleCapturedIn` |
+| Slot-tree argument | `Function.readArgument` (`src/Fuaran.Core.Function/Function.fs`, internal) through `argumentForm`, whose `Spell` for a slot space is `Json.render` of the object; `Space.canonical` keeps that spelling as it is | the argument's spelling, which reaches `Capability.invocationKey` and `invocationPreimage` through `CapabilityCodec` | a capture journal's key, and a grant | `EncodingProfile` | Phase 762, D300.1 and D300.4: `CapabilityCodec.decodeArgsJsonIn`, `decodeArgsIn`; the keys keep their names |
 
 Three notes on the inventory:
 
@@ -175,9 +181,9 @@ What follows for the phases that depend on this ruling, under D:
 
 | Phase | What it takes |
 |---|---|
-| fuaran-core#760 | `AttestationDescriptor.encode` and `attestationSubject` take a `StreamConfig`; `seal` passes its stream's. `Dag.firstBreakFrom` gains a `Stream`-taking form, as `Dag.firstBreak` has. |
+| fuaran-core#760 | `AttestationDescriptor.encode` and `attestationSubject` take a `StreamConfig`; `seal` passes its stream's. `Dag.firstBreakFrom` gains a `Stream`-taking form, as `Dag.firstBreak` has. Built as D299: `encodeIn`, `attestationSubjectIn`, `Dag.firstBreakFromIn`. |
 | fuaran-core#761 | The keyed rehash takes two `StreamConfig`s, as `EffectCapture.rehashCaptures` does. |
-| fuaran-core#762 | `ContentPack.signatureFingerprint` and the slot-tree spelling take an `EncodingProfile`. The two registries take the journal's `StreamConfig` from the caller. |
+| fuaran-core#762 | `ContentPack.signatureFingerprint` and the slot-tree spelling take an `EncodingProfile`. The two registries take the journal's `StreamConfig` from the caller. Built as D300: `signatureFingerprintIn`, `packIn`, `CapabilityCodec.decodeArgsJsonIn` and `decodeArgsIn`, and the registries' `…In` verbs. |
 | fuaran-core#764 | The versioned constructor is `StreamConfig.ofProfile EncodingProfile.V2`, so no new name is minted. `StreamConfig.canonical` is defined as it and documented as fixed, `StreamConfig.legacyEscape` as `ofProfile V1`, and only `EncodingProfile.current` moves. |
 | fuaran-core#765 | The attestation record carries `EncodingProfile.name`. Verification reads it with `EncodingProfile.tryParse`, refuses `None` by a typed refusal, and computes the subject under `StreamConfig.ofProfile`. |
 

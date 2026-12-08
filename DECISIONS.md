@@ -541,7 +541,8 @@ the bytes that build computed through the entries that name none, which it had n
 came with the fix. The committed table does not move.
 
 **D300.6 — the class is additive**, on the `0.47.2` slot: six methods join `api/Fuaran.Core.Function.txt` and five
-`api/Fuaran.Core.Query.txt`, no row leaves, and no byte any existing entry writes moves.
+`api/Fuaran.Core.Query.txt`, no row leaves, and no byte any existing entry writes moves. The `0.47.2` draft was
+advanced to `0.48.0` by Phase 779 before any release, so this ships in `0.48.0`.
 
 ## 2026-12-07 — D299: the attestation descriptor and subject take a `StreamConfig` and the checkpoint walk a `Stream` (`AttestationDescriptor.encodeIn`, `Attestation.attestationSubjectIn`, `Dag.firstBreakFromIn`), each entry that names none delegating under `StreamConfig.canonical`; `seal` and `firstFault` spell the claim as their stream's config does; the party-bound attestation verbs keep the canonical subject until the attestation names its encoding
 
