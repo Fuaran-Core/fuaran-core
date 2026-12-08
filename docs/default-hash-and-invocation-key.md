@@ -269,3 +269,32 @@ every hash that is not collision-resistant.
 store built through `Dag.append` / `Dag.merge` can never hold one. Naming the earliest undrained node as a break
 closes case 3 under every `HashFn`, a host's own included, and moves no byte. Its cost is one `DagBreakReason`
 case (a closed union, so breaking), its wire string, the `dagBreakReasonLaws` roster, and the Rust spine's twin.
+
+## The options for the invocation key
+
+**(K1) The keys move to SHA-256.** `Hash.keyedBy` would end in `Hash.sha256Hex`.
+
+- *Moves:* every key, so every journalled session's replay answers `NoCapture` for every invocation (a typed
+  refusal, never a wrong value) and every pending ticket in flight cannot settle. D296.2 and D300.4 are reversed.
+- *Cost:* breaking; no signature moves. 14 law-corpus values move (`capability-laws.json`,
+  `capability-document-laws.json`) and `fuaran-core-rs`'s adoption of both families, with the twins in
+  `fuaran-ts` and `fuaran-go`. The capture-key laws and the Phase 225 theorem are unchanged: they are about the
+  pre-image.
+- *Buys:* case 5's cross-answer becomes infeasible.
+
+**(K2) The key stays, and the keyed journal binds the invocation rather than its key.** The attempt record a
+captured dispatch journals carries `null` as its value today. It would carry the invocation's identity
+(`invocationPreimage`, or its SHA-256 digest; the build chooses), and a replay whose identity differs from the
+attempt's under one key is a typed refusal, never another invocation's answer. A record with no identity (every
+journal written before) reads as unchecked, as D296.3 reads an absent name.
+
+- *Moves:* the value bytes of attempt records written after the change; no key, no existing record, no chain
+  already written. `KeyedCaptureFault` gains a case and the replay verbs take the identity, which the seam
+  already holds (the declaration and the arguments).
+- *Cost:* breaking (a closed union gains a case); additive or breaking in `api/Fuaran.Core.OpStream.txt` and
+  `Fuaran.Core.Function.txt` by how the replay verbs take the identity. No law-corpus value moves; a keyed-capture
+  vector for the refusal is new. Hosts: none adopts the keyed journal as a corpus family today.
+- *Buys:* case 5 closed whatever the key's width, by the same move Phase 638 made for grants and `Function.memoKey`
+  made for the memo cache: the 32-bit hash finds the record, and the exact identity decides it.
+
+**(K3) The key stands as recorded.** Nothing moves; case 5 stays a defect of reproduction, documented.
