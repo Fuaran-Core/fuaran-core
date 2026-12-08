@@ -189,7 +189,7 @@ Named by the public package that writes them. A consumer that is not public is c
 | five packages that are not public | each one's op stream is built over the default; whether it persists is its host's choice |
 | two applications that are not public | an op-DAG store and a session stream, each persisted as JSONL and read back verified |
 | a planning store that is not public | frozen legacy streams from before it moved to SHA-256, accepted by verifying under the default as a fallback |
-| every attestation, seal and ledger writer found | nothing: each one found runs its chain under SHA-256, so no estate attestation covers a default-hash head |
+| every attestation, seal and ledger writer found | nothing: each one found runs its chain under SHA-256, so no attestation found covers a default-hash head |
 
 What a changed default (option (a) below) does to each kind of store:
 
@@ -254,8 +254,8 @@ only through a verb whose name says it accepts the legacy hash.
   one refusal case and one legacy verb in `api/Fuaran.Core.OpStream.txt` and `Fuaran.Core.OpStream.Dag.txt`. No
   existing vector moves: 765's planned attestation vectors gain the refusal and the legacy read. No host has
   adopted an attestation vector yet. No consumer found has to change: every attestation and seal writer in the
-  table runs under SHA-256. A consumer outside this estate that attested a default-hash head reads it back through
-  the legacy verb, named, rather than silently.
+  table runs under SHA-256. A consumer not read for this design that attested a default-hash head reads it back
+  through the legacy verb, named, rather than silently.
 - *Buys:* case 2 closed where it matters, the one path whose purpose is adversarial; and case 4 closed wherever the
   held id is the one a party signed. Case 4 elsewhere, a node id another replica holds unsigned, stays the stream's
   choice of hash, as the posture already says.
@@ -337,7 +337,7 @@ hash. The reasons, in order:
 1. The measurement puts the loss exactly where a value is pinned against a forger (cases 2 and 4) and in a cycle
    (case 3). Where nothing is pinned, a forger rewrites the whole chain under SHA-256 as cheaply as under FNV-1a,
    so a stronger default there buys nothing and costs every persisted store.
-2. (c) moves no persisted byte in the estate: every attestation, seal and ledger writer found already runs under
+2. (c) moves no persisted byte in any store found: every attestation, seal and ledger writer found already runs under
    SHA-256. (a) refuses or silently forks every store the default wrote (the table above) for a gain only those
    writers need, and they have it. (b) needs a hash name on every `Stream`, which Core cannot infer from a function
    and which a host's own digest does not have.
