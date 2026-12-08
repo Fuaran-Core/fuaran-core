@@ -139,3 +139,69 @@ for the same reason and keys its cache on the whole pre-image. What a second pre
 answer in a replay: the journal answers by key, and the key does not determine the invocation. The party who
 receives a replay's answers is the host replaying its own journal, not the attacker, so this is an integrity
 defect of reproduction rather than a disclosure, unless a host serves a live session from a replayed journal.
+
+## Every reader of the default
+
+### Call sites in `src/`
+
+No production verb calls `OpStream.defaultHash`: the one production site is its definition. Every other site
+is a conformance family that samples under it when the consumer names no hash, or a vector that pins it.
+
+| Site | What it is |
+|---|---|
+| `OpStream.defaultHash` (`Chain.fs`) | the definition, `Hash.fnv1a (prev + "|" + payload)` |
+| `CapabilitySeamLaws`, `ChainStreamLaws`, `DagStreamLaws`, `PipelineSeamLaws` (two), `PolicySeamLaws`, `QuerySeamLaws` | the `HashFn` each family's default form samples under |
+| `ConcurrencyLaws.reconcileLaws`, `FoldConfluence.laneFoldLaws` | the default forms of the `…With` families, which take the hash |
+| `EncodingProfileVectors` (two) | the stream the profile vectors and the unnamed checkpoint walk are pinned over |
+| `IntegrityLaws.hashFnAdversarialLaws` | the posture law: the default must admit a collision in budget |
+| `ParityVectors` (`chain`, `defaultHash/genesis`, `hashSweep`) and `Families` (the roster) | the value vectors and the surface roster |
+
+`Hash.fnv1a` has seven production call sites, and one of them is a chain: `Hash.keyedBy` (the four keys above),
+`Tree.contentHash` and `Tree.encodeHash`, `Projection.digestOf`, `Schema.fingerprint`,
+`ContentPack.signatureFingerprintIn` (always FNV-1a, D296.4) and `OpStream.defaultHash` itself. Each of the others
+is a cache fingerprint or a lookup key in `Hash.fs`'s own vocabulary, and the cryptographic paths (`Tree.ownDigest`,
+`Tree.frameDigest`, `Tree.digests`, `Validator.encodeVerdict`, `ContentAddress`) already take SHA-256.
+
+### Vectors, law files and the hosts that answer them
+
+| Pin | Values | Answered by |
+|---|---|---|
+| `ParityVectors`: `fnv1a/*` (6), `fnv1a32/*` (3), `defaultHash/genesis`, `chain/hash-0`, `chain/prev-1`, `chain/hash-1` | 13 rows | this library's .NET and Fable pipelines (the value leg) |
+| `ParityVectors`: `hashSweep/000` to `123` | the FNV-1a and the default-chain column of 124 rows | the same two pipelines |
+| `conformance/laws/capability-laws.json`, `capability-document-laws.json` | 14 `invocationKey` values | `fuaran-core-rs` (adopted), with twins of the key in `fuaran-ts` and `fuaran-go` |
+| `conformance/laws/field-laws.json` (`fingerprint`) | `Schema.fingerprint` values | `fuaran-core-rs` (adopted); `fuaran-py`, `fuaran-rs` and `fuaran-go` carry the fingerprint |
+| `conformance/chain`, `conformance/dag`, `conformance/identity` | **SHA-256 only, no FNV-1a value** | `fuaran-core-rs`, `fuaran-core-go`, `fuaran-core-py` (adopted) |
+
+The host chain spines do not run the default at all: the Rust spine's chain is `sha256Hex(prevHash ++ "|" ++
+payload)` with no hash parameter, and the chain and DAG corpora every Core spine certifies against are SHA-256.
+A chain written under the .NET default is already one no other spine reproduces. On the .NET side the default
+reaches 371 references in 43 test files, through the law families above and the suite's own fixtures.
+
+### Persisted stores written under the default
+
+Named by the public package that writes them. A consumer that is not public is counted by kind and not named.
+
+| Writer | What it writes under the default |
+|---|---|
+| `Fuaran.UI.ServerDriven` (`GridEditLog`) | an edit log chained over `OpStream.canonical OpStream.defaultHash`; held in memory, persisted only where a host writes it |
+| `Fuaran.Modelling` (`ReferenceBackend`) | artifact references `ref:<defaultHash of the fit key>` and derived diagnostic values; a value derivation, not a chain |
+| `Fuaran.UI.OpStream.Abstractions`, `Fuaran.UI.OpStream.Dag.Merge` | nothing: their chains and checkpoints run under `OpStream.sha256Hash` |
+| five domain packages that are not public | each domain's op stream is built over the default; whether it persists is its host's choice |
+| two applications that are not public | an op-DAG store and a session stream, each persisted as JSONL and read back verified |
+| a planning store that is not public | frozen legacy streams from before it moved to SHA-256, accepted by verifying under the default as a fallback |
+| every attestation, seal and ledger writer found | nothing: each one found runs its chain under SHA-256, so no estate attestation covers a default-hash head |
+
+What a changed default (option (a) below) does to each kind of store:
+
+| Store | Under a changed `OpStream.defaultHash` |
+|---|---|
+| a linear stream read back verified | **refuses**: the walk breaks at record 0 |
+| a DAG read back verified | **refuses**: every node is `ContentIdMismatch` |
+| a DAG appended to without verification | **silently forks**: content already held mints a second id, so convergence by content fails |
+| a frozen legacy stream accepted by the fallback | **refuses** its own history: the fallback now verifies under SHA-256 |
+| a reference derived from the default (`ref:` names) | **silently forks**: the same fit names a new artifact |
+| a keyed or positional capture journal | its chain **refuses**; its keys do not move, since they are `Hash.keyedBy`, not the default |
+| an in-memory edit log | nothing persisted moves |
+
+No store **still verifies** under a changed default, except one that never verified. That is the price the
+`STABILITY.md` posture names, measured.
