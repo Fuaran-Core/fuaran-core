@@ -910,10 +910,11 @@ let backendTests =
 
               Expect.stringContains model ("""("source", """ + declared + ")") "the encoder writes the declared value"
 
+              // Phase 745 (DECISIONS.md D305.4) — read at its declared type, compared as a model value.
               Expect.stringContains
                   model
-                  ("(if v = " + declared + " then (let w = () in Ok w) else Error")
-                  "the decoder compares what it reads"
+                  "(match dec_u_feed v with | Error e -> Error e | Ok w -> (if w = (C__u_feed__Static ((JArr []))) then (let w = () in Ok w) else Error"
+                  "the decoder reads it at its declared type and compares the value read"
 
               Expect.stringContains model "source:(unit)" "the constructor carries nothing for it"
 
@@ -929,6 +930,13 @@ let backendTests =
                   )
 
               Expect.isFalse (proofs.Contains "_reads (#num") "the decoder's guard is not restated as a theorem"
+
+              // Phase 745 — a constructor's round trip cites the closed fact that the declared encoding
+              // reads back as the declared value, which the normaliser discharges.
+              Expect.stringContains
+                  proofs
+                  ("assert_norm ((match dec_u_feed (" + declared + " <: jval num flt) with")
+                  "the round trip cites the synthesised member's closed fact"
 
               Expect.stringContains
                   proofs
@@ -1261,8 +1269,9 @@ let private codecCorpus: (string * string) list =
       "Field", """{"$type":"Check","on":true}""" ]
 
 /// Values a reading refuses: an undeclared member beside an inline record's, beside a keyed case's,
-/// inside the case a holder's reading picks, inside a nested holder and beside a record payload's
-/// (the strict reading's own); then the D220.3 reading's refusals, which both readings give.
+/// inside the case a holder's reading picks, inside a nested holder, beside a record payload's and
+/// (Phase 745, D305.3) inside the member a keyed case synthesises (the strict reading's own); then the
+/// D220.3 reading's refusals, which both readings give.
 let private codecRefused: (string * string) list =
     [ "GridBox", """{"pageSize":1,"pageSizes":2,"source":{"$type":"State","key":"k"}}"""
       "GridBox", """{"source":{"$type":"State","key":"k","extra":1}}"""
@@ -1270,6 +1279,7 @@ let private codecRefused: (string * string) list =
       "LinkBox", """{"label":"a","link":{"label":"b","stop":"z","extra":1}}"""
       "Tree", """{"$type":"Branch","kids":[{"$type":"Branch","kids":[],"extra":1}]}"""
       "Field", """{"$type":"Text","value":"v","on":true}"""
+      "GridBox", """{"source":{"$type":"Static","value":[],"extra":1},"staticRows":{"headers":[],"rows":[]}}"""
       "GridBox", """{"rowKey":"<closure>","rowKeyField":"id","source":{"$type":"State","key":"k"}}"""
       "GridBox", """{"staticRows":{"headers":[],"rows":[]}}"""
       "GridBox", """{"pageSize":1}"""
@@ -1352,7 +1362,7 @@ let codecOnlyTests =
                       (interpreter Decode.valueDetailed t j)
                       (root + " under the plain reading: " + doc)
 
-              // The first six are the strict reading's own: the plain reading accepts them.
+              // The first seven are the strict reading's own: the plain reading accepts them.
               let undeclared =
                   codecRefused
                   |> List.filter (fun (root, doc) ->
@@ -1361,8 +1371,8 @@ let codecOnlyTests =
 
               Expect.equal
                   (List.length undeclared)
-                  6
-                  "six undeclared members, each met inside or beside an inline declaration")
+                  7
+                  "seven undeclared members, each met inside or beside an inline declaration")
 
           // The SAME emitter: each inline declaration's member writer and reader in the codec-only
           // module is, byte for byte, the block the structural module prints for it.

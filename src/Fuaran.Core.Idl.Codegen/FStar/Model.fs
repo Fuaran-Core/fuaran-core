@@ -67,10 +67,12 @@ module internal FStarModel =
         /// it is refused by name.
         | STuple of Slot list
         /// Phase 722 (D220.3) — a member a presence-keyed case SYNTHESISES: the wire carries one
-        /// declared value there, spelled here as the F* `jval` literal of the interpreter's encoding
-        /// of it. Like a sentinel it holds no information, so the model carries `unit`; unlike one,
-        /// the decoder compares what it reads and refuses another value, as the reading does.
-        | SConst of wire: string
+        /// declared value there. Like a sentinel it holds no information, so the model carries `unit`;
+        /// unlike one, the decoder reads it and refuses another value, as the reading does. Phase 745
+        /// (D284.5 amended) — it is read in VALUE space: at `value`, the slot of its declared type, and
+        /// compared with `literal`, the F* term of the declared value at that slot; `wire` is the `jval`
+        /// literal of the interpreter's encoding of it, which the encoder writes.
+        | SConst of value: Slot * literal: string * wire: string
 
     /// Phase 723 (DECISIONS.md D190.2, D256) — a member's presence condition as the model states it,
     /// classified by [[Decl.memberReading]]: the sibling a condition reads, by its member name, and for
@@ -865,7 +867,8 @@ module internal FStarModel =
     /// one constructor per choice, each the members of that shape; a list holding no such field is
     /// its one constructor with no pick, exactly as before.
     ///
-    /// A synthesised member is a member of the shape at its declared value ([[SConst]]). A case that
+    /// A synthesised member is a member of the shape at its declared value ([[SConst]]), read at its
+    /// declared type and compared with that value as a model value (Phase 745). A case that
     /// declares ANOTHER case's key as a member of its own has no model with the round trip: a value
     /// carrying that member writes both keys, the reading refuses two cases left (D220.3), and
     /// `dec (enc x) == Ok x` is false of that value. The declaration check refuses such a union, and
@@ -883,22 +886,27 @@ module internal FStarModel =
             let position (name: string) =
                 roster |> List.tryFindIndex ((=) name) |> Option.defaultValue roster.Length
 
-            let synthesisedMember (case: IdlUnionCase) (name: string, wire: JVal) : Result<Member, CodegenError> =
+            let synthesisedMember
+                (case: IdlUnionCase)
+                ((name: string, declared: IdlType, wire: JVal), (_: string, v: IdlValue))
+                : Result<Member, CodegenError> =
                 match jvalTerm (inKeyOrder idl.Wire.KeyOrder wire) with
                 | Some term ->
-                    Ok
-                        { Name = name
-                          Type =
-                            u.Cases
-                            |> List.tryPick (fun o -> o.Fields |> List.tryFind (fun g -> g.Name = name))
-                            |> Option.map _.Type
-                            |> Option.defaultValue TJson
-                          Slot = SConst term
-                          Presence = None
-                          Opt = Required
-                          Held = None
-                          Aliases = []
-                          Condition = None }
+                    let t = TypeParams.substitute subst declared
+                    let site = at + "." + case.Tag + "." + name
+
+                    slotOf site t
+                    |> Result.bind (fun value ->
+                        defaultLit idl site t v
+                        |> Result.map (fun literal ->
+                            { Name = name
+                              Type = t
+                              Slot = SConst(value, literal, term)
+                              Presence = None
+                              Opt = Required
+                              Held = None
+                              Aliases = []
+                              Condition = None }))
                 | None ->
                     unmodellable
                         (sprintf
@@ -921,7 +929,8 @@ module internal FStarModel =
                     fieldMembers idl subst (at + "." + case.Tag) case.Fields case.Fields
                     |> Result.bind (fun own ->
                         Decl.synthesisedJson idl u rule
-                        |> Result.bind (List.map (synthesisedMember case) >> sequenceR)
+                        |> Result.bind (fun js ->
+                            List.zip js rule.Synthesised |> List.map (synthesisedMember case) |> sequenceR)
                         |> Result.map (fun synthesised ->
                             [ { Field = f.Name
                                 Union = u.Name

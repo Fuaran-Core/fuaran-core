@@ -9,7 +9,10 @@ module Fuaran.Core.Tests.IdlCanonicalFormEmissionTests
 //  constants, the bytes it emitted before the phase (`dc5aa1b0`, measured on a
 //  build of that commit), held here as SHA-256. Since the F* model carries them
 //  too (D290), each also emits the F* model and proof script it emitted before
-//  that change (`2efa084a`, measured on a build of that commit).
+//  that change (`2efa084a`, measured on a build of that commit). Phase 745 (D305)
+//  moved what every vocabulary reaching a presence-keyed union's synthesised
+//  member emits, so the four layout fixtures holding one are pinned at that
+//  phase's emission; the flat twins hold none and keep their pins.
 // ============================================================================
 
 open Expecto
@@ -62,29 +65,29 @@ let private before: (string * (string * string * string)) list =
        "d3f5914afcec927b8164d4745569e38d524998b790400204b2c1174396eb0ee5",
        "38d57ce981388623423fc98a0996fa5189bb2a90da301b49338b7c5b1cbcfd35")
       "layout",
-      ("0679cec1e540f012a5d177af88b94c219483817a292c8148c13339745e64fe32",
-       "8abf8363416a0f42f491fbecfc490b637a7aaad935414ea8600501633fb138c1",
-       "d32138ce29bf5b9c9776ed5536ebac2f4bc62f071d3ef55414f9344a4e75474b")
+      ("c2dd35ea01674f2c3eef43a2d9818e46fe9473315315f67cff12b10080309f74",
+       "6cdbbda20a72ffe0b02913de7f752918a082fe8cf4e521ca7af86c992087a0b8",
+       "664c58216f2aafeac2db7a8415e78ebeddca71f45509e2e014f9a5342513f644")
       "layout, flat twin",
       ("5feb26f1b16736e13ed66a7c6d2cde60214c3598d10c0a6a32061a44020eb821",
        "ee444ad114a080b6fa4e67850478be42d2647324103453eb3682e4fd21127fe6",
        "a463e46645b02eb52fbde36d85c1297085786cdf3091b8f3d2e0a69ecba8380d")
       "layout, declared order",
-      ("e6c07ffa6a9943f30a5b48eb219e58d06402969cc029dc153bf08b2463841a07",
-       "aefd303cccc40c34fd6b60bc02e995996563b158e41c7d4bcc7ed2884377dfa4",
-       "246559da104d3c334b7c90beb8a8cd01831774aa61e3ef057c5b7daeb668e5aa")
+      ("07d2f6274c0bf0f022c9e401db9d0b6a3e454e03a5be87a584220fe6a03a656c",
+       "9f2b689a6bb7a57404ad88869fada788fa5075c2f7204ba57b4b3ec01a720fd5",
+       "528854ab11fe3969df0f158a326f2c0f59f5873b437e57096b7582fb8cc18be7")
       "layout, flat twin in declared order",
       ("b54e0a7163ce2b77fedaf4923ab0ca12b5e7cad899d22ed5143845a7cba0db08",
        "70dad910fdba5bed9429fcd42664d9394a6c2b57ed9278d0bf091eb7fb640a89",
        "4433437dab499ee20ded09aa586152dcce4a10ea10db4338a6540eaf9c6a512b")
       "layout holders",
-      ("667dab5de81dfaebfb9d23df6a6335a8cd06e62cdeb2d44b65f3bd7bf923afde",
-       "a66d47175e76b550360e31e2ad1a04e98d122b69f8ceb7f5d191ad1370f4d873",
-       "8172b716655f6334b9d54a4918e9606819a01ba5748edf30f319af7b7d5722a6")
+      ("ec6f193cf7a5de2ff1b16753402d2712915eed51648684ab93ce68a971cf97b9",
+       "8adbcb131f7322a2fd3cfc0d5fa4f90c3c8a68596cf29db032ef3ef11dbc27ba",
+       "ea7e516cf77edac62f45fc79bd478a519cd617326ab60b8bc4807b25d213bdd1")
       "layout derived",
-      ("7353c51094dc00820bf7c916c5bf0e3196c5c63cd1b90cef8f53ec774c8ef646",
-       "2540854a1fd71e7589d49c7e62c28533083ee165f126e760013bb31397145899",
-       "bfcdca9f2dffccd9562e915ee58f1b4ba275b1e606cd0a2589ef568c6af4364b")
+      ("e176b9a2942ee56596fb3ba690ea60e8e7fb578db2ce599e6de98c3bb9434211",
+       "2a956ee567632ffbbf902f3a9740436baed46a96ea1232ddcb476ba18120ff69",
+       "1ad135400443d1a1d783247033ec2d41f1994f6f814d70df05de8914eef0afd7")
       "omit when empty, plain",
       ("aac71ec44d6d24e35df113027f64774b0d9f81759611598e53d7f28f7ce0ed74",
        "b6f58a81c3d0928669a3330749ff62e54ca946e7b3cce2fbe2fe1ebf72f24d5d",
@@ -142,23 +145,23 @@ let private fstarBefore: (string * (string * string)) list =
       ("7ac6406f25fe13e23fcef824ba230c4c79b7458ed61912de15394e20429e0a27",
        "refused 9e9b542c9390f3fa98811aa17d075f7ad933f4599d94637b2a3ecc399307e6f2")
       "layout",
-      ("55474672ddfb96aae87f6d2dea5c11ef8ce882669cd217f2bf7b3214816f900a",
-       "fe07fb52512b3cc2584afa2357b723bab0cee57c31da45e0c59082ee6e258228")
+      ("8c29ca3d3b709a88bc292a7fcbbd9ac928b54eb1c1ea442b37b1766b8f065dcb",
+       "400ff0a226997f5920344b34a187067d62faf0d057d2c051b66084bb114d35e7")
       "layout, flat twin",
       ("49d0040126504597ea2eaea7605491899018cb0b9c80c27aa7291c0d1c0b549c",
        "1369fc985c3422934e4b6fe845655cdefed5338eb20021b72cc8759d0138b87c")
       "layout, declared order",
-      ("214fac1ec110afa3939a6b6da35393bb096d22a87e3302d55c93c96df94c7a64",
-       "ec4e2698f515f1bc7405684557dee50c65c9bf0821f60ebf4d5521568bc9f0f6")
+      ("e955fb134dbb2e81cffab6505f64d4c159f4314ca4debeec5594fc5b55b2497a",
+       "6dedde317e70a4ce399ce572e243cfdfb054ced6a07288d2d588d5e40ffe5899")
       "layout, flat twin in declared order",
       ("be0159106e158e206236fcb15f8cb22dac6af4539c4a23e134a89c66f9150666",
        "b64adc9b7d462693062a3e8a4ed1a9f20ce689658e99bcdfb0f196dc0598da8b")
       "layout holders",
-      ("227bc45f89ce5ed56960e9ee63962e514d213bb4111ddb5708908ce40ffc5eb0",
-       "8618b86b49e8a7f807f103d89673b8fc9a0da10127c95b2ce90f6c7518382467")
+      ("6221c920930ad209bd8c680dcf45645e17bc92366ca8e52481f0e992b0b9f240",
+       "fed9bea80d2f5c93813a9a6b87b3aaf6f3f119b964ccdb7add74eb798299664a")
       "layout derived",
-      ("53138038a17e9e62cfc33846f5539c0b04a062f07c64d5f0a154c76ccde91131",
-       "9d90d919588fb51d513be1ef45eacf46fad3efbe6c3697cab118258b7936e434")
+      ("ad95656667c324106dae959389f04727b972641f3372b253b89c0b1f5f2df755",
+       "04d84b89cdaf6386610f694d2adb9e18731dfec8f5c264c650338aaa114179a3")
       "omit when empty, plain",
       ("20810ba9217431de53375b3cde3e1d1c537e87e5187cf18ec50550c322a6e807",
        "57704e3e97fb0a309261b21b5b4d4e27ec43c9d4630b17a88d7345ac0425673e")

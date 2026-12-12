@@ -126,7 +126,7 @@ module internal FStarVocabulary =
         | SJson -> e
         | SSentinel sent -> "JStr " + lit sent
         // A synthesised member is written at its declared value, whatever the constructor holds.
-        | SConst wire -> wire
+        | SConst(_, _, wire) -> wire
         | SEnum _
         | SText _
         | STuple _
@@ -152,15 +152,16 @@ module internal FStarVocabulary =
     /// verbatim value, a sentinel, or a closed string set (whose decoder is top-level, above the
     /// family). Only such a member's read can be hoisted out of the family as a top-level
     /// definition; a record, union, node, list or map member's read calls the family itself.
-    let private leafSlot (s: Slot) =
+    let rec private leafSlot (s: Slot) =
         match s with
+        // Phase 745 — a synthesised member is read at its declared type's slot.
+        | SConst(value, _, _) -> leafSlot value
         | SStr
         | SInt
         | SBool
         | SFloat
         | SJson
         | SSentinel _
-        | SConst _
         | SEnum _
         | SText _
         | STuple _ -> true
@@ -336,6 +337,59 @@ module internal FStarVocabulary =
 
     let indent (n: int) (s: string) = String.replicate n "  " + s
 
+    /// Phase 745 — the read of a `jval` bound to `v` at slot `s`, continued with `k` on the value read
+    /// (the member `name` is what a refusal names). [[decRead]] reads a member's value through it, and
+    /// the proofs module states a synthesised member's declared encoding read through it.
+    let rec slotRead (name: string) (s: Slot) (v: string) (k: string -> string) : string =
+        match s with
+        | SStr -> sprintf "(match as_string %s with | Error e -> Error e | Ok w -> %s)" v (k "w")
+        | SInt -> sprintf "(match as_int %s with | Error e -> Error e | Ok w -> %s)" v (k "w")
+        | SBool -> sprintf "(match as_bool %s with | Error e -> Error e | Ok w -> %s)" v (k "w")
+        | SFloat ->
+            // Deliberately narrower than `as_float`, which widens an integer through a
+            // supplied `to_flt`: the model's carriers are OPAQUE, so there is no widening
+            // to model, and the encoder never emits one.
+            sprintf
+                "(match %s with | JFloat w -> %s | other -> Error (\"expected float, got \" ^ kind_name other))"
+                v
+                (k "w")
+        | SJson -> sprintf "(let w = %s in %s)" v (k "w")
+        // The sentinel carries nothing, so the model reads the member without inspecting it:
+        // its PRESENCE is the only information there is. The generated F# also refuses a
+        // value that is not the sentinel (`dSentinel`, Phase 347) — a refusal on input no
+        // encoder writes, which the model's round trip has no need to state.
+        | SSentinel _ -> sprintf "(let _ = %s in let w = () in %s)" v (k "w")
+        // Phase 722 (D220.3) — a synthesised member is read AND compared: present at another
+        // value is the reading's refusal, and so is absent (the member is required). Phase 745 —
+        // read at its declared type's slot, then compared with the declared value as a MODEL value,
+        // so every spelling the reading admits reads as it, and one that does not decode is refused.
+        | SConst(value, literal, _) ->
+            slotRead name value v (fun w ->
+                sprintf
+                    "(if %s = %s then (let w = () in %s) else Error %s)"
+                    w
+                    literal
+                    (k "w")
+                    (lit ("a synthesised member at another value: " + name)))
+        | SEnum _
+        | SText _
+        | STuple _
+        | SRecord _
+        | SUnion _
+        | SNode -> sprintf "(match dec_%s %s with | Error e -> Error e | Ok w -> %s)" (slotName s) v (k "w")
+        | SList _ ->
+            sprintf
+                "(match %s with | JArr ys -> (match dec_items_%s [] ys with | Error e -> Error e | Ok w -> %s) | other -> Error (\"expected array, got \" ^ kind_name other))"
+                v
+                (slotName s)
+                (k "w")
+        | SMap _ ->
+            sprintf
+                "(match %s with | JObj fs -> (match dec_entries_%s [] fs with | Error e -> Error e | Ok w -> %s) | other -> Error (\"expected object, got \" ^ kind_name other))"
+                v
+                (slotName s)
+                (k "w")
+
     /// The decoder of one member off the object bound to `el`, as a `let`-bound outcome.
     /// Each member is read independently and combined at the end, so a vocabulary with
     /// twenty optional members emits twenty reads rather than 2^20 continuations.
@@ -345,53 +399,7 @@ module internal FStarVocabulary =
     let private decRead (el: string) (m: Member) =
         let name = lit m.Name
         let ty = slotType m.Slot
-
-        let readInto (v: string) (k: string -> string) =
-            match m.Slot with
-            | SStr -> sprintf "(match as_string %s with | Error e -> Error e | Ok w -> %s)" v (k "w")
-            | SInt -> sprintf "(match as_int %s with | Error e -> Error e | Ok w -> %s)" v (k "w")
-            | SBool -> sprintf "(match as_bool %s with | Error e -> Error e | Ok w -> %s)" v (k "w")
-            | SFloat ->
-                // Deliberately narrower than `as_float`, which widens an integer through a
-                // supplied `to_flt`: the model's carriers are OPAQUE, so there is no widening
-                // to model, and the encoder never emits one.
-                sprintf
-                    "(match %s with | JFloat w -> %s | other -> Error (\"expected float, got \" ^ kind_name other))"
-                    v
-                    (k "w")
-            | SJson -> sprintf "(let w = %s in %s)" v (k "w")
-            // The sentinel carries nothing, so the model reads the member without inspecting it:
-            // its PRESENCE is the only information there is. The generated F# also refuses a
-            // value that is not the sentinel (`dSentinel`, Phase 347) — a refusal on input no
-            // encoder writes, which the model's round trip has no need to state.
-            | SSentinel _ -> sprintf "(let _ = %s in let w = () in %s)" v (k "w")
-            // Phase 722 (D220.3) — a synthesised member is read AND compared: present at another
-            // value is the reading's refusal, and so is absent (the member is required).
-            | SConst wire ->
-                sprintf
-                    "(if %s = %s then (let w = () in %s) else Error %s)"
-                    v
-                    wire
-                    (k "w")
-                    (lit ("a synthesised member at another value: " + m.Name))
-            | SEnum _
-            | SText _
-            | STuple _
-            | SRecord _
-            | SUnion _
-            | SNode -> sprintf "(match dec_%s %s with | Error e -> Error e | Ok w -> %s)" (slotName m.Slot) v (k "w")
-            | SList _ ->
-                sprintf
-                    "(match %s with | JArr ys -> (match dec_items_%s [] ys with | Error e -> Error e | Ok w -> %s) | other -> Error (\"expected array, got \" ^ kind_name other))"
-                    v
-                    (slotName m.Slot)
-                    (k "w")
-            | SMap _ ->
-                sprintf
-                    "(match %s with | JObj fs -> (match dec_entries_%s [] fs with | Error e -> Error e | Ok w -> %s) | other -> Error (\"expected object, got \" ^ kind_name other))"
-                    v
-                    (slotName m.Slot)
-                    (k "w")
+        let readInto = slotRead m.Name m.Slot
 
         // Phase 723 (D190.1) — the member under its canonical spelling, then each alias in declared
         // order; when none is present the canonical spelling's refusal is the one answered.
@@ -563,8 +571,9 @@ module internal FStarVocabulary =
                     "       the cases whose key is present, less each whose key another present case"
                     "       synthesises. One left is that case, none is no case, two is refused. A member a"
                     "       case SYNTHESISES is written at its declared value and carried as `unit`; the"
-                    "       decoder refuses it absent or at another value, comparing the `jval` as it stands"
-                    "       (the model has no render step, so the literal is the canonical form)." ]
+                    "       decoder reads it at its declared type and refuses it absent, not decoding there,"
+                    "       or at another value, comparing the value read with the declared one as model"
+                    "       values (so a spelling every host reads as the declared value reads as it here)." ]
           // Phase 732 — a parameterised record is stated where the vocabulary declares one, so a
           // vocabulary that declares none keeps its bytes.
           if idl.Records |> List.exists (fun r -> not (List.isEmpty r.Params)) then

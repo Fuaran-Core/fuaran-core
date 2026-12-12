@@ -26,8 +26,19 @@ module internal FStarProofs =
         | SBool
         | SFloat
         | SJson
-        | SSentinel _
-        | SConst _ -> None
+        | SSentinel _ -> None
+        // Phase 745 — a synthesised member is read at its declared type and compared with the declared
+        // value, so its round trip is the CLOSED fact that the encoding the encoder writes reads back
+        // as that value. It holds no number (the target refuses one it cannot spell), so the
+        // normaliser evaluates it; the type's own lemma cannot be cited, its argument being no
+        // sub-term of the value the arm recurses on.
+        | SConst(value, literal, wire) ->
+            Some(
+                sprintf
+                    "assert_norm (%s == Ok %s)"
+                    (slotRead "" value ("(" + wire + " <: jval num flt)") (fun w -> "Ok " + w))
+                    literal
+            )
         // The implicits are passed EXPLICITLY at every lemma call. A lemma over a type that is
         // not itself parameterised by the numeric carriers — an enum, or a walker over a list of
         // strings — mentions `num` and `flt` only inside its own statement, so nothing at the
