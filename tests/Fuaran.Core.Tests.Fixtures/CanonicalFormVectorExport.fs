@@ -5,7 +5,9 @@ namespace Fuaran.Core.Tests
 //  `laws/canonical-form-laws.json`, the vectors a host replays to certify that
 //  its IDL-driven codec applies the three canonical-form declarations — a
 //  member's aliases, its presence condition, and an empty-map or JSON default —
-//  without running F#.
+//  without running F#; and (Phase 745, D220.3) that it reads a presence-keyed
+//  case's synthesised member in value space, so each of those spellings of it
+//  reads as the declared value.
 //
 //  Each vector is an input document over the fixture vocabulary the file
 //  carries (its `idl.json`, under `vocabulary`) and the canonical bytes the
@@ -45,7 +47,12 @@ module CanonicalFormVectorExport =
     ///   `heading` is read under `title`, and `tone` takes the enum's lenient spellings;
     /// - Phase 723 — `Place` holds an alias at each position a refusal can be located under one: its
     ///   `at` (read under `position`) is a `Point` record whose `x` is read under `left`, and its `mark`
-    ///   is a `Mark` union whose `Pin` case reads `label` under `text` and `at` under `where`.
+    ///   is a `Mark` union whose `Pin` case reads `label` under `text` and `at` under `where`;
+    /// - Phase 745 — `Link.target` is a presence-keyed `Target`: `ByUrl` (key `url`) synthesises
+    ///   `badge`, a `Badge` record holding a member at its default (`mode`), one read under an alias
+    ///   (`label`, under `title`), one under a condition (`note`, while `label` is absent) and an enum
+    ///   with case aliases (`tone`); `ByRef` (key `ref`) declares `badge` as a member of its own. The
+    ///   record holds no number, so the F* model states every vector over it.
     let idl: Idl =
         { Kinds =
             [ kind
@@ -73,7 +80,8 @@ module CanonicalFormVectorExport =
                   "Place"
                   [ { field "at" (TRecord("Point", [])) Optional with
                         Aliases = [ "position" ] }
-                    field "mark" (TUnion("Mark", [])) Optional ] ]
+                    field "mark" (TUnion("Mark", [])) Optional ]
+              kind "Link" [ field "target" (TUnion("Target", [])) Optional ] ]
           Unions =
             [ { Name = "Mark"
                 Params = []
@@ -92,7 +100,28 @@ module CanonicalFormVectorExport =
                       Hosted = None } ]
                 Annotations = Annotations.Empty
                 TagRule = UnionTagRule.CaseName
-                Discrimination = UnionDiscrimination.Tagged } ]
+                Discrimination = UnionDiscrimination.Tagged }
+              { Name = "Target"
+                Params = []
+                Cases =
+                  [ { Tag = "ByUrl"
+                      Fields = [ field "url" TStr Required ]
+                      Annotations = Annotations.Empty
+                      Hosted = None }
+                    { Tag = "ByRef"
+                      Fields = [ field "ref" TStr Required; field "badge" (TRecord("Badge", [])) Optional ]
+                      Annotations = Annotations.Empty
+                      Hosted = None } ]
+                Annotations = Annotations.Empty
+                TagRule = UnionTagRule.CaseName
+                Discrimination =
+                  UnionDiscrimination.ByPresence
+                      [ { Case = "ByUrl"
+                          Key = "url"
+                          Synthesised = [ "badge", VRecord [ "label", VStr "x"; "tone", VEnum "Critical" ] ] }
+                        { Case = "ByRef"
+                          Key = "ref"
+                          Synthesised = [] } ] } ]
           Enums =
             [ { Declare.enumOf "Tone" [ "Default"; "Success"; "Critical" ] with
                   Aliases = [ "Success", [ "Positive" ]; "Critical", [ "Danger"; "Negative" ] ] } ]
@@ -103,6 +132,17 @@ module CanonicalFormVectorExport =
                   [ { field "x" TInt Required with
                         Aliases = [ "left" ] }
                     field "y" TInt Required ]
+                Annotations = Annotations.Empty
+                Inline = false }
+              { Name = "Badge"
+                Params = []
+                Fields =
+                  [ field "mode" TStr (OmitDefault(VStr "a"))
+                    { field "label" TStr Optional with
+                        Aliases = [ "title" ] }
+                    { field "note" TStr Optional with
+                        Presence = Some(WhenAbsent "label") }
+                    field "tone" (TEnum "Tone") Optional ]
                 Annotations = Annotations.Empty
                 Inline = false } ]
           Defaults = []
@@ -117,7 +157,11 @@ module CanonicalFormVectorExport =
         { Name = Some "canonical-form-fixture"
           Description =
             Some
-                "The Phase 539 fixture vocabulary: one kind per canonical-form declaration (a presence test, two equality tests, field aliases, an empty-map and an empty-JSON default) and an enum with case aliases." }
+                "The Phase 539 fixture vocabulary: one kind per canonical-form declaration (a presence test, two equality tests, field aliases, an empty-map and an empty-JSON default), an enum with case aliases, and (Phase 745) a presence-keyed union whose case synthesises a record member." }
+
+    /// Phase 745 — a `Link` whose `ByUrl` case is picked, its synthesised `badge` written as given.
+    let private link (badge: string) : string =
+        """{"$type":"Link","badge":""" + badge + ""","url":"u"}"""
 
     /// One authored input: the vector's id, the law it exercises, the kind body as JSON text.
     let inputs: (string * string * string) list =
@@ -153,7 +197,18 @@ module CanonicalFormVectorExport =
           "alias-record-member", "alias", """{"$type":"Place","position":{"left":1,"y":2}}"""
           "alias-union-case-field",
           "alias",
-          """{"$type":"Place","mark":{"$type":"Pin","text":"a","where":{"x":1,"left":9,"y":2}}}""" ]
+          """{"$type":"Place","mark":{"$type":"Pin","text":"a","where":{"x":1,"left":9,"y":2}}}"""
+          // Phase 745 (D220.3) — a synthesised member is read at its declared type and compared with the
+          // declared value in value space: each spelling below reads as `{"label":"x","tone":"Critical"}`,
+          // and a host comparing the member's bytes refuses every one but the first.
+          "synthesised-canonical", "synthesised", link """{"label":"x","tone":"Critical"}"""
+          "synthesised-member-at-default", "synthesised", link """{"label":"x","mode":"a","tone":"Critical"}"""
+          "synthesised-member-alias", "synthesised", link """{"title":"x","tone":"Critical"}"""
+          "synthesised-enum-alias", "synthesised", link """{"label":"x","tone":"Danger"}"""
+          "synthesised-failed-condition-unread", "synthesised", link """{"label":"x","note":5,"tone":"Critical"}"""
+          "synthesised-key-order", "synthesised", link """{"tone":"Critical","label":"x"}"""
+          "synthesised-undeclared-member", "synthesised", link """{"label":"x","tone":"Critical","zz":"q"}"""
+          "synthesised-own-member-of-other-case", "synthesised", """{"$type":"Link","ref":"r","badge":{"title":"y"}}""" ]
 
     /// Phase 723 (DECISIONS.md D288) — authored inputs the reference REFUSES. A defect inside a member
     /// read under an alias is located at the member AS WRITTEN, the alias, one vector per kind of
@@ -168,7 +223,14 @@ module CanonicalFormVectorExport =
           "refusal-alias-union-case-record",
           "alias",
           """{"$type":"Place","mark":{"$type":"Pin","label":"a","where":{"left":true,"y":2}}}"""
-          "refusal-alias-missing-at-canonical", "alias", """{"$type":"Place","position":{"y":2}}""" ]
+          "refusal-alias-missing-at-canonical", "alias", """{"$type":"Place","position":{"y":2}}"""
+          // Phase 745 (D220.3) — a synthesised member at another value is refused at the member; one that
+          // does not decode at its declared type is refused where it fails to (ruling B), under an alias
+          // as written; and an absent one is missing.
+          "refusal-synthesised-other-value", "synthesised", link """{"label":"y","tone":"Critical"}"""
+          "refusal-synthesised-not-decoding", "synthesised", link """{"label":5,"tone":"Critical"}"""
+          "refusal-synthesised-alias-not-decoding", "synthesised", link """{"title":true}"""
+          "refusal-synthesised-absent", "synthesised", """{"$type":"Link","url":"u"}""" ]
 
     /// The node document an input's kind body is carried in.
     let document (body: string) : string = """{"id":"n","kind":""" + body + "}"
@@ -231,7 +293,13 @@ module CanonicalFormVectorExport =
         + "computed by calling the pinned kit. A path names the document AS WRITTEN (Phase 723): a fault inside a member "
         + "read under an alias is located at the alias, whether the member is a kind's, a record's or a union case's, "
         + "and at any depth beneath it; where both spellings are present the canonical one is read, so the path names "
-        + "it; and a missing member's path ends at the absent key, its canonical spelling."
+        + "it; and a missing member's path ends at the absent key, its canonical spelling. A presence-keyed case's "
+        + "SYNTHESISED member (Phase 745, `synthesised` vectors) is read at its declared type and compared with the "
+        + "declared value in value space: it reads as that value when its decoded value re-encodes to the declared "
+        + "value's canonical bytes (a member at its default, under an alias, under a failed condition, an enum alias, "
+        + "keys in any order and an undeclared member all admitted), and is refused OutOfRange at the member when it "
+        + "re-encodes to another value, at the fault beneath the member when it does not decode at its type, and "
+        + "MissingField at the member when it is absent."
 
     /// Rendered with an explicit `kitVersion`, as its siblings in `LawVectorExport` are.
     let renderAt (stamp: string) : string =

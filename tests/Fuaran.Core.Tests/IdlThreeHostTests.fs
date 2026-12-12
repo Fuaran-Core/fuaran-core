@@ -1981,3 +1981,197 @@ let seamCodecs550 =
                           | UnionCaseHostedChanged("Predicate", "EqualTo", _, "") -> s = Severity.Unclassifiable
                           | _ -> false)
                       "a case codec retired is undecided") ]
+
+// ---------------------------------------------------------------------------
+// Phase 745 (DECISIONS.md D305) — a presence-keyed case's synthesised member is read at its declared
+// type and compared with the declared value in value space, by the interpreter and by the generated
+// F# and TypeScript readers alike. Two vocabularies: the canonical-form law set's, over its
+// `synthesised` vectors, and one whose synthesised record holds numbers, which the F* model cannot
+// state, so these three hosts are the only witnesses of its spellings: a float in another layout
+// reads as the declared value, and an int member written `3.0` or `3e0` is refused where it fails to
+// decode (ruling D305.2), not admitted as the bytes `3`.
+// ---------------------------------------------------------------------------
+
+module private Synthesised745 =
+
+    let private field (name: string) (t: IdlType) : IdlField =
+        { Name = name
+          Type = t
+          Opt = Optional
+          Aliases = []
+          Keyed = false
+          Presence = None
+          Annotations = Annotations.Empty }
+
+    /// `Link.target` picks `ByUrl` by its key `url`, which synthesises `sp` at `{c:3,k:Critical,t:"x",w:2.5}`.
+    let numbers: Idl =
+        { CanonicalFormVectorExport.idl with
+            Kinds =
+                [ { Tag = "Link"
+                    Category = "Display"
+                    Fields = [ field "target" (TUnion("Target", [])) ]
+                    Annotations = Annotations.Empty } ]
+            Unions =
+                [ { Name = "Target"
+                    Params = []
+                    Cases =
+                      [ { Tag = "ByUrl"
+                          Fields = [ { field "url" TStr with Opt = Required } ]
+                          Annotations = Annotations.Empty
+                          Hosted = None }
+                        { Tag = "ByRef"
+                          Fields = [ { field "ref" TStr with Opt = Required }; field "sp" (TRecord("Spot", [])) ]
+                          Annotations = Annotations.Empty
+                          Hosted = None } ]
+                    Annotations = Annotations.Empty
+                    TagRule = UnionTagRule.CaseName
+                    Discrimination =
+                      UnionDiscrimination.ByPresence
+                          [ { Case = "ByUrl"
+                              Key = "url"
+                              Synthesised =
+                                [ "sp", VRecord [ "c", VInt 3; "k", VEnum "Critical"; "t", VStr "x"; "w", VFloat 2.5 ] ] }
+                            { Case = "ByRef"
+                              Key = "ref"
+                              Synthesised = [] } ] } ]
+            Records =
+                [ { Name = "Spot"
+                    Params = []
+                    Fields = [ field "c" TInt; field "k" (TEnum "Tone"); field "t" TStr; field "w" TFloat ]
+                    Annotations = Annotations.Empty
+                    Inline = false } ] }
+
+    let private link (sp: string) =
+        """{"id":"n","kind":{"$type":"Link","sp":""" + sp + ""","url":"u"}}"""
+
+    /// Each spelling of the synthesised member, and its outcome on every host: `ok` and the canonical
+    /// bytes, or the refusal's code and path.
+    let numberRows: (string * string) list =
+        let read = "ok " + link """{"c":3,"k":"Critical","t":"x","w":2.5}"""
+
+        [ link """{"c":3,"k":"Critical","t":"x","w":2.5}""", read
+          link """{"c":3,"k":"Critical","t":"x","w":2.50}""", read
+          link """{"c":3,"k":"Critical","t":"x","w":25e-1}""", read
+          link """{"w":2.5,"t":"x","k":"Danger","c":3}""", read
+          link """{"c":3.0,"k":"Critical","t":"x","w":2.5}""", """WrongKind ["kind","sp","c"]"""
+          link """{"c":3e0,"k":"Critical","t":"x","w":2.5}""", """WrongKind ["kind","sp","c"]"""
+          link """{"c":4,"k":"Critical","t":"x","w":2.5}""", """OutOfRange ["kind","sp"]""" ]
+
+    /// The interpreter's outcome, in the line every leg prints.
+    let interpreter (idl: Idl) (doc: string) : string =
+        match Decode.decodeDetailed idl doc with
+        | Ok v ->
+            match Encode.encode idl v with
+            | Ok b -> "ok " + b
+            | Error m -> failtestf "the interpreter did not re-encode %s: %s" doc m
+        | Error e ->
+            DecodeError.codeName e.Code
+            + " "
+            + Canonical.write Rendering.CrossHost (DecodePath.toJson e.Path)
+
+    let private kinds (idl: Idl) = idl.Kinds |> List.map _.Tag
+
+    /// The generated F# module under `dotnet fsi`, a line per document; `None` without `dotnet`.
+    let fsharpLeg (idl: Idl) (docs: string list) : string list option =
+        let moduleText =
+            match Gen.fsharpModule "Synthesised745" idl (kinds idl) with
+            | Ok m -> m
+            | Error e -> failtestf "the F# backend refused: %s" (CodegenError.describe e)
+
+        let dll (name: string) =
+            "#r @\"" + Path.Combine(AppContext.BaseDirectory, name) + "\"\n"
+
+        let script =
+            ([ "Fuaran.Core.Text.dll"
+               "Fuaran.Core.Wire.dll"
+               "Fuaran.Core.Tree.dll"
+               "Fuaran.Core.Validator.dll" ]
+             |> List.map dll
+             |> String.concat "")
+            + moduleText.Replace("module Synthesised745\n", "")
+            + "\n\nlet show (doc: string) =\n"
+            + "    match decodeNode doc with\n"
+            + "    | Ok n -> printfn \"ok %s\" (encodeNode n)\n"
+            + "    | Error e -> printfn \"%s %s\" (DecodeError.codeName e.Code) (Canonical.write Rendering.CrossHost (DecodePath.toJson e.Path))\n\n"
+            + (docs |> List.map (fun d -> "show " + SourceLit.fsString d) |> String.concat "\n")
+            + "\n"
+
+        let path =
+            Path.Combine(Path.GetTempPath(), sprintf "fuaran-745-%s.fsx" (Guid.NewGuid().ToString "N"))
+
+        File.WriteAllText(path, script)
+
+        try
+            match ChildProcess.run (ChildProcess.command "dotnet" ("fsi \"" + path + "\"")) with
+            | Error _ -> None
+            | Ok p when p.Exit <> 0 -> failtestf "the generated module did not run: %s\n%s" p.Stderr p.Stdout
+            | Ok p ->
+                p.Stdout.Replace("\r\n", "\n").Split('\n')
+                |> Array.filter (fun l -> l <> "")
+                |> List.ofArray
+                |> Some
+        finally
+            try
+                File.Delete path
+            with _ ->
+                ()
+
+    /// The generated TypeScript codec under node, a line per document; `None` without `node`.
+    let typescriptLeg (idl: Idl) (docs: string list) : string list option =
+        let moduleText =
+            match Gen.typescriptModule idl (kinds idl) with
+            | Ok m -> m
+            | Error e -> failtestf "the TypeScript backend refused: %s" (CodegenError.describe e)
+
+        let harness =
+            moduleText
+            + "\nconst __docs = [\n"
+            + (docs
+               |> List.map (fun d -> "  " + Canonical.write Rendering.CrossHost (JStr d) + ",")
+               |> String.concat "\n")
+            + "\n];\n"
+            + "for (const d of __docs) { const r = decodeNode(d); console.log(r.ok ? 'ok ' + encodeNode(r.value) : r.error.code + ' ' + JSON.stringify(r.error.path)); }\n"
+
+        runNode harness
+        |> Option.map (fun out ->
+            out.Replace("\r\n", "\n").Split('\n')
+            |> Array.filter (fun l -> l <> "")
+            |> List.ofArray)
+
+    /// The law set's `synthesised` vectors, admitted and refused, as node documents.
+    let lawDocuments () : string list =
+        CanonicalFormVectorExport.inputs @ CanonicalFormVectorExport.refusalInputs
+        |> List.filter (fun (_, law, _) -> law = "synthesised")
+        |> List.map (fun (_, _, body) -> CanonicalFormVectorExport.document body)
+
+[<Tests>]
+let synthesisedInValueSpace =
+    testList
+        "Phase 745 — a synthesised member is read in value space, alike on the three hosts"
+        [ testCase "the interpreter reads each numeric spelling as pinned, and refuses an int written as a float"
+          <| fun _ ->
+              for doc, want in Synthesised745.numberRows do
+                  Expect.equal (Synthesised745.interpreter Synthesised745.numbers doc) want doc
+
+          testCase "the F* model does not state the numeric vocabulary, so these hosts are its only witnesses"
+          <| fun _ ->
+              match FStarTarget.vocabularyModule "M" Synthesised745.numbers [ "Link" ] with
+              | Ok _ -> failtest "the F* target modelled a synthesised value holding a number"
+              | Error e -> Expect.stringContains (CodegenError.describe e) "holds a number" "refused by name"
+
+          for name, idl, rows in
+              [ "the numeric vocabulary", Synthesised745.numbers, (fun () -> Synthesised745.numberRows |> List.map fst)
+                "the law set's synthesised vectors", CanonicalFormVectorExport.idl, Synthesised745.lawDocuments ] do
+              testCase (sprintf "%s: the generated F# and TypeScript readers answer what the interpreter answers" name)
+              <| fun _ ->
+                  let docs = rows ()
+                  Expect.isNonEmpty docs "there are documents to read"
+                  let reference = docs |> List.map (Synthesised745.interpreter idl)
+
+                  match Synthesised745.fsharpLeg idl docs with
+                  | None -> skiptest "dotnet not on PATH - the generated F# leg cannot run"
+                  | Some lines -> Expect.equal lines reference "the generated F# reader, line for line"
+
+                  match Synthesised745.typescriptLeg idl docs with
+                  | None -> skiptest noNode
+                  | Some lines -> Expect.equal lines reference "the generated TypeScript reader, line for line" ]

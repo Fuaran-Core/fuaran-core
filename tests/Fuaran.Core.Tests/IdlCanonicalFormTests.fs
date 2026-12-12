@@ -18,7 +18,7 @@ open Fuaran.Core.Idl
 open Fuaran.Core.Idl.Codegen.Types
 
 let private idl = CanonicalFormVectorExport.idl
-let private kinds = [ "Grid"; "Select"; "Notify"; "Place" ]
+let private kinds = [ "Grid"; "Select"; "Notify"; "Place"; "Link" ]
 
 let private kindOf (tag: string) =
     idl.Kinds |> List.find (fun k -> k.Tag = tag)
@@ -65,7 +65,12 @@ let private asWritten: (string * (DecodeCode * PathSegment list)) list =
       "refusal-alias-nested-record", (DecodeCode.WrongKind, [ k "position"; k "left" ])
       "refusal-alias-union-case-field", (DecodeCode.WrongKind, [ k "mark"; k "text" ])
       "refusal-alias-union-case-record", (DecodeCode.WrongKind, [ k "mark"; k "where"; k "left" ])
-      "refusal-alias-missing-at-canonical", (DecodeCode.MissingField, [ k "position"; k "x" ]) ]
+      "refusal-alias-missing-at-canonical", (DecodeCode.MissingField, [ k "position"; k "x" ])
+      // Phase 745 (D220.3) — a synthesised member is refused at the member, or where it fails to decode.
+      "refusal-synthesised-other-value", (DecodeCode.OutOfRange, [ k "badge" ])
+      "refusal-synthesised-not-decoding", (DecodeCode.WrongKind, [ k "badge"; k "label" ])
+      "refusal-synthesised-alias-not-decoding", (DecodeCode.WrongKind, [ k "badge"; k "title" ])
+      "refusal-synthesised-absent", (DecodeCode.MissingField, [ k "badge" ]) ]
 
 /// The strict reading's undeclared member beneath a member read under an alias, and its path below
 /// `kind`: at the alias as written, then the undeclared key.
@@ -718,7 +723,11 @@ let tests =
                     "value:(option (string)){(multiple = false || None? value)}",
                     "an equality over a sibling omitted at its default refines the member after it"
                     "(match o0 with | Error e -> Error e | Ok sv -> if sv = false then",
-                    "a member is read only when its sibling's decoded value satisfies its condition" ] do
+                    "a member is read only when its sibling's decoded value satisfies its condition"
+                    // Phase 745 (D305.4) — read at its declared type, then compared as a model value.
+                    "(match dec_r_badge v with | Error e -> Error e | Ok w -> (if w = (C__r_badge__Mk ",
+                    "a synthesised member is read at its declared type and compared with the declared value"
+                    "else Error \"a synthesised member at another value: badge\"", "and refused at another value" ] do
                   Expect.stringContains model wanted what
 
           // Phase 723 (DECISIONS.md D291) — a refusal is the exception: each shape the model once

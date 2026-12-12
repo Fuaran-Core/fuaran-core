@@ -3,13 +3,13 @@
    vocabulary: sha256:587bb7678b2b29ba684110454ffbc42eb3f4bad98388f4cdd0d8ad4523627a36
    vocabulary: sha256:48d2a518690b3f650a2a80e6fed48a571996ff40df48a630fd3a0f35f44927dc
    vocabulary: sha256:bac3a017bb023ec8dbc71cf0b971e374bf14a4c42911dca757d839d54296b931
-   vocabulary: sha256:7e0b26c6a862455a79b16b7c105843885546529c5c7ced16c2da83f50c826508
+   vocabulary: sha256:d937518390aa52a3e3cd968e5e834a9703ac78a41eeae3a75bb75f74260703d3
    vocabulary: sha256:de39711e89a9336df0ac2d111c966f7deb1402373b5e52c113c058db2ce49aeb
    vocabulary: sha256:bb16a7799ad1395b528bdc2713c76f93b0761fcfb9d8e3e43ce5b2d42896194c
    vocabulary: sha256:f79a9d5698e83ca274feef4986b1d8dd9ae8cc02ce3f25eb04a33a6e2465e611
    vocabulary: sha256:46bcb7bf3fca5c05b6e11d1c3ce328cfe55db565588574416e16be96a5a1d288
    vocabulary: sha256:c91497ea3c022bc9abfbf096b819ae1278612c4b9565a1ce81a27094e603aa1f
-   emission: sha256:7609fdb626c5ba2d919c901488bee04e773fb05b8e12230b6ff1d89733a41cee
+   emission: sha256:0970eb297f9829d37c112216a596a60ce79e53dd2154536adcf76d67471e666b
 *)
 (*
    VocabularyVectors — the interpreter's vectors over the generated models (Phase 303).
@@ -385,6 +385,18 @@ let c_v12 : C.node int string =
 let c_e12 : jval int string =
   (JObj [("id", (JStr "n")); ("kind", (JObj [("$type", (JStr "Place")); ("mark", (JObj [("$type", (JStr "Pin")); ("at", (JObj [("x", (JInt 1)); ("y", (JInt 2))])); ("label", (JStr "a"))]))]))])
 
+let c_v13 : C.node int string =
+  (C.C__node__Node "n" (C.C__vkind__Link__ByUrl () ("u")))
+
+let c_e13 : jval int string =
+  (JObj [("id", (JStr "n")); ("kind", (JObj [("$type", (JStr "Link")); ("badge", (JObj [("label", (JStr "x")); ("tone", (JStr "Critical"))])); ("url", (JStr "u"))]))])
+
+let c_v14 : C.node int string =
+  (C.C__node__Node "n" (C.C__vkind__Link__ByRef (Some (C.C__r_badge__Mk (Some "y") ("a") None None)) ("r")))
+
+let c_e14 : jval int string =
+  (JObj [("id", (JStr "n")); ("kind", (JObj [("$type", (JStr "Link")); ("badge", (JObj [("label", (JStr "y"))])); ("ref", (JStr "r"))]))])
+
 let c_vectors_agree : unit =
   assert_norm (C.enc_node c_v0 == c_e0);
   assert_norm (C.enc_node c_v1 == c_e1);
@@ -398,7 +410,9 @@ let c_vectors_agree : unit =
   assert_norm (C.enc_node c_v9 == c_e9);
   assert_norm (C.enc_node c_v10 == c_e10);
   assert_norm (C.enc_node c_v11 == c_e11);
-  assert_norm (C.enc_node c_v12 == c_e12)
+  assert_norm (C.enc_node c_v12 == c_e12);
+  assert_norm (C.enc_node c_v13 == c_e13);
+  assert_norm (C.enc_node c_v14 == c_e14)
 
 let ch_v0 : CH.node int string =
   (CH.C__node__Gate "g" (Some "cm") None (Some true) (Some "n") None (Some ["x"]) (CH.C__e_tone__Critical) (Some "a") ("auto") None None)
@@ -1033,6 +1047,54 @@ let c_dv22 : C.node int string =
 let c_de22 : jval int string =
   (JObj [("id", (JStr "n")); ("kind", (JObj [("$type", (JStr "Place")); ("mark", (JObj [("$type", (JStr "Pin")); ("text", (JStr "a")); ("where", (JObj [("x", (JInt 1)); ("left", (JInt 9)); ("y", (JInt 2))]))]))]))])
 
+let c_dv23 : C.node int string =
+  (C.C__node__Node "n" (C.C__vkind__Link__ByUrl () ("u")))
+
+let c_de23 : jval int string =
+  (JObj [("id", (JStr "n")); ("kind", (JObj [("$type", (JStr "Link")); ("badge", (JObj [("label", (JStr "x")); ("tone", (JStr "Critical"))])); ("url", (JStr "u"))]))])
+
+let c_dv24 : C.node int string =
+  (C.C__node__Node "n" (C.C__vkind__Link__ByUrl () ("u")))
+
+let c_de24 : jval int string =
+  (JObj [("id", (JStr "n")); ("kind", (JObj [("$type", (JStr "Link")); ("badge", (JObj [("label", (JStr "x")); ("mode", (JStr "a")); ("tone", (JStr "Critical"))])); ("url", (JStr "u"))]))])
+
+let c_dv25 : C.node int string =
+  (C.C__node__Node "n" (C.C__vkind__Link__ByUrl () ("u")))
+
+let c_de25 : jval int string =
+  (JObj [("id", (JStr "n")); ("kind", (JObj [("$type", (JStr "Link")); ("badge", (JObj [("title", (JStr "x")); ("tone", (JStr "Critical"))])); ("url", (JStr "u"))]))])
+
+let c_dv26 : C.node int string =
+  (C.C__node__Node "n" (C.C__vkind__Link__ByUrl () ("u")))
+
+let c_de26 : jval int string =
+  (JObj [("id", (JStr "n")); ("kind", (JObj [("$type", (JStr "Link")); ("badge", (JObj [("label", (JStr "x")); ("tone", (JStr "Danger"))])); ("url", (JStr "u"))]))])
+
+let c_dv27 : C.node int string =
+  (C.C__node__Node "n" (C.C__vkind__Link__ByUrl () ("u")))
+
+let c_de27 : jval int string =
+  (JObj [("id", (JStr "n")); ("kind", (JObj [("$type", (JStr "Link")); ("badge", (JObj [("label", (JStr "x")); ("note", (JInt 5)); ("tone", (JStr "Critical"))])); ("url", (JStr "u"))]))])
+
+let c_dv28 : C.node int string =
+  (C.C__node__Node "n" (C.C__vkind__Link__ByUrl () ("u")))
+
+let c_de28 : jval int string =
+  (JObj [("id", (JStr "n")); ("kind", (JObj [("$type", (JStr "Link")); ("badge", (JObj [("tone", (JStr "Critical")); ("label", (JStr "x"))])); ("url", (JStr "u"))]))])
+
+let c_dv29 : C.node int string =
+  (C.C__node__Node "n" (C.C__vkind__Link__ByUrl () ("u")))
+
+let c_de29 : jval int string =
+  (JObj [("id", (JStr "n")); ("kind", (JObj [("$type", (JStr "Link")); ("badge", (JObj [("label", (JStr "x")); ("tone", (JStr "Critical")); ("zz", (JStr "q"))])); ("url", (JStr "u"))]))])
+
+let c_dv30 : C.node int string =
+  (C.C__node__Node "n" (C.C__vkind__Link__ByRef (Some (C.C__r_badge__Mk (Some "y") ("a") None None)) ("r")))
+
+let c_de30 : jval int string =
+  (JObj [("id", (JStr "n")); ("kind", (JObj [("$type", (JStr "Link")); ("ref", (JStr "r")); ("badge", (JObj [("title", (JStr "y"))]))]))])
+
 let c_dr0 : jval int string =
   (JObj [("id", (JStr "n")); ("kind", (JObj [("$type", (JStr "Select")); ("source", (JStr "not a list"))]))])
 
@@ -1053,6 +1115,18 @@ let c_dr5 : jval int string =
 
 let c_dr6 : jval int string =
   (JObj [("id", (JStr "n")); ("kind", (JObj [("$type", (JStr "Place")); ("position", (JObj [("y", (JInt 2))]))]))])
+
+let c_dr7 : jval int string =
+  (JObj [("id", (JStr "n")); ("kind", (JObj [("$type", (JStr "Link")); ("badge", (JObj [("label", (JStr "y")); ("tone", (JStr "Critical"))])); ("url", (JStr "u"))]))])
+
+let c_dr8 : jval int string =
+  (JObj [("id", (JStr "n")); ("kind", (JObj [("$type", (JStr "Link")); ("badge", (JObj [("label", (JInt 5)); ("tone", (JStr "Critical"))])); ("url", (JStr "u"))]))])
+
+let c_dr9 : jval int string =
+  (JObj [("id", (JStr "n")); ("kind", (JObj [("$type", (JStr "Link")); ("badge", (JObj [("title", (JBool true))])); ("url", (JStr "u"))]))])
+
+let c_dr10 : jval int string =
+  (JObj [("id", (JStr "n")); ("kind", (JObj [("$type", (JStr "Link")); ("url", (JStr "u"))]))])
 
 let c_decode_agree : unit =
   assert_norm (C.dec_node c_de0 == Ok c_dv0);
@@ -1078,13 +1152,25 @@ let c_decode_agree : unit =
   assert_norm (C.dec_node c_de20 == Ok c_dv20);
   assert_norm (C.dec_node c_de21 == Ok c_dv21);
   assert_norm (C.dec_node c_de22 == Ok c_dv22);
+  assert_norm (C.dec_node c_de23 == Ok c_dv23);
+  assert_norm (C.dec_node c_de24 == Ok c_dv24);
+  assert_norm (C.dec_node c_de25 == Ok c_dv25);
+  assert_norm (C.dec_node c_de26 == Ok c_dv26);
+  assert_norm (C.dec_node c_de27 == Ok c_dv27);
+  assert_norm (C.dec_node c_de28 == Ok c_dv28);
+  assert_norm (C.dec_node c_de29 == Ok c_dv29);
+  assert_norm (C.dec_node c_de30 == Ok c_dv30);
   assert_norm (Error? (C.dec_node c_dr0));
   assert_norm (Error? (C.dec_node c_dr1));
   assert_norm (Error? (C.dec_node c_dr2));
   assert_norm (Error? (C.dec_node c_dr3));
   assert_norm (Error? (C.dec_node c_dr4));
   assert_norm (Error? (C.dec_node c_dr5));
-  assert_norm (Error? (C.dec_node c_dr6))
+  assert_norm (Error? (C.dec_node c_dr6));
+  assert_norm (Error? (C.dec_node c_dr7));
+  assert_norm (Error? (C.dec_node c_dr8));
+  assert_norm (Error? (C.dec_node c_dr9));
+  assert_norm (Error? (C.dec_node c_dr10))
 
 let ch_dv0 : CH.node int string =
   (CH.C__node__Gate "g" (Some "cm") None (Some true) (Some "n") None (Some ["x"]) (CH.C__e_tone__Critical) (Some "a") ("auto") None None)
