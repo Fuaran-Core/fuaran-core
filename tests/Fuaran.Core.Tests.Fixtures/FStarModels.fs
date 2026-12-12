@@ -174,7 +174,9 @@ let generated: Generated list =
               [ "the CANONICAL-FORM LAW SET's vocabulary — `tests/Fuaran.Core.Tests.Fixtures/CanonicalFormVectorExport.fs`,"
                 "the fixture `conformance/laws/canonical-form-laws.json` carries: a member's aliases on a"
                 "kind, a record and a union case, an enum case's aliases, presence and equality conditions,"
-                "and an empty-map and an empty-JSON default (fuaran-core Phase 723)." ]
+                "and an empty-map and an empty-JSON default (fuaran-core Phase 723); and a presence-keyed"
+                "union whose case synthesises a member, read at its declared type and compared with its"
+                "declared value in value space (fuaran-core Phase 745)." ]
               @ remedyLines
             Proves =
               [ "F* BACKEND over the CANONICAL-FORM declarations: the model's type is the canonical form,"
