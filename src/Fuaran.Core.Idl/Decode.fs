@@ -284,7 +284,13 @@ module Decode =
     /// Phase 474 — a presence-keyed union read from an object's members ([[WireForm.pickKeyed]]):
     /// `None` when no case's key is present; the both-present refusal `OutOfRange` at the second
     /// key left; otherwise the picked case's members, then each member it synthesises, which must be
-    /// present (`MissingField`) and canonically equal to its declared value (`OutOfRange` at it).
+    /// present (`MissingField`), decode at its declared type (the walk's own refusal, under it) and
+    /// equal its declared value (`OutOfRange` at it).
+    ///
+    /// Phase 745 — equal in VALUE SPACE: the decoded member and the declared value are compared by
+    /// their canonical encodings, the equality [[canonicalOrder]] reads, so a member at its default,
+    /// under an alias, under a failed presence condition or in another key order is the declared value,
+    /// and a member that does not decode at its type is refused however its bytes read.
     and private decodeKeyed
         (idl: Idl)
         (u: IdlUnion)
@@ -303,24 +309,24 @@ module Decode =
                     function
                     | [] -> Ok(Some(VUnion(c.Tag, members)))
                     | (name: string, v: IdlValue) :: rest ->
-                        let declared =
-                            u.Cases
-                            |> List.tryPick (fun o -> o.Fields |> List.tryFind (fun f -> f.Name = name))
-                            |> Option.map (fun f -> Encode.valueJson idl f.Type v)
+                        let field = WireForm.synthesisedField u name
 
-                        match fs |> List.tryFind (fun (n, _) -> n = name), declared with
-                        | None, _ -> Error(Decoder.missing name)
-                        | Some(_, j), Some(Ok expected) when
-                            Canonical.write Rendering.CrossHost j = Canonical.write Rendering.CrossHost expected
-                            ->
-                            check rest
-                        | Some(_, j), Some(Ok expected) ->
-                            err
-                                DecodeCode.OutOfRange
-                                (Canonical.write Rendering.CrossHost expected)
-                                (Canonical.write Rendering.CrossHost j)
-                            |> under (PathSegment.Key name)
-                        | Some _, _ ->
+                        let canonical (x: IdlValue) =
+                            field
+                            |> Option.map (fun f ->
+                                Encode.valueJson idl f.Type x
+                                |> Result.map (Canonical.write Rendering.CrossHost))
+
+                        match fs |> List.tryFind (fun (n, _) -> n = name), field, canonical v with
+                        | None, _, _ -> Error(Decoder.missing name)
+                        | Some(_, j), Some f, Some(Ok expected) ->
+                            match decodeValue idl f.Type j |> under (PathSegment.Key name) with
+                            | Error e -> Error e
+                            | Ok read when canonical read = Some(Ok expected) -> check rest
+                            | Ok _ ->
+                                err DecodeCode.OutOfRange expected (Canonical.write Rendering.CrossHost j)
+                                |> under (PathSegment.Key name)
+                        | Some _, _, _ ->
                             err
                                 DecodeCode.SchemaFault
                                 "a synthesised member a case declares"
@@ -441,10 +447,7 @@ module Decode =
             | None -> Ok()
         | WireForm.Union { Decl = { Discrimination = UnionDiscrimination.ByPresence keyed } as u }, JObj fs ->
             Decoder.members (WireForm.keyedRoster u) j
-            |> Result.bind (fun () ->
-                match WireForm.pickKeyed u keyed fs with
-                | KeyedPick.Picked(c, _) -> strictFields idl c.Fields fs
-                | _ -> Ok())
+            |> Result.bind (fun () -> strictKeyed idl u keyed fs)
         | WireForm.Union u, JObj fs ->
             match u.Binding, Decoder.tryMember disc j with
             | Some binding, Some(JStr tag) ->
@@ -555,10 +558,7 @@ module Decode =
                 |> Result.bind (fun () ->
                     match WireForm.inlineRecord idl f.Type, WireForm.keyedUnion idl f.Type with
                     | Some r, _ -> strictFields idl (WireForm.instantiatedFields r) fs
-                    | _, Some(u, keyed) ->
-                        match WireForm.pickKeyed u keyed fs with
-                        | KeyedPick.Picked(c, _) -> strictFields idl c.Fields fs
-                        | _ -> Ok()
+                    | _, Some(u, keyed) -> strictKeyed idl u keyed fs
                     | None, None ->
                         // At the spelling it was read under, as every refusal inside a member is
                         // (Phase 723, D288).
@@ -566,6 +566,29 @@ module Decode =
                         | Some(spelt, v) -> strictValue idl f.Type v |> under (PathSegment.Key spelt)
                         | None -> Ok()))
             (Ok())
+
+    /// A presence-keyed union's members on its holder's object: the case the reading picks, its own
+    /// fields, then each member it synthesises at that member's declared type. Phase 745 — a synthesised
+    /// member is read in value space ([[decodeKeyed]]), so an undeclared member inside it is this walk's
+    /// to refuse, as it is inside any declared object.
+    and private strictKeyed
+        (idl: Idl)
+        (u: IdlUnion)
+        (keyed: KeyedCase list)
+        (fs: (string * JVal) list)
+        : Result<unit, DecodeError> =
+        match WireForm.pickKeyed u keyed fs with
+        | KeyedPick.Picked(c, k) ->
+            k.Synthesised
+            |> List.fold
+                (fun acc (name, _) ->
+                    acc
+                    |> Result.bind (fun () ->
+                        match fs |> List.tryFind (fun (n, _) -> n = name), WireForm.synthesisedField u name with
+                        | Some(_, j), Some f -> strictValue idl f.Type j |> under (PathSegment.Key name)
+                        | _ -> Ok()))
+                (strictFields idl c.Fields fs)
+        | _ -> Ok()
 
     /// [[valueDetailed]] under the STRICT-MEMBERS reading (Phase 550): an object the vocabulary
     /// declares that carries a member its declaration does not name is refused `UndeclaredMember` at

@@ -126,8 +126,10 @@ module internal FSharpCodecOnly =
     ///
     /// Phase 722 (D285) — an inline declaration's members are the object's own, so its fields are
     /// walked on the same object ([[Decode.valueStrictDetailed]]'s `strictFields`): an inline record's
-    /// each, a presence-keyed union's those of the case `dPick` reads. A reading that refuses is left
-    /// to the decoder that follows the check, which refuses it in its own words.
+    /// each, a presence-keyed union's those of the case `dPick` reads, then each member that case
+    /// synthesises at its declared type (Phase 745: a synthesised member is read in value space, so
+    /// an undeclared member inside one is this walk's to refuse). A reading that refuses is left to
+    /// the decoder that follows the check, which refuses it in its own words.
     let rec private fieldWalks (idl: Idl) (fields: IdlField list) : string =
         fields
         |> List.filter (fun f -> f.Opt <> HostOnly)
@@ -140,7 +142,19 @@ module internal FSharpCodecOnly =
                     |> List.mapi (fun i k ->
                         u.Cases
                         |> List.tryFind (fun c -> c.Tag = k.Case)
-                        |> Option.map (fun c -> i, fieldWalks idl c.Fields))
+                        |> Option.map (fun c ->
+                            let synthesised =
+                                Decl.synthesisedJson idl u k
+                                |> Result.defaultValue []
+                                |> List.filter (fun (_, t, _) -> walker t <> "sNone")
+                                |> List.map (fun (name, t, _) ->
+                                    sprintf
+                                        " |> Result.bind (fun () -> sMember %s __fs %s)"
+                                        (SourceLit.fsString name)
+                                        (walker t))
+                                |> String.concat ""
+
+                            i, fieldWalks idl c.Fields + synthesised))
                     |> List.choose id
                     |> List.filter (fun (_, walks) -> walks <> "")
                     |> List.map (fun (i, walks) -> sprintf " | Ok(Some %d) -> Ok()%s" i walks)

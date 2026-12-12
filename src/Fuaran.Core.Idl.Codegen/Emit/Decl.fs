@@ -1614,8 +1614,9 @@ module internal Decl =
     let private encodedAt (idl: Idl) (t: IdlType) (v: IdlValue) : Result<JVal, string> = Encode.valueJson idl t v
 
     /// A keyed case's synthesised members as the wire values the encoder writes, each the
-    /// interpreter's encoding of its declared value at the member's type.
-    let synthesisedJson (idl: Idl) (u: IdlUnion) (k: KeyedCase) : Result<(string * JVal) list, CodegenError> =
+    /// interpreter's encoding of its declared value at the member's type, beside that type: Phase 745 —
+    /// a reader decodes the member at it and compares the value (DECISIONS.md D220.3).
+    let synthesisedJson (idl: Idl) (u: IdlUnion) (k: KeyedCase) : Result<(string * IdlType * JVal) list, CodegenError> =
         k.Synthesised
         |> List.map (fun (name, v) ->
             match
@@ -1624,7 +1625,7 @@ module internal Decl =
             with
             | Some f ->
                 match encodedAt idl f.Type v with
-                | Ok j -> Ok(name, j)
+                | Ok j -> Ok(name, f.Type, j)
                 | Error m ->
                     Error(
                         CodegenError.UnsupportedConstruct(

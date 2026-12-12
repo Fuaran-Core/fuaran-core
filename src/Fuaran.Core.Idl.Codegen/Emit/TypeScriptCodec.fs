@@ -126,10 +126,16 @@ module internal TypeScriptCodec =
         | k :: _ -> SourceLit.tsString k.Key
         | [] -> SourceLit.tsString ""
 
-    /// A keyed case's synthesised members, each with two string literals: the text the encoder
-    /// writes, in the vocabulary's key order as the interpreter writes it, and the canonical text the
-    /// decoder holds the document's VALUE to. The two are one text under `KeyOrder.Sorted`.
-    let tsSynthesised (idl: Idl) (u: IdlUnion) (k: KeyedCase) : Result<(string * string * string) list, CodegenError> =
+    /// A keyed case's synthesised members, each with its declared type and two string literals: the
+    /// text the encoder writes, in the vocabulary's key order as the interpreter writes it, and the
+    /// cross-host canonical text a refusal names as expected. The two are one text under
+    /// `KeyOrder.Sorted`. Phase 745 — the decoder reads the member at the type and holds the encoder's
+    /// text of what it read to the first.
+    let tsSynthesised
+        (idl: Idl)
+        (u: IdlUnion)
+        (k: KeyedCase)
+        : Result<(string * IdlType * string * string) list, CodegenError> =
         let written =
             match idl.Wire.KeyOrder with
             | KeyOrder.Sorted -> Rendering.CrossHost
@@ -137,8 +143,9 @@ module internal TypeScriptCodec =
 
         Decl.synthesisedJson idl u k
         |> Result.map (
-            List.map (fun (name, j) ->
+            List.map (fun (name, t, j) ->
                 name,
+                t,
                 SourceLit.tsString (Canonical.write written j),
                 SourceLit.tsString (Canonical.write Rendering.CrossHost j))
         )
@@ -165,10 +172,12 @@ module internal TypeScriptCodec =
 
     /// The decode side of [[tsKeyedEncHelper]]: `dPick` reads a document's keys (two cases left is
     /// the both-present refusal, `OutOfRange` at the second one's key), `dSynth` checks a
-    /// synthesised member is present and canonically its declared value, and `dKeyed` is the
-    /// `MissingField` a required union with no case present is refused with. The comparison is of
-    /// the VALUE, never of the document's text: under `KeyOrder.Declared` the module's `encJson`
-    /// keeps a value's authored key order, so `dSynth` renders through a writer that sorts.
+    /// synthesised member is present, decodes at its declared type and is its declared value, and
+    /// `dKeyed` is the `MissingField` a required union with no case present is refused with. Phase
+    /// 745 — the comparison is in VALUE space: the member's decoder reads it, the type's encoder writes
+    /// what it read, and that text is held to the text the encoder writes for the declared value. A
+    /// refusal names the member as written, canonically: under `KeyOrder.Declared` the module's
+    /// `encJson` keeps a value's authored key order, so it renders through a writer that sorts.
     let tsKeyedDecHelpers (order: KeyOrder) : string =
         let canonical, render =
             match order with
@@ -190,11 +199,14 @@ module internal TypeScriptCodec =
           "  if (left.length > 1) return dAt(left[1][1], () => dFail('OutOfRange', 'at most one of ' + rules.map(([k]) => \"'\" + k + \"'\").join(', '), \"'\" + left[1][1] + \"' beside '\" + left[0][1] + \"'\"));"
           "  return left.length === 0 ? -1 : left[0][0];"
           "};"
-          "// A member a presence-keyed case synthesises: present, and canonically its declared value."
-          "const dSynth = (name, expected, fs) => {"
+          "// A member a presence-keyed case synthesises: present, decoded at its declared type (its refusal is"
+          "// under the member), and its declared value: the encoder's text of what was read is `written`."
+          "const dSynth = (name, expected, written, dec, enc, fs) => {"
           "  if (!hasOwn(fs, name)) return dMissing(name, \"missing required field '\" + name + \"'\");"
-          "  const got = " + render + "(dRead(fs, name));"
-          "  return (got === expected) ? undefined : dAt(name, () => dFail('OutOfRange', expected, got));"
+          "  const v = dAt(name, () => dec(dRead(fs, name)));"
+          "  return (enc(v) === written) ? undefined : dAt(name, () => dFail('OutOfRange', expected, "
+          + render
+          + "(dRead(fs, name))));"
           "};"
           "// A required presence-keyed union with no case present: `MissingField` at its first case's key."
           "const dKeyed = (members, key) => (members === null) ? dMissing(key, \"missing required field '\" + key + \"'\") : members;" ]
@@ -765,7 +777,7 @@ module internal TypeScriptCodec =
                     let all =
                         own
                         @ (synth
-                           |> List.map (fun (n, written, _) -> n, "[" + SourceLit.tsString n + ", " + written + "]"))
+                           |> List.map (fun (n, _, written, _) -> n, "[" + SourceLit.tsString n + ", " + written + "]"))
 
                     let pieces =
                         roster
@@ -1179,12 +1191,19 @@ module internal TypeScriptCodec =
                 | Error e, _
                 | _, Error e -> Error e
                 | Ok members, Ok synth ->
-                    let checks =
-                        synth
-                        |> List.map (fun (n, _, canonical) ->
-                            "dSynth(" + SourceLit.tsString n + ", " + canonical + ", fs)")
-
-                    Ok(sprintf "    case %d: {\n%s\n    }" i (build members checks)))
+                    synth
+                    |> List.map (fun (n, t, written, canonical) ->
+                        match SlotTraversal.slotFn tsDecPrinter t, SlotTraversal.slotFn tsEncPrinter.Slot t with
+                        | Ok dec, Ok enc ->
+                            Ok(
+                                "dSynth("
+                                + String.concat ", " [ SourceLit.tsString n; canonical; written; dec; enc; "fs" ]
+                                + ")"
+                            )
+                        | Error e, _
+                        | _, Error e -> Error e)
+                    |> sequenceR
+                    |> Result.map (fun checks -> sprintf "    case %d: {\n%s\n    }" i (build members checks)))
         |> sequenceR
         |> Result.map (fun arms ->
             "function "

@@ -520,6 +520,13 @@ module internal WireForm =
             | None -> KeyedPick.NoCase
         | a :: b :: _ -> KeyedPick.BothPresent(a.Key, b.Key)
 
+    /// Phase 745 (DECISIONS.md D220.3) — the declared field a presence-keyed case's SYNTHESISED member
+    /// is read at: the member of that name another case declares. `None` for a name no case declares,
+    /// which the declaration check refuses.
+    let synthesisedField (u: IdlUnion) (name: string) : IdlField option =
+        u.Cases
+        |> List.tryPick (fun c -> c.Fields |> List.tryFind (fun f -> f.Name = name))
+
     /// The members an object holding `fields` may carry under a strict reading: `extra` (the
     /// discriminator, a node's `id` and kind key — what the layout itself puts there), then every
     /// spelling of every field that is on the wire. A host-only field is never on the wire, so its

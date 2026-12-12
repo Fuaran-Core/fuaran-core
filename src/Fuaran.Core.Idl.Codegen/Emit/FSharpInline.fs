@@ -21,7 +21,8 @@ module internal FSharpInline =
     // object splices in (`yield! encMembers<Name> …`), and read from the holding object's members
     // (`decMembers<Name> __fs`, `colMembers<Name> __ov __fs`). A presence-keyed union's reading picks
     // its case with `dPick` and checks each synthesised member with `dSynth`, the interpreter's
-    // reading (`Idl.Decode`) defect for defect.
+    // reading (`Idl.Decode`) defect for defect. Phase 745 — `dSynth` reads the member at its declared
+    // type and compares the VALUE (its canonical re-encoding) with the declared one.
     // -----------------------------------------------------------------------
 
     // -----------------------------------------------------------------------
@@ -42,7 +43,7 @@ module internal FSharpInline =
     /// The decode helpers a presence-keyed union's reading needs, emitted only when one is reached:
     /// `dPick` picks the case (the candidates whose key is present, less those whose key another
     /// candidate synthesises; two left is `OutOfRange` at the second key), `dSynth` checks a
-    /// synthesised member is present and canonically equal to its declared value.
+    /// synthesised member is present, decodes at its declared type and equals its declared value.
     let keyedHelpers: string =
         [ "// Phase 474 — a presence-keyed union's case: the cases whose key is present, less those whose key"
           "// another present case synthesises. None left is `None`; two left is the both-present refusal,"
@@ -59,12 +60,17 @@ module internal FSharpInline =
           "        dFail DecodeCode.OutOfRange (\"at most one of \" + (rules |> List.map (fun (k, _) -> \"'\" + k + \"'\") |> String.concat \", \")) (\"'\" + b + \"' beside '\" + a + \"'\")"
           "        |> dUnder (PathSegment.Key b)"
           ""
-          "// Phase 474 — a member a presence-keyed case synthesises: present, and canonically its declared value."
-          "let private dSynth (name: string) (expected: string) (fs: (string * JVal) list) : Result<unit, DecodeError> ="
+          "// Phase 474 — a member a presence-keyed case synthesises: present, and its declared value. Phase 745 —"
+          "// the member is decoded at its declared type (its refusal is under the member) and compared in value"
+          "// space: its canonical re-encoding with the declared value's canonical text."
+          "let private dSynth (name: string) (expected: string) (dec: JVal -> Result<'T, DecodeError>) (enc: 'T -> JVal) (fs: (string * JVal) list) : Result<unit, DecodeError> ="
           "    match fs |> List.tryFind (fun (k, _) -> k = name) with"
           "    | None -> Error(Decoder.missing name)"
-          "    | Some(_, j) when Canonical.write Rendering.CrossHost j = expected -> Ok()"
-          "    | Some(_, j) -> dFail DecodeCode.OutOfRange expected (Canonical.write Rendering.CrossHost j) |> dUnder (PathSegment.Key name)" ]
+          "    | Some(_, j) ->"
+          "        match dec j |> dUnder (PathSegment.Key name) with"
+          "        | Error e -> Error e"
+          "        | Ok v when Canonical.write Rendering.CrossHost (enc v) = expected -> Ok()"
+          "        | Ok _ -> dFail DecodeCode.OutOfRange expected (Canonical.write Rendering.CrossHost j) |> dUnder (PathSegment.Key name)" ]
         |> String.concat "\n"
 
     /// The `dPick` rules literal of a presence-keyed union.
@@ -88,16 +94,26 @@ module internal FSharpInline =
         | [] -> sprintf "%s.%s" u.Name c.Tag
         | fs -> sprintf "%s.%s(%s)" u.Name c.Tag (fs |> List.map (fun f -> ident f.Name) |> String.concat ", ")
 
-    /// The synthesised members of a keyed case as `(binder, read)` pairs: each checked by `dSynth`.
+    /// The synthesised members of a keyed case as `(binder, read)` pairs: each checked by `dSynth`, at
+    /// its declared type's decoder and encoder.
     let private synthBinders (idl: Idl) (u: IdlUnion) (k: KeyedCase) : Result<(string * string) list, CodegenError> =
         Decl.synthesisedJson idl u k
-        |> Result.map (
-            List.map (fun (name, j) ->
-                "()",
-                sprintf
-                    "dSynth %s %s __fs"
-                    (SourceLit.fsString name)
-                    (SourceLit.fsString (Canonical.write Rendering.CrossHost j)))
+        |> Result.bind (
+            List.map (fun (name, t, j) ->
+                match SlotTraversal.slotFn decPrinter t, SlotTraversal.slotFn encPrinter.Slot t with
+                | Ok dec, Ok enc ->
+                    Ok(
+                        "()",
+                        sprintf
+                            "dSynth %s %s %s %s __fs"
+                            (SourceLit.fsString name)
+                            (SourceLit.fsString (Canonical.write Rendering.CrossHost j))
+                            dec
+                            enc
+                    )
+                | Error e, _
+                | _, Error e -> Error e)
+            >> sequenceR
         )
 
     /// An inline record's member writer: its members' pieces, read off `s`.
@@ -152,7 +168,7 @@ module internal FSharpInline =
                 let all =
                     own
                     @ (synth
-                       |> List.map (fun (n, j) ->
+                       |> List.map (fun (n, _, j) ->
                            n, sprintf "Some(%s, %s)" (SourceLit.fsString n) (FSharpDefaults.fsJValLit j)))
 
                 let pieces =
