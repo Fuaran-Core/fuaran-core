@@ -897,12 +897,12 @@ let tokens =
 
           test
               "the UI wire corpus's null fixtures: refused at the null's own path where the fixture refuses, read where it admits" {
-              // The adoption probe (fuaran-core#467): the seven `reject/*null*` fixtures require a
+              // The adoption probe (fuaran-core#467): the nine `reject/*null*` fixtures require a
               // refusal AT THE NULL'S PATH, which neither policy can give (strict refuses at the root,
               // tolerant erases and accepts); the two `lenient/*null*` fixtures must be accepted.
               let rejected = nullFixtures "reject"
               let lenient = nullFixtures "lenient"
-              Expect.equal rejected.Length 7 "the seven reject fixtures"
+              Expect.equal rejected.Length 9 "the nine reject fixtures"
               Expect.equal lenient.Length 2 "the two lenient fixtures"
 
               let refusedAt =
