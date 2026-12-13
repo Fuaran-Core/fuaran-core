@@ -458,8 +458,9 @@ module internal TypeScriptCodec =
                     | _ -> Error(mismatchOf "an enum value that is not a wire string")
               List = fun items -> "[" + String.concat ", " items + "]"
               // Every omit-at-default member is PRESENT, filled from its declared default, admitted by
-              // the codec's own test ([[tsIsDefault]], Phase 656); an absent optional and a host-only
-              // member (never on the wire, and `undefined` in the decoder's shape) are absent.
+              // the codec's own test ([[tsIsDefault]], Phase 656); an absent optional is absent. A
+              // host-only member is absent too (never on the wire, `undefined` in the decoder's shape),
+              // and is refused where it is not a `TFn`, as the F# scaffold refuses it (Phase 747).
               Member =
                 fun f mv walk ->
                     match mv with
@@ -469,6 +470,7 @@ module internal TypeScriptCodec =
                         tsIsDefault idl idl.Wire.Discriminator "__probe" f.Type v
                         |> Result.bind (fun _ -> walk v)
                         |> Result.map Some
+                    | MemberValue.Placeholder -> hostOnlyFn f |> Result.map (fun _ -> None)
                     | _ -> Ok None
               Record = fun _ members -> objectOf (keyed members)
               // Phase 722 — a presence-keyed case is its own members, with no discriminator.
@@ -958,7 +960,8 @@ module internal TypeScriptCodec =
           Def = fun key o d lit -> "dDef(" + key + ", " + o + ", " + d + ", " + lit + ")"
           Placeholder = fun _ -> "null"
           HostOnlySentinel = id
-          HostOnly = fun _ -> Ok "undefined"
+          // Phase 747 — a host-only member not typed `TFn` is refused as the F# decoder refuses it.
+          HostOnly = fun f -> hostOnlyFn f |> Result.map (fun _ -> "undefined")
           DefaultLit = tsDefaultLit idl disc
           // Phase 722 — an inline declaration's members, read from the object they sit on and spread
           // into the holder's literal; a required presence-keyed union with no case present is

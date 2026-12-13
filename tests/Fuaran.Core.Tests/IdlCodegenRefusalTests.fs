@@ -201,6 +201,75 @@ let tests =
                   Expect.stringContains alternative "TFn" "and the declaration that would fix it"
               | other -> failtestf "expected UnsupportedConstruct, got %A" other)
 
+          // Phase 747 (DECISIONS.md D307) — the TypeScript entries emitted a module, declarations and a
+          // value for the field the F# entries refuse. Every entry of both hosts now gives the one
+          // refusal, in one sentence, wherever the member is declared: a kind's, the node envelope's,
+          // a record's and a union case's.
+          testCase "a HostOnly field that is not a TFn is refused by every F# and TypeScript entry alike" (fun _ ->
+              let hostOnly = f "motion" TStr HostOnly
+
+              let note fields =
+                  [ { (List.head baseIdl.Kinds) with
+                        Fields = fields } ]
+
+              let positions =
+                  [ "a kind's own member",
+                    { baseIdl with
+                        Kinds = note [ f "label" TStr Required; hostOnly ] }
+                    "the node envelope's",
+                    { baseIdl with
+                        NodeFields = [ hostOnly ] }
+                    "a record's",
+                    { baseIdl with
+                        Kinds = note [ f "label" TStr Required; f "r" (TRecord("R", [])) Required ]
+                        Records =
+                            [ { Name = "R"
+                                Params = []
+                                Fields = [ f "x" TInt Required; hostOnly ]
+                                Annotations = Annotations.Empty
+                                Inline = false } ] }
+                    "a union case's",
+                    { baseIdl with
+                        Kinds = note [ f "label" TStr Required; f "u" (TUnion("U", [])) Required ]
+                        Unions =
+                            [ { Name = "U"
+                                Params = []
+                                Cases =
+                                  [ { Tag = "A"
+                                      Fields = [ f "x" TInt Required; hostOnly ]
+                                      Annotations = Annotations.Empty
+                                      Hosted = None } ]
+                                Annotations = Annotations.Empty
+                                TagRule = UnionTagRule.CaseName
+                                Discrimination = UnionDiscrimination.Tagged } ] } ]
+
+              for where, idl in positions do
+                  let value =
+                      match Sample.trySampleNodes idl kinds 747 1 with
+                      | Ok [ v ] -> v
+                      | other -> failtestf "%s: the sampler drew %A" where other
+
+                  let entries =
+                      [ "fsharpModule", emitFs idl
+                        "fsharpModuleDerived", Gen.fsharpModuleDerived GenSupport.Empty [] "Refusal.Probe" idl kinds
+                        "fsharpValue", Gen.fsharpValue idl TNode value
+                        "typescriptModule", Gen.typescriptModule idl kinds
+                        "typescriptModuleDerived", Gen.typescriptModuleDerived [] idl kinds
+                        "typescriptDeclarations", Gen.typescriptDeclarations idl kinds
+                        "typescriptDeclarationsDerived", Gen.typescriptDeclarationsDerived [] idl kinds
+                        "typescriptValue", Gen.typescriptValue idl TNode value ]
+
+                  let refusals =
+                      entries
+                      |> List.map (fun (entry, r) ->
+                          CodegenError.describe (expectRefusal (sprintf "%s, %s" where entry) r))
+                      |> List.distinct
+
+                  Expect.equal
+                      refusals
+                      [ "the generator cannot emit the HostOnly field 'motion', whose declared type is TStr rather than a TFn (GP5: the refusal names the construct and thereby the set that IS supported) — declare a HostOnly slot as a TFn — it is what carries both the host type and the decoder's placeholder" ]
+                      (where + ": one refusal, in one sentence, from every entry"))
+
           testCase "a declared transparent union case of the wrong arity is refused as data" (fun _ ->
               // A transparent case is on the wire BARE, so its single field IS the encoding;
               // a two-field case has no unambiguous bare form.

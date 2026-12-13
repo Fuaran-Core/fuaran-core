@@ -10,13 +10,13 @@ open Fuaran.Core.Idl.Emit.Annotations
 /// them.
 module internal FSharpDefaults =
 
-    /// The F# expression a HostOnly field takes on decode — its `TFn` placeholder.
-    /// A host-only field must be a `TFn`, because that is what carries both the
-    /// declared host type and the value to restore; anything else is an IDL defect
-    /// the generator refuses rather than guesses at.
-    let hostOnlyLit (f: IdlField) : Result<string, CodegenError> =
+    /// The `TFn` a HostOnly field is declared at. A host-only field must be a `TFn`, because that is
+    /// what carries both the declared host type and the value to restore; anything else is an IDL
+    /// defect the generator refuses rather than guesses at. Phase 747 (DECISIONS.md D307) — every
+    /// F# and TypeScript entry refuses it here, so the refusal and its sentence are one.
+    let hostOnlyFn (f: IdlField) : Result<ClosureSig, CodegenError> =
         match f.Type with
-        | TFn sg -> Ok sg.Placeholder
+        | TFn sg -> Ok sg
         // Phase 195 — an IDL defect, refused as a value. It was the one refusal in the
         // decode leg that crashed the generator rather than reporting: a HostOnly slot is
         // wire-absent by declaration, so the placeholder is the ONLY thing that can put a
@@ -29,6 +29,10 @@ module internal FSharpDefaults =
                     "declare a HostOnly slot as a TFn — it is what carries both the host type and the decoder's placeholder"
                 )
             )
+
+    /// The F# expression a HostOnly field takes on decode — its `TFn` placeholder ([[hostOnlyFn]]).
+    let hostOnlyLit (f: IdlField) : Result<string, CodegenError> =
+        hostOnlyFn f |> Result.map _.Placeholder
 
     /// An F# FLOAT literal for a declared default. `ToString("R")` alone will not do: a
     /// whole-valued double renders as `0`, which F# reads as an INT literal and which then fails

@@ -160,8 +160,13 @@ module internal TypeScriptDeclarations =
         let disc = tsDiscKey idl.Wire.Discriminator
         let tsType = tsDeclType
 
+        // Phase 747 — a host-only member not typed `TFn` is refused, as every other entry refuses it.
         let memberDecl (f: IdlField) : Result<string, CodegenError> =
-            tsType f.Type
+            (if f.Opt = HostOnly then
+                 hostOnlyFn f |> Result.map ignore
+             else
+                 Ok())
+            |> Result.bind (fun () -> tsType f.Type)
             |> Result.map (fun ty ->
                 match f.Opt with
                 | Optional
