@@ -248,6 +248,15 @@ type internal MemberReading =
     { Spellings: string list
       Presence: PresenceReading }
 
+/// Phase 748 (DECISIONS.md D308) — what a self-recursive union's fold reads: the record instantiations it
+/// enters that hold a value of the union on some path, each by its instance name ([[Decl.instName]]), and
+/// each as the reference it is with the members that hold one, in the order first reached. The fold
+/// walks each in a function of its own, so a recursive record is followed by recursion in the emitted
+/// code and a record many paths reach is emitted once.
+type internal FoldReach =
+    { Holders: Set<string>
+      Records: (IdlType * IdlField list) list }
+
 [<RequireQualifiedAccess>]
 module internal Decl =
 
@@ -1048,28 +1057,30 @@ module internal Decl =
         transparentTag d u
         |> Option.bind (fun ttag -> u.Cases |> List.tryFind (fun c -> c.Tag = ttag))
 
-    /// Whether `t` reaches the union `target` at any depth, through any reached declaration.
+    /// Whether `t` reaches the union `target` at any depth, through any reached declaration. Each
+    /// declaration is read once (Phase 748): a set per path read a diamond once per path.
     let reaches (d: Decl) (target: string) (t: IdlType) : bool =
-        let rec go (seen: Set<string>) (t: IdlType) =
+        let read = System.Collections.Generic.HashSet<string>()
+
+        let rec go (t: IdlType) =
             match t with
             | TUnion(n, args) ->
                 n = target
-                || List.exists (go seen) args
-                || (not (seen.Contains n)
+                || List.exists go args
+                || (read.Add("union " + n)
                     && (tryUnion d n
                         |> Option.exists (fun u ->
-                            u.Cases
-                            |> List.exists (fun c -> c.Fields |> List.exists (fun f -> go (seen.Add n) f.Type)))))
+                            u.Cases |> List.exists (fun c -> c.Fields |> List.exists (fun f -> go f.Type)))))
             | TRecord(n, args) ->
-                List.exists (go seen) args
-                || (not (seen.Contains n)
+                List.exists go args
+                || (read.Add("record " + n)
                     && (tryRecord d n
-                        |> Option.exists (fun r -> r.Fields |> List.exists (fun f -> go (seen.Add n) f.Type))))
+                        |> Option.exists (fun r -> r.Fields |> List.exists (fun f -> go f.Type))))
             | TList i
-            | TMap i -> go seen i
+            | TMap i -> go i
             | _ -> false
 
-        go Set.empty t
+        go t
 
     let private refuse (construct: string) (principle: string) (alternative: string) : Result<'a, CodegenError> =
         Error(CodegenError.UnsupportedConstruct(construct, principle, alternative))
@@ -1213,17 +1224,74 @@ module internal Decl =
         Instantiations.unread Instantiations.folded idl [ t ]
         |> Option.map (fun why -> why, (why = Instantiations.exceeds || why = Instantiations.oversized))
 
-    /// Whether a value of type `t` holds a value of the union `u`'s own instantiation — the
-    /// positions a fold over `u` descends — refusing a recursion the fold cannot follow (at other
-    /// type arguments, through another union, or through a record it would read at infinitely many
-    /// instantiations). `seen` is the records already entered, each by its instance name
-    /// ([[instName]]): a record is read at the instantiation the reference applies (Phase 732), so a
-    /// union held at a record's argument is found where the member naming the parameter holds it.
-    /// A path is followed to its end however many records it passes: whether it has one is asked of
-    /// the declarations first ([[foldGrowth]]). Host-neutral: the F# and TypeScript folds read the
-    /// same analysis.
-    let foldSelfIn (d: Decl) (u: IdlUnion) (seen: Set<string>) (t: IdlType) : Result<bool, CodegenError> =
-        let rec holds (seen: Set<string>) (t: IdlType) : Result<bool, CodegenError> =
+    /// Whether a value of type `t` holds a value of the union `u` where a fold over `u` descends
+    /// (a list, an option, a map, a record), given the record instantiations that hold one.
+    let rec foldHolds (holders: Set<string>) (u: IdlUnion) (t: IdlType) : bool =
+        match t with
+        | TUnion(n, _) -> n = u.Name
+        | TList i
+        | TMap i -> foldHolds holders u i
+        | TRecord _ -> holders.Contains(instName t)
+        | _ -> false
+
+    /// The instantiations `entered` (each with its members and the instantiations they name, in the
+    /// first-entered `order`) that reach one of `direct`, whose own member holds `u`: one pass backwards
+    /// along the names, each instantiation queued once.
+    let private holding
+        (u: IdlUnion)
+        (entered: System.Collections.Generic.Dictionary<string, IdlType * IdlField list * ResizeArray<string>>)
+        (order: ResizeArray<string>)
+        (direct: System.Collections.Generic.HashSet<string>)
+        : FoldReach =
+        let namedBy = System.Collections.Generic.Dictionary<string, ResizeArray<string>>()
+
+        for key in order do
+            let _, _, names = entered[key]
+
+            for n in names do
+                if not (namedBy.ContainsKey n) then
+                    namedBy[n] <- ResizeArray()
+
+                namedBy[n].Add key
+
+        let holders = System.Collections.Generic.HashSet<string>(direct)
+        let queue = System.Collections.Generic.Queue<string>(direct)
+
+        while queue.Count > 0 do
+            match namedBy.TryGetValue(queue.Dequeue()) with
+            | true, namers ->
+                for n in namers do
+                    if holders.Add n then
+                        queue.Enqueue n
+            | _ -> ()
+
+        let holders = Set.ofSeq holders
+
+        { Holders = holders
+          Records =
+            [ for key in order do
+                  if holders.Contains key then
+                      let t, fields, _ = entered[key]
+                      t, fields |> List.filter (fun f -> foldHolds holders u f.Type) ] }
+
+    /// Phase 748 (D308) — what a fold over `u` reads from its cases' member types `roots`
+    /// ([[FoldReach]]), refusing a recursion it cannot follow: at other type arguments, through
+    /// another union, or through a record it would read at infinitely many instantiations, or more, or
+    /// larger, than an enumeration reads (Phase 732). The roots are asked in order, so a refusal names
+    /// the first member that meets one. A record is read at the instantiation the reference applies,
+    /// once however many paths reach it, and whether it holds the union is then asked of the
+    /// instantiations once, backwards from those a member of which holds it: the cost is linear in
+    /// the instantiations and their members, where a set per path cost a reading per path.
+    /// Host-neutral: the F# and TypeScript folds read the same analysis.
+    let foldReach (d: Decl) (u: IdlUnion) (roots: IdlType list) : Result<FoldReach, CodegenError> =
+        let entered =
+            System.Collections.Generic.Dictionary<string, IdlType * IdlField list * ResizeArray<string>>()
+
+        let order = ResizeArray<string>()
+        let direct = System.Collections.Generic.HashSet<string>()
+
+        // The member type `t`: whether it holds the union itself, each record it reaches named into `into`.
+        let rec walk (into: ResizeArray<string>) (t: IdlType) : Result<bool, CodegenError> =
             match t with
             | TUnion(n, args) when n = u.Name ->
                 if args = (u.Params |> List.map TVar) then
@@ -1239,29 +1307,54 @@ module internal Decl =
                     "the fold descends lists, options, maps and records, and a recursion through another union would leave the nested values it holds unvisited"
                     "recurse through a list, an option, a map or a record, or do not request the fold"
             | TList i
-            | TMap i -> holds seen i
-            | TRecord(n, args) when not (seen.Contains(instName t)) ->
-                tryRecord d n
-                |> Option.map (fun r ->
-                    recordFieldsAt r args
-                    |> List.map (fun f -> holds (seen.Add(instName t)) f.Type)
-                    |> sequenceR
-                    |> Result.map (List.exists id))
-                |> Option.defaultValue (Ok false)
+            | TMap i -> walk into i
+            | TRecord(n, args) ->
+                match tryRecord d n with
+                | Some r ->
+                    into.Add(instName t)
+                    enter t (recordFieldsAt r args) |> Result.map (fun () -> false)
+                | None -> Ok false
             | _ -> Ok false
 
-        match foldUnread d.Idl t with
-        | Some(why, true) ->
-            refuse
-                (sprintf "a fold over '%s' through %s" u.Name why)
-                "the fold reads a record at each instantiation on its path, so they must be few enough to read"
-                "recurse at a fixed argument, or do not request the fold"
-        | Some(growth, false) ->
-            refuse
-                (sprintf "a fold over '%s' through %s" u.Name growth)
-                "the fold reads a record at each instantiation on its path, and this one names a new instantiation at every step"
-                "recurse at a fixed argument, or do not request the fold"
-        | None -> holds seen t
+        // An instantiation entered once, its members walked in order up to the first refusal.
+        and enter (t: IdlType) (fields: IdlField list) : Result<unit, CodegenError> =
+            let key = instName t
+
+            if entered.ContainsKey key then
+                Ok()
+            else
+                let names = ResizeArray<string>()
+                entered[key] <- (t, fields, names)
+                order.Add key
+
+                fields
+                |> List.fold
+                    (fun acc f ->
+                        acc
+                        |> Result.bind (fun () ->
+                            walk names f.Type
+                            |> Result.map (fun self ->
+                                if self then
+                                    direct.Add key |> ignore)))
+                    (Ok())
+
+        let read (t: IdlType) : Result<unit, CodegenError> =
+            match foldUnread d.Idl t with
+            | Some(why, true) ->
+                refuse
+                    (sprintf "a fold over '%s' through %s" u.Name why)
+                    "the fold reads a record at each instantiation on its path, so they must be few enough to read"
+                    "recurse at a fixed argument, or do not request the fold"
+            | Some(growth, false) ->
+                refuse
+                    (sprintf "a fold over '%s' through %s" u.Name growth)
+                    "the fold reads a record at each instantiation on its path, and this one names a new instantiation at every step"
+                    "recurse at a fixed argument, or do not request the fold"
+            | None -> walk (ResizeArray()) t |> Result.map ignore
+
+        roots
+        |> List.fold (fun acc t -> acc |> Result.bind (fun () -> read t)) (Ok())
+        |> Result.map (fun () -> holding u entered order direct)
 
     /// Every projected record's declared field types name declarations the module emits — a
     /// type the module does not declare is one no derived member could walk, and would emit

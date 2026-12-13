@@ -18,7 +18,7 @@ module internal TypeScriptDerived =
     // in the TypeScript host. Every derivation is opt-in exactly as on the F# side, and is stated
     // over the SAME analysis rather than a second one: which positions are structural children
     // (`Derive.structural`), which declarations hold a node (`Decl.NodeHolders`),
-    // which fields a fold descends (`Decl.foldSelfIn`), when a defect is a leaf's
+    // which fields a fold descends (`Decl.foldReach`), when a defect is a leaf's
     // (`SlotTraversal.collectsOver`). Phase 524 — the plans and walks are `Derive`'s, one per
     // derivation, and this file prints them. ADMISSIBILITY IS THE F# PATH'S: the requests are run through
     // the F# derivation first and its refusal is this path's refusal, so the two hosts accept and
@@ -540,11 +540,16 @@ module internal TypeScriptDerived =
             let self = u.Name + "$"
             let tag, caseLit = tsCaseOf disc u
 
+            // Phase 748 — the module-level function folding the record instantiation `t`.
+            let recordFolder (t: IdlType) =
+                sprintf "__fold$%s$%s" u.Name (Decl.instName t)
+
             let folder: FoldPrinter =
                 { Self = fun st e -> sprintf "%s.fold(folder, %s, %s)" self st e
                   List = fun e x s b st -> sprintf "%s.reduce((%s, %s) => %s, %s)" e s x b st
                   MapItem = fun e x -> sprintf "%s[%s]" e x
                   Map = fun e x s b st -> sprintf "Object.keys(%s).sort().reduce((%s, %s) => %s, %s)" e s x b st
+                  Record = fun st e t -> sprintf "%s(folder, %s, %s)" (recordFolder t) st e
                   // Phase 722 (D285) — a member holding an inline declaration is its holder.
                   Access = tsMemberAt idl
                   OptionalVar = fun e _ -> e
@@ -562,13 +567,25 @@ module internal TypeScriptDerived =
                             c }
 
             Derive.foldPlan ctx u
-            |> Result.bind (fun recursive ->
-                recursive
-                |> List.map (fun (c, fs) ->
-                    Derive.foldMembers folder ctx u (List.map snd fs) (tsMemberAt idl "v") "state" 0
-                    |> Result.map (sprintf "      case %s: return %s;" (caseLit c)))
-                |> sequenceR)
-            |> Result.map (fun arms ->
+            |> Result.map (fun (recursive, reach) ->
+                let arms =
+                    recursive
+                    |> List.map (fun (c, fs) ->
+                        Derive.foldMembers folder u (List.map snd fs) (tsMemberAt idl "v") "state" 0
+                        |> sprintf "      case %s: return %s;" (caseLit c))
+
+                // Phase 748 — each record instantiation holding the union is folded by its own
+                // function, declared before the union's object and not exported.
+                let records =
+                    reach.Records
+                    |> List.map (fun (t, fs) ->
+                        sprintf
+                            "// Fold `folder` over every `%s` a `%s` holds, in preorder.\n"
+                            u.Name
+                            (Decl.instName t)
+                        + sprintf "const %s = (folder, state, v) =>\n" (recordFolder t)
+                        + sprintf "  %s;\n\n" (Derive.foldMembers folder u fs (tsMemberAt idl "v") "state" 0))
+
                 // Phase 722 (D285) — a presence-keyed union's `v` is the object holding it: the folder
                 // takes the union's own members, and a holder carrying no case folds nothing.
                 let visit =
@@ -585,7 +602,8 @@ module internal TypeScriptDerived =
                 @ [ "    switch (" + tag + ") {" ]
                 @ arms
                 @ [ "      default: return state;"; "    }"; "  }," ]
-                |> String.concat "\n")
+                |> String.concat "\n",
+                String.concat "" records)
 
         let projectionMember (u: IdlUnion) (field: string) =
             let tag, caseLit = tsCaseOf disc u
@@ -620,18 +638,21 @@ module internal TypeScriptDerived =
         |> Result.bind (fun unions ->
             unions
             |> List.map (fun (u, folds, fields) ->
-                ((if folds then [ foldMember u ] else [])
-                 @ (fields |> List.map (projectionMember u)))
-                |> sequenceR
-                |> Result.map (fun members ->
-                    u,
-                    folds,
-                    fields,
-                    (sprintf "// Phase 380 — derived members of `%s`, exported as `%s`.\n" u.Name u.Name
-                     + sprintf "const %s$ = {\n" u.Name
-                     + String.concat "\n\n" members
-                     + "\n};",
-                     [ sprintf "%s$ as %s" u.Name u.Name ])))
+                (if folds then foldMember u |> Result.map Some else Ok None)
+                |> Result.bind (fun fold ->
+                    fields
+                    |> List.map (projectionMember u)
+                    |> sequenceR
+                    |> Result.map (fun projections ->
+                        u,
+                        folds,
+                        fields,
+                        ((fold |> Option.map snd |> Option.defaultValue "")
+                         + sprintf "// Phase 380 — derived members of `%s`, exported as `%s`.\n" u.Name u.Name
+                         + sprintf "const %s$ = {\n" u.Name
+                         + String.concat "\n\n" ((fold |> Option.map fst |> Option.toList) @ projections)
+                         + "\n};",
+                         [ sprintf "%s$ as %s" u.Name u.Name ]))))
             |> sequenceR)
 
     /// Emission 7 — `default<Tag>Spec` / `default<Record>` for every kind and record whose every

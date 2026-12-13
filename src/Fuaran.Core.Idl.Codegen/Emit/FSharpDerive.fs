@@ -767,12 +767,17 @@ module internal FSharpDerive =
     // module named after the union (`Rule.fold`, `Rule.owner`).
     // -----------------------------------------------------------------------
 
-    /// The F# fold over a value: `List.fold` / `Map` folds, the union's own `fold` recursing.
+    /// Phase 748 — the private function folding the record instantiation `t`, in the union's module.
+    let private recordFolder (t: IdlType) : string = "__fold_" + Decl.instName t
+
+    /// The F# fold over a value: `List.fold` / `Map` folds, the union's own `fold` recursing, a
+    /// record folded by its instantiation's function.
     let private folder: FoldPrinter =
         { Self = sprintf "fold folder %s %s"
           List = fun e x s b st -> sprintf "List.fold (fun %s %s -> %s) %s %s" s x b st e
           MapItem = fun _ x -> x
           Map = fun e x s b st -> sprintf "(%s |> Map.toList |> List.fold (fun %s (_, %s) -> %s) %s)" e s x b st
+          Record = fun st e t -> sprintf "%s folder %s %s" (recordFolder t) st e
           Access = fun e f -> e + "." + pascal f.Name
           OptionalVar = fun _ d -> sprintf "__o%d" d
           Optional = fun e d b st -> sprintf "(match %s with Some __o%d -> %s | None -> %s)" e d b st
@@ -786,26 +791,43 @@ module internal FSharpDerive =
         let ut = declT ctx u.Name u.Params
 
         Derive.foldPlan ctx u
-        |> Result.bind (fun recursive ->
-            recursive
-            |> List.map (fun (c, fs) ->
-                let byName = fs |> List.map (fun (i, f) -> f.Name, i) |> Map.ofList
+        |> Result.bind (fun (recursive, reach) ->
+            let arms =
+                recursive
+                |> List.map (fun (c, fs) ->
+                    let byName = fs |> List.map (fun (i, f) -> f.Name, i) |> Map.ofList
 
-                Derive.foldMembers folder ctx u (List.map snd fs) (fun f -> sprintf "__f%d" byName[f.Name]) "state" 0
-                |> Result.map (fun b -> sprintf "        | %s -> %s" (casePattern u c) b))
+                    Derive.foldMembers folder u (List.map snd fs) (fun f -> sprintf "__f%d" byName[f.Name]) "state" 0
+                    |> sprintf "        | %s -> %s" (casePattern u c))
+
+            let wild =
+                if List.length recursive < List.length u.Cases then
+                    [ "        | _ -> state" ]
+                else
+                    []
+
+            // Phase 748 — each record instantiation holding the union is folded by its own function,
+            // its value typed, so a member is read off the record it is declared on.
+            reach.Records
+            |> List.map (fun (t, fs) ->
+                fsTypeIn ctx.Msg t
+                |> Result.map (fun rt ->
+                    sprintf "\n\n    /// Fold `folder` over every `%s` a `%s` holds, in preorder.\n" u.Name rt
+                    + sprintf
+                        "    and private %s (folder: 'S -> %s -> 'S) (state: 'S) (v: %s) : 'S =\n"
+                        (recordFolder t)
+                        ut
+                        rt
+                    + "        "
+                    + Derive.foldMembers folder u fs (folder.Access "v") "state" 0))
             |> sequenceR
-            |> Result.map (fun arms ->
-                let wild =
-                    if List.length recursive < List.length u.Cases then
-                        [ "        | _ -> state" ]
-                    else
-                        []
-
+            |> Result.map (fun records ->
                 sprintf "    /// Fold `folder` over this value and every nested `%s` it holds, in preorder.\n" u.Name
                 + sprintf "    let rec fold (folder: 'S -> %s -> 'S) (state: 'S) (v: %s) : 'S =\n" ut ut
                 + "        let state = folder state v\n\n"
                 + "        match v with\n"
-                + String.concat "\n" (arms @ wild)))
+                + String.concat "\n" (arms @ wild)
+                + String.concat "" records))
 
     let private projectionDecl (ctx: Decl) (u: IdlUnion) (field: string) : Result<string, CodegenError> =
         let fsType = fsTypeIn ctx.Msg

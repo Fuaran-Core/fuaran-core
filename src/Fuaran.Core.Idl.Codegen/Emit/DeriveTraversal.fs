@@ -55,6 +55,9 @@ type internal FoldPrinter =
         MapItem: string -> string -> string
         /// A map at `e`, entry `x`, step state `s`, from the entry value's body, from state `st`.
         Map: string -> string -> string -> string -> string -> string
+        /// Phase 748 — the record instantiation `t` at `e`, folded from state `st` by its own
+        /// function: `Record st e t`.
+        Record: string -> string -> IdlType -> string
         /// A record member read off `e`.
         Access: string -> IdlField -> string
         /// The variable an optional member's present value is read from, at depth `d`.
@@ -242,66 +245,58 @@ module internal Derive =
 
     // ---- a union's fold and projections (emissions 5 and 6) ----
 
-    /// The cases of `u` that hold a value of `u`, with those fields by position; refused for a union
-    /// that does not recurse, which has nothing to fold.
-    let foldPlan (ctx: Decl) (u: IdlUnion) : Result<(IdlUnionCase * (int * IdlField) list) list, CodegenError> =
-        u.Cases
-        |> List.map (fun c ->
-            c.Fields
-            |> List.indexed
-            |> List.map (fun (i, f) -> Decl.foldSelfIn ctx u Set.empty f.Type |> Result.map (fun b -> i, f, b))
-            |> sequenceR
-            |> Result.map (fun fs -> c, fs |> List.filter (fun (_, _, b) -> b) |> List.map (fun (i, f, _) -> i, f)))
-        |> sequenceR
-        |> Result.bind (fun cases ->
-            match cases |> List.filter (fun (_, fs) -> not (List.isEmpty fs)) with
+    /// The cases of `u` that hold a value of `u`, with those fields by position, and what the fold
+    /// reads of the records ([[Decl.foldReach]]); refused for a union that does not recurse, which has
+    /// nothing to fold.
+    let foldPlan
+        (ctx: Decl)
+        (u: IdlUnion)
+        : Result<(IdlUnionCase * (int * IdlField) list) list * FoldReach, CodegenError> =
+        Decl.foldReach ctx u (u.Cases |> List.collect (fun c -> c.Fields |> List.map _.Type))
+        |> Result.bind (fun reach ->
+            let holds (f: IdlField) = Decl.foldHolds reach.Holders u f.Type
+
+            match
+                u.Cases
+                |> List.map (fun c -> c, c.Fields |> List.indexed |> List.filter (snd >> holds))
+                |> List.filter (fun (_, fs) -> not (List.isEmpty fs))
+            with
             | [] ->
                 refuse
                     (sprintf "a fold over '%s', which holds no value of its own type" u.Name)
                     "a fold is derived for a union whose cases contain the union itself"
                     "request the fold over a self-recursive union"
-            | recursive -> Ok recursive)
+            | recursive -> Ok(recursive, reach))
 
     /// The walk folding `u`'s fold over a value of type `t` at `e`, from state `st`, in preorder.
-    let rec fold (p: FoldPrinter) (ctx: Decl) (u: IdlUnion) (t: IdlType) (e: string) (st: string) (d: int) =
+    /// Phase 748 — a record is folded by the function of its instantiation ([[FoldReach]]), which
+    /// walks the members that hold the union at the instantiation the reference applies (Phase 732):
+    /// the walk is never unrolled through a record, so a recursive one is followed to its end.
+    let rec fold (p: FoldPrinter) (u: IdlUnion) (t: IdlType) (e: string) (st: string) (d: int) : string =
         let x = sprintf "__x%d" d
         let s = sprintf "__s%d" d
 
         match t with
-        | TUnion(n, _) when n = u.Name -> Ok(p.Self st e)
-        | TList i -> fold p ctx u i x s (d + 1) |> Result.map (fun b -> p.List e x s b st)
-        | TMap i ->
-            fold p ctx u i (p.MapItem e x) s (d + 1)
-            |> Result.map (fun b -> p.Map e x s b st)
-        // Phase 732 — a record is folded at the instantiation the reference applies, so a member
-        // naming a parameter is walked at its argument.
-        | TRecord(n, args) ->
-            let fs =
-                Decl.tryRecord ctx n
-                |> Option.map (fun r -> Decl.recordFieldsAt r args)
-                |> Option.defaultValue []
-                |> List.filter (fun f -> Decl.foldSelfIn ctx u (Set.singleton (Decl.instName t)) f.Type = Ok true)
+        | TUnion(n, _) when n = u.Name -> p.Self st e
+        | TList i -> p.List e x s (fold p u i x s (d + 1)) st
+        | TMap i -> p.Map e x s (fold p u i (p.MapItem e x) s (d + 1)) st
+        | TRecord _ -> p.Record st e t
+        | _ -> st
 
-            foldMembers p ctx u fs (p.Access e) st (d + 1)
-        | _ -> Ok st
-
-    and private foldMember (p: FoldPrinter) ctx u (f: IdlField) (e: string) (st: string) (d: int) =
+    and private foldMember (p: FoldPrinter) u (f: IdlField) (e: string) (st: string) (d: int) =
         match f.Opt with
-        | Optional ->
-            fold p ctx u f.Type (p.OptionalVar e d) st (d + 1)
-            |> Result.map (fun b -> p.Optional e d b st)
-        | _ -> fold p ctx u f.Type e st d
+        | Optional -> p.Optional e d (fold p u f.Type (p.OptionalVar e d) st (d + 1)) st
+        | _ -> fold p u f.Type e st d
 
     /// The state threaded through several members, left to right.
-    and foldMembers (p: FoldPrinter) ctx u (fs: IdlField list) (access: IdlField -> string) (st: string) (d: int) =
+    and foldMembers (p: FoldPrinter) u (fs: IdlField list) (access: IdlField -> string) (st: string) (d: int) =
         match fs with
-        | [] -> Ok st
-        | [ f ] -> foldMember p ctx u f (access f) st d
+        | [] -> st
+        | [ f ] -> foldMember p u f (access f) st d
         | _ ->
             fs
-            |> List.mapi (fun i f -> foldMember p ctx u f (access f) (p.StepState d i st) (d + 1))
-            |> sequenceR
-            |> Result.map (p.Thread d st)
+            |> List.mapi (fun i f -> foldMember p u f (access f) (p.StepState d i st) (d + 1))
+            |> p.Thread d st
 
     /// The cases of `u` carrying the field `field`, each with its position and declaration, and
     /// whether every case does; refused when none does.
