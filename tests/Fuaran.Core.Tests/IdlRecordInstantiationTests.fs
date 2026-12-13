@@ -395,3 +395,48 @@ let fixture =
                           roundTrips idl text
                           Expect.isOk (Decode.decodeStrictDetailed idl text) "under the strict reading"
                       | Error e -> failtestf "a drawn value does not encode: %s (%A)" e v) ]
+
+// ---------------------------------------------------------------------------
+// Phase 746 — a presence-keyed union is never generic, so its case's fields are read at no
+// instantiation: the strict reading's case pick walks closed types. This pins the reason, the
+// declaration check's refusal (Phase 474), so the walk cannot meet a variable without this failing.
+// ---------------------------------------------------------------------------
+
+/// `boxed` with a presence-keyed union `Pick` declaring `pars`, its case `A` holding `a` at `at`.
+let private withPick (pars: string list) (at: IdlType) : Idl =
+    let pick =
+        { union "Pick" pars [ case "A" [ f "a" at Required ]; case "B" [ f "b" TStr Required ] ] with
+            Discrimination =
+                UnionDiscrimination.ByPresence
+                    [ { Case = "A"
+                        Key = "a"
+                        Synthesised = [] }
+                      { Case = "B"
+                        Key = "b"
+                        Synthesised = [] } ] }
+
+    { boxed with
+        Unions = boxed.Unions @ [ pick ] }
+
+[<Tests>]
+let keyedClosed =
+    testList
+        "Phase 746 — a presence-keyed union declares no parameter"
+        [ testCase
+              "the declaration check refuses a generic presence-keyed union, and an unbound variable in one"
+              (fun _ ->
+                  let at = [ PathSegment.Key "unions"; PathSegment.Index(List.length boxed.Unions) ]
+
+                  Expect.isEmpty (Declare.errors (withPick [] (TRecord("Box", [ TStr ])))) "the closed control"
+
+                  Expect.equal
+                      (Declare.errors (withPick [ "T" ] (TVar "T"))
+                       |> List.map (fun e -> e.At, e.Detail))
+                      [ at @ [ PathSegment.Key "params" ],
+                        "union 'Pick': a presence-keyed union takes no type parameter" ]
+                      "a parameter, refused at it"
+
+                  match Declare.errors (withPick [] (TVar "T")) with
+                  | [ e ] ->
+                      Expect.stringContains e.Detail "type variable 'T' is not a parameter" "an unbound variable"
+                  | other -> failtestf "the declaration check answered %A" other) ]

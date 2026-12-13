@@ -413,3 +413,111 @@ let tests =
                       Expect.equal b a (sprintf "%s: the reloaded vocabulary emits a different TypeScript module" name)
                   | Error e, _
                   | _, Error e -> failtestf "%s: TypeScript codegen refused: %s" name (CodegenError.describe e)) ]
+
+// ---------------------------------------------------------------------------
+// Phase 746 — the strict reading walks the flat envelope's values. The strict-members reading
+// (Phase 550) named the flat envelope's members, so none was refused as undeclared, but never walked
+// their values: an undeclared member inside an envelope member's object passed it, where the nested
+// envelope's twin was refused. A value of the wrong shape was never the gap — the ordinary walk that
+// follows the members check refuses one under both readings.
+// ---------------------------------------------------------------------------
+
+let private flatIdl =
+    { envelopeIdl with
+        Wire =
+            { envelopeIdl.Wire with
+                NodeEnvelope = NodeEnvelopeShape.FlatKind } }
+
+let private kindMembers =
+    "\"label\":\"hello\",\"source\":{\"$type\":\"Literal\",\"text\":\"t\"},\"trim\":{}"
+
+let private flatDoc (envelope: string) =
+    "{\"$type\":\"Element\",\"id\":\"e1\"," + kindMembers + "," + envelope + "}"
+
+let private nestedDoc (envelope: string) =
+    "{\"id\":\"e1\",\"kind\":{\"$type\":\"Element\","
+    + kindMembers
+    + "},"
+    + envelope
+    + "}"
+
+/// The strict reading's refusal of `doc`, after the lenient reading admitted it.
+let private strictOnly (idl: Idl) (doc: string) : DecodeError =
+    Expect.isOk (Decode.decodeDetailed idl doc) "the lenient reading admits the document"
+
+    match Decode.decodeStrictDetailed idl doc with
+    | Error e -> e
+    | Ok v -> failtestf "the strict reading admitted %s as %A" doc v
+
+[<Tests>]
+let strictEnvelope =
+    testList
+        "Phase 746 — the strict reading walks the envelope's values"
+        [ testCase "a declared document reads alike under both readings, flat and nested" (fun _ ->
+              for idl, doc in
+                  [ flatIdl, flatDoc "\"state\":\"Muted\",\"style\":{\"name\":\"s\"}"
+                    envelopeIdl, nestedDoc "\"state\":\"Muted\",\"style\":{\"name\":\"s\"}" ] do
+                  Expect.isEmpty (Declare.errors idl) "the vocabulary is well-formed"
+                  Expect.isOk (Decode.decodeDetailed idl doc) doc
+                  Expect.equal (Decode.decodeStrictDetailed idl doc) (Decode.decodeDetailed idl doc) doc)
+
+          testCase "an undeclared member inside a flat envelope member's object is refused at it" (fun _ ->
+              let e = strictOnly flatIdl (flatDoc "\"style\":{\"extra\":1,\"name\":\"s\"}")
+              Expect.equal e.Code DecodeCode.UndeclaredMember "the member the record does not declare"
+
+              Expect.equal
+                  e.Path
+                  [ PathSegment.Key "style"; PathSegment.Key "extra" ]
+                  "at the member, under the envelope's")
+
+          testCase "and its nested twin is refused alike" (fun _ ->
+              let e = strictOnly envelopeIdl (nestedDoc "\"style\":{\"extra\":1,\"name\":\"s\"}")
+              Expect.equal e.Code DecodeCode.UndeclaredMember "the member the record does not declare"
+
+              Expect.equal
+                  e.Path
+                  [ PathSegment.Key "style"; PathSegment.Key "extra" ]
+                  "at the member, under the envelope's")
+
+          testCase "an undeclared member of the flat object itself was refused already" (fun _ ->
+              let e = strictOnly flatIdl (flatDoc "\"zz\":1")
+              Expect.equal e.Code DecodeCode.UndeclaredMember "the flat object's members check"
+              Expect.equal e.Path [ PathSegment.Key "zz" ] "at the member")
+
+          testCase "an envelope value of the wrong kind is refused by both readings alike" (fun _ ->
+              for idl, doc in [ flatIdl, flatDoc "\"state\":5"; envelopeIdl, nestedDoc "\"state\":5" ] do
+                  match Decode.decodeDetailed idl doc with
+                  | Error e ->
+                      Expect.equal e.Code DecodeCode.WrongKind doc
+                      Expect.equal (Decode.decodeStrictDetailed idl doc) (Error e) "the strict reading adds nothing"
+                  | Ok v -> failtestf "%s read %A" doc v) ]
+
+[<Tests>]
+let codecOnlyNode =
+    testList
+        "Phase 746 — the codec-only F# entry holds no node, so no envelope"
+        [ testCase "a root reaching a node is refused by name, so the envelope's walk is the interpreter's" (fun _ ->
+              let idl =
+                  { flatIdl with
+                      Records =
+                          flatIdl.Records
+                          @ [ { Name = "Holder"
+                                Params = []
+                                Fields = [ f "node" TNode Required ]
+                                Annotations = Annotations.Empty
+                                Inline = false } ] }
+
+              let names =
+                  (idl.Records |> List.map _.Name)
+                  @ (idl.Unions |> List.map _.Name)
+                  @ (idl.Enums |> List.map _.Name)
+
+              let request: Fuaran.Core.Idl.Codegen.Types.CodecOnly =
+                  { Roots = [ "Holder" ]
+                    HostTypes = names |> List.map (fun n -> n, n) |> Map.ofList }
+
+              match Gen.fsharpCodecModule Fuaran.Core.Idl.Codegen.Types.GenSupport.Empty request "M" idl with
+              | Error(CodegenError.UnsupportedConstruct(construct, principle, _)) ->
+                  Expect.equal construct "a codec-only module reaching a node through field 'node'" "the field"
+                  Expect.equal principle "a codec-only module prints no node layer" "the reason, by name"
+              | other -> failtestf "the codec-only entry answered %A" other) ]

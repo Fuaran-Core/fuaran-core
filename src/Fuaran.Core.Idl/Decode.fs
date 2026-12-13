@@ -479,7 +479,11 @@ module Decode =
                     | Some(JObj kfs as kj) -> strictTagged idl kinds [] kj kfs |> under (PathSegment.Key "kind")
                     | _ -> Ok())
             // The flat object holds the tag, the id, the kind's fields and the envelope's at once.
-            | NodeEnvelopeShape.FlatKind -> strictTagged idl kinds ("id" :: WireForm.roster idl [] idl.NodeFields) j fs
+            // Phase 746 — the envelope's values are walked after the kind's, in the order
+            // [[decodeNode]] reads them, as the nested arm's `strictObject` walks them.
+            | NodeEnvelopeShape.FlatKind ->
+                strictTagged idl kinds ("id" :: WireForm.roster idl [] idl.NodeFields) j fs
+                |> Result.bind (fun () -> strictFields idl idl.NodeFields fs)
         | WireForm.List inner, JArr xs ->
             xs
             |> List.indexed
