@@ -407,8 +407,9 @@ let shapeTests =
 
               for line in
                   [ "export type Paging = { pageSize?: number; pageStateKey?: string };"
-                    "export type RowIdentity = { rowKey: unknown } | { rowKeyField: string };"
-                    "export type GridRows = { source: Feed } | { staticRows: StaticTable };"
+                    // Phase 747 — each case declares the other cases' keys absent.
+                    "export type RowIdentity = { rowKeyField?: undefined; rowKey: unknown } | { rowKey?: undefined; rowKeyField: string };"
+                    "export type GridRows = { staticRows?: undefined; source: Feed } | { source?: undefined; staticRows: StaticTable };"
                     """export type Field = ({ $type: "Text" } & TextPayload) | { $type: "Check"; on: boolean; label?: string };"""
                     """export type GridSpec = { $type: "Grid"; columns: Array<string>; caption?: string } & Paging & (RowIdentity | { rowKey?: undefined; rowKeyField?: undefined }) & GridRows;""" ] do
                   Expect.stringContains text line "declared")
@@ -430,8 +431,9 @@ let shapeTests =
                         "const c: GridSpec = { $type: 'Grid', columns: [], pageStateKey: 'p', rowKey: () => undefined, source: { $type: 'Static', value: [] } };"
                         "const f: FormSpec = { $type: 'Form', field: { $type: 'Text', value: 'v', placeholder: 'p' } };"
                         "const size: number | undefined = b.pageSize;"
-                        "if ('staticRows' in b) { const t: StaticTable = b.staticRows; console.log(t.headers.length); }"
-                        "if ('source' in a) { const s: Feed = a.source; console.log(s.$type); }"
+                        // Phase 747 — a case is told apart by its key's presence, the encoder's reading.
+                        "if (b.staticRows !== undefined) { const t: StaticTable = b.staticRows; console.log(t.headers.length); }"
+                        "if (a.source !== undefined) { const s: Feed = a.source; console.log(s.$type); }"
                         "const nodes: Node[] = [{ id: 'a', kind: a }, { id: 'b', kind: b }, { id: 'c', kind: c }, { id: 'f', kind: f }];"
                         "for (const n of nodes) { const r = decodeNode(encodeNode(n)); if (r.ok) { const back: Node = r.value; console.log(back.id, size); } }"
                         // A REQUIRED presence-keyed union with no case is not a value of the holder.
@@ -440,7 +442,13 @@ let shapeTests =
                         // An inline declaration has no key of its own on this host.
                         "// @ts-expect-error"
                         "const keyed: GridSpec = { $type: 'Grid', columns: [], paging: { pageSize: 3 }, source: { $type: 'State', key: 'k' } };"
-                        "console.log(none, keyed);" ]
+                        // Phase 747 — two cases' keys of one union are no value of the holder, of the
+                        // required union and of the optional one: the decoder never answers one.
+                        "// @ts-expect-error"
+                        "const both: GridSpec = { $type: 'Grid', columns: [], source: { $type: 'State', key: 'k' }, staticRows: { headers: [], rows: [] } };"
+                        "// @ts-expect-error"
+                        "const twice: GridSpec = { $type: 'Grid', columns: [], rowKey: () => undefined, rowKeyField: 'id', source: { $type: 'State', key: 'k' } };"
+                        "console.log(none, keyed, both, twice);" ]
                       |> String.concat "\n"
 
                   let files =

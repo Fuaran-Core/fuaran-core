@@ -256,9 +256,17 @@ module internal TypeScriptDeclarations =
                 |> List.map (fun c ->
                     // Phase 722 — a presence-keyed case is its own members: the key tells it apart.
                     // A case holding an inline record is an intersection, parenthesised among the cases.
-                    (if Decl.isKeyed u then
-                         objectType [] c.Fields
-                     else
+                    // Phase 747 (D307) — and it declares every other case's key absent: a value carrying
+                    // two cases' keys is no value of the type, as no document decodes to one.
+                    (match u.Discrimination with
+                     | UnionDiscrimination.ByPresence keyed ->
+                         let others =
+                             keyed
+                             |> List.filter (fun k -> k.Case <> c.Tag)
+                             |> List.map (fun k -> SourceLit.tsKey k.Key + "?: undefined")
+
+                         objectType others c.Fields
+                     | UnionDiscrimination.Tagged ->
                          objectType [ disc + ": " + SourceLit.tsString (u.WireTagOf c.Tag) ] c.Fields)
                     |> Result.map (fun o -> if o.Contains " & " then "(" + o + ")" else o))
                 |> sequenceR
