@@ -128,10 +128,6 @@ module Gen =
                     )
                 ))
 
-    /// A TypeScript value literal for an IDL value under the given wire shape.
-    let internal typescriptValueWith (shape: WireShape) (v: IdlValue) : string =
-        TypeScriptCodec.typescriptValueWith shape v
-
     /// Phase 689 (DECISIONS.md D278) — the per-kind table lookup is emitted by the F# backend only, so the
     /// TypeScript backend refuses a `Derivation.KindTable` request by name rather than export nothing for it.
     let private tsDerives (derivations: Derivation list) : Result<unit, CodegenError> =
@@ -178,10 +174,11 @@ module Gen =
         |> Result.bind Decl.referencesApplied
         |> Result.bind (TypeScriptDerived.typescriptModuleDerived derivations)
 
-    /// A TypeScript value literal for an authored value of a declared type.
+    /// A TypeScript value literal for an authored value of a declared type, in the decoder's shape: the
+    /// one printer of a value on this host, which also prints the literal a decoder restores at a default.
     let typescriptValue (idl: Idl) (t: IdlType) (v: IdlValue) : Result<string, CodegenError> =
         Decl.referencesAppliedIdl idl
-        |> Result.bind (fun () -> TypeScriptDeclarations.typescriptValue idl t v)
+        |> Result.bind (fun () -> TypeScriptCodec.typescriptValue idl t v)
 
     /// The TypeScript type declarations for the named kinds.
     let typescriptDeclarations (idl: Idl) (kindTags: string list) : Result<string, CodegenError> =

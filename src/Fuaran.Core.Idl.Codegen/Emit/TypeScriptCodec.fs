@@ -219,177 +219,6 @@ module internal TypeScriptCodec =
         + (System.Convert.FromBase64String text |> Array.map string |> String.concat ", ")
         + "])"
 
-    /// A TypeScript value literal for an authored `IdlValue` under the vocabulary's DECLARED wire
-    /// shape (Phases 108/109) — unions/nodes become discriminator-tagged objects (matching the
-    /// generated encoder's dispatch), fields keyed by name; a flat vocabulary's node is ONE object.
-    /// `at` is the type the value is read at where it is known, and `memberAt` a member's type
-    /// under its owner's (Phase 656): only a 64-bit integer, bytes and a tuple read it, so a value
-    /// read at no type prints as it always has.
-    let rec private tsValueAt
-        (shape: WireShape)
-        (memberAt: IdlType -> IdlValue -> string -> IdlType option)
-        (at: IdlType option)
-        (v: IdlValue)
-        : string =
-        match at, v with
-        // Phase 656 — a value whose TYPE is known and whose host shape is not its wire shape: a
-        // 64-bit integer is a `bigint`, bytes a `Uint8Array`, a tuple's items each at its component.
-        | Some TInt64, VStr s -> s + "n"
-        | Some TBytes, VStr s -> tsBytesLit s
-        | Some(TTuple cs), VList xs when List.length cs = List.length xs ->
-            "["
-            + (List.map2 (fun c x -> tsValueAt shape memberAt (Some c) x) cs xs
-               |> String.concat ", ")
-            + "]"
-        | _ -> tsValueOf shape memberAt at v
-
-    /// [[tsValueAt]] at a value whose host shape is its wire shape; a union's or a record's members
-    /// are read at their declared types where the owner's is known.
-    and private tsValueOf
-        (shape: WireShape)
-        (memberAt: IdlType -> IdlValue -> string -> IdlType option)
-        (at: IdlType option)
-        (v: IdlValue)
-        : string =
-        let go = tsValueAt shape memberAt None
-        let disc = tsDiscKey shape.Discriminator
-
-        let mem (n: string) (fv: IdlValue) =
-            tsValueAt shape memberAt (at |> Option.bind (fun t -> memberAt t v n)) fv
-
-        match v with
-        | VStr s -> SourceLit.tsString s
-        | VInt i -> string i
-        | VBool b -> if b then "true" else "false"
-        | VFloat f -> invariantFloat f
-        | VEnum s -> SourceLit.tsString s
-        | VUnion(tag, fields) ->
-            "{ "
-            + disc
-            + ": "
-            + SourceLit.tsString tag
-            + (fields
-               |> List.map (fun (n, fv) -> ", " + SourceLit.tsKey n + ": " + mem n fv)
-               |> String.concat "")
-            + " }"
-        | VList xs -> "[" + (xs |> List.map go |> String.concat ", ") + "]"
-        | VRecord fields ->
-            "{ "
-            + (fields
-               |> List.map (fun (n, fv) -> SourceLit.tsKey n + ": " + mem n fv)
-               |> String.concat ", ")
-            + " }"
-        | VMap entries ->
-            "{ "
-            + (entries
-               |> List.map (fun (k, fv) -> SourceLit.tsString k + ": " + go fv)
-               |> String.concat ", ")
-            + " }"
-        | VNode(id, kindTag, fields) ->
-            match shape.NodeEnvelope with
-            | NodeEnvelopeShape.NestedKind ->
-                "{ id: "
-                + SourceLit.tsString id
-                + ", kind: { "
-                + disc
-                + ": "
-                + SourceLit.tsString kindTag
-                + (fields
-                   |> List.map (fun (n, fv) -> ", " + SourceLit.tsKey n + ": " + go fv)
-                   |> String.concat "")
-                + " } }"
-            | NodeEnvelopeShape.FlatKind ->
-                "{ "
-                + disc
-                + ": "
-                + SourceLit.tsString kindTag
-                + ", id: "
-                + SourceLit.tsString id
-                + (fields
-                   |> List.map (fun (n, fv) -> ", " + SourceLit.tsKey n + ": " + go fv)
-                   |> String.concat "")
-                + " }"
-        // fuaran#698 — the envelope sits BESIDE `kind` on the emitted object, which is
-        // where the generated `encodeNode` reads it from (`n.style`, `n.state`, …).
-        // Nothing else changes: the generated TS node encoder has read the envelope
-        // since fuaran#690; only the VALUE emitter could not express one.
-        | VNodeEnv(id, envelope, kindTag, fields) ->
-            match shape.NodeEnvelope with
-            | NodeEnvelopeShape.NestedKind ->
-                "{ id: "
-                + SourceLit.tsString id
-                + (envelope
-                   |> List.map (fun (n, fv) -> ", " + SourceLit.tsKey n + ": " + go fv)
-                   |> String.concat "")
-                + ", kind: { "
-                + disc
-                + ": "
-                + SourceLit.tsString kindTag
-                + (fields
-                   |> List.map (fun (n, fv) -> ", " + SourceLit.tsKey n + ": " + go fv)
-                   |> String.concat "")
-                + " } }"
-            | NodeEnvelopeShape.FlatKind ->
-                "{ "
-                + disc
-                + ": "
-                + SourceLit.tsString kindTag
-                + ", id: "
-                + SourceLit.tsString id
-                + (envelope
-                   |> List.map (fun (n, fv) -> ", " + SourceLit.tsKey n + ": " + go fv)
-                   |> String.concat "")
-                + (fields
-                   |> List.map (fun (n, fv) -> ", " + SourceLit.tsKey n + ": " + go fv)
-                   |> String.concat "")
-                + " }"
-        | VAbsent -> "undefined"
-        // Closure / opaque values carry no data the TS encoder reads — its codec
-        // emits the sentinel regardless, so any placeholder operand serialises right.
-        //
-        // But it must not be `undefined`, which is how [[VAbsent]] says "this field
-        // is NOT on the wire": `tsSpecPieceOf` omits an optional field on exactly that
-        // test, so an OPTIONAL closure/opaque slot silently vanished from the TS
-        // encoding while F# emitted its sentinel. Latent since the TS backend landed
-        // — no fixture and no sampled vector had an optional sentinel field until the
-        // Phase 689 spike added `Tabs.onSelect`, at which point the generative
-        // conformance test failed at vector 6. A stand-in that is PRESENT keeps the
-        // presence test honest without giving the codec anything to read.
-        | VClosure
-        | VOpaque -> "(() => undefined)"
-        // fuaran#676 — a JSON value emits as its canonical literal.
-        | VJson j -> Canonical.write Rendering.CrossHost j
-
-    /// Emit a TypeScript value literal for an authored `IdlValue` under the vocabulary's DECLARED wire
-    /// shape, reading no type (see [[tsValueAt]]): the conformance fixtures' value emitter.
-    let internal typescriptValueWith (shape: WireShape) (v: IdlValue) : string =
-        tsValueAt shape (fun _ _ _ -> None) None v
-
-    /// Phase 656 — a declared literal's VALUE at the type `t` it is declared at: [[typescriptValueWith]]'s
-    /// rendering, read through the vocabulary's declarations wherever a member's type decides its host
-    /// shape (a 64-bit integer, bytes, a tuple). Every value that reaches none of those prints exactly
-    /// as [[typescriptValueWith]] prints it.
-    let internal tsLiteralValue (idl: Idl) (t: IdlType) (v: IdlValue) : string =
-        let memberAt (owner: IdlType) (value: IdlValue) (name: string) : IdlType option =
-            let typeIn (subst: Map<string, IdlType>) (fields: IdlField list) =
-                fields
-                |> List.tryFind (fun f -> f.Name = name)
-                |> Option.map (fun f -> TypeParams.substitute subst f.Type)
-
-            match owner, value with
-            | TRecord(n, args), _ ->
-                CodegenLookup.tryRecord idl n
-                |> Option.bind (fun r ->
-                    typeIn (TypeParams.bindRecord r args |> Option.defaultValue Map.empty) r.Fields)
-            | TUnion(n, args), VUnion(tag, _) ->
-                CodegenLookup.tryUnion idl n
-                |> Option.bind (fun u ->
-                    u.CaseByWireTag tag
-                    |> Option.bind (fun c -> typeIn (TypeParams.bind u args |> Option.defaultValue Map.empty) c.Fields))
-            | _ -> None
-
-        tsValueAt idl.Wire memberAt (Some t) v
-
     /// Phase 524 — the TypeScript ENCODER printer over the one slot traversal ([[SlotTraversal]]):
     /// `enc<Name>` functions writing canonical JSON text.
     let tsEncPrinter: AppliedPrinter =
@@ -527,6 +356,147 @@ module internal TypeScriptCodec =
     let tsIsDefault (idl: Idl) (disc: string) (src: string) (t: IdlType) (d: IdlValue) : Result<string, CodegenError> =
         LiteralTraversal.print (tsPredicatePrinter disc) idl src t d
 
+    /// Phase 252 — a TypeScript value literal for an authored `IdlValue` of type `t`, in the SHAPE the
+    /// generated decoder produces, which is the shape the generated encoder reads: every omit-at-default
+    /// member is PRESENT, filled from its declared default as [[fsharpValue]] fills it; an absent
+    /// optional and a host-only member are absent. Walks the IDL rather than the value, so a value that
+    /// does not fit its declaration is refused (a [[CodegenError]]) rather than emitted, under the
+    /// declared wire shape (discriminator key, node envelope).
+    ///
+    /// Phase 747 (DECISIONS.md D307) — the ONE printer of a value on this host: the scaffold's, the
+    /// literal the decoder restores at an omit-at-default member ([[tsDefaultLit]]) and the literal a
+    /// presence condition compares with. A second printer that read the value alone restored a record
+    /// default as authored, its own defaulted members missing, and the encoder wrote `undefined`.
+    let typescriptValue (idl: Idl) (t: IdlType) (v: IdlValue) : Result<string, CodegenError> =
+        let disc = tsDiscKey idl.Wire.Discriminator
+
+        let mismatchOf (what: string) =
+            CodegenError.UnsupportedConstruct(
+                what,
+                "GP5: the scaffold leg names what it cannot construct rather than emitting a value the encoder mis-writes",
+                "author the value against the vocabulary's declaration (Encode.encode refuses the same value)"
+            )
+
+        // Phase 722 — a member holding an inline declaration has no key: its value's members are the
+        // holder's own, so its literal is spread into the holder's (the empty key marks it).
+        let objectOf (pairs: (string * string) list) =
+            "{ "
+            + (pairs
+               |> List.map (fun (k, e) -> if k = "" then tsSpread e else k + ": " + e)
+               |> String.concat ", ")
+            + " }"
+
+        let keyed (members: (IdlField * string) list) =
+            members
+            |> List.map (fun (f, e) ->
+                match tsInlineOf idl f with
+                | Some _ -> "", e
+                | None -> SourceLit.tsKey f.Name, e)
+
+        // Phase 524 — the TypeScript printer of an authored value ([[ValueTraversal]]).
+        let printer: ValuePrinter =
+            { Mismatch = mismatchOf
+              Leaf =
+                fun walk t v ->
+                    match t, v with
+                    | TStr, VStr s -> Some(Ok(SourceLit.tsString s))
+                    | TInt, VInt i -> Some(Ok(string i))
+                    | TBool, VBool b -> Some(Ok(if b then "true" else "false"))
+                    | TFloat, VFloat f -> Some(Ok(invariantFloat f))
+                    | TFloat, VInt i -> Some(Ok(string i))
+                    // Phase 639 (D251) — the wider data universe, in this host's shapes: a `bigint`, a
+                    // `Uint8Array`, the canonical text, and arrays (a keyed map's entries as pairs).
+                    | TInt64, VStr s when ScalarText.isInt64 s -> Some(Ok(s + "n"))
+                    | TBytes, VStr s when ScalarText.isBytes s -> Some(Ok(tsBytesLit s))
+                    | TDecimal, VStr s when ScalarText.isDecimal s -> Some(Ok(SourceLit.tsString s))
+                    | TTimeOfDay, VStr s when ScalarText.isTimeOfDay s -> Some(Ok(SourceLit.tsString s))
+                    | TDuration, VStr s when ScalarText.isDuration s -> Some(Ok(SourceLit.tsString s))
+                    | TTuple cs, VList xs when List.length cs = List.length xs ->
+                        List.map2 walk.Value cs xs
+                        |> sequenceR
+                        |> Result.map (fun items -> "[" + String.concat ", " items + "]")
+                        |> Some
+                    | TSet e, VList xs ->
+                        xs
+                        |> List.map (walk.Value e)
+                        |> sequenceR
+                        |> Result.map (fun items -> "[" + String.concat ", " items + "]")
+                        |> Some
+                    | TKeyedMap(k, vt), VList pairs ->
+                        pairs
+                        |> List.map (function
+                            | VList [ kv; vv ] -> walk.Value (TTuple [ k; vt ]) (VList [ kv; vv ])
+                            | _ -> Error(mismatchOf "a keyed map entry that is not a [key, value] pair"))
+                        |> sequenceR
+                        |> Result.map (fun items -> "[" + String.concat ", " items + "]")
+                        |> Some
+                    | TMap vt, VMap entries ->
+                        entries
+                        |> List.map (fun (k, ev) -> walk.Value vt ev |> Result.map (fun e -> SourceLit.tsString k, e))
+                        |> sequenceR
+                        |> Result.map objectOf
+                        |> Some
+                    // A hosted slot that declares its wire form takes that type's decoded shape (a
+                    // record's omit-at-default members filled, as for any record); the JSON is read
+                    // through the interpreter's decoder, so a value outside the form is refused.
+                    | THosted { Wire = Some w }, VJson j ->
+                        match Decode.value idl w j with
+                        | Ok wv -> Some(walk.Value w wv)
+                        | Error m ->
+                            Some(Error(mismatchOf (sprintf "a hosted value outside its declared wire form (%s)" m)))
+                    | (TJson | THosted _), VJson j -> Some(Ok(Canonical.write Rendering.CrossHost j))
+                    // The encoder never reads a sentinel slot, but it must not be `undefined`, which is
+                    // how an absent member reads: a PRESENT stand-in keeps an optional one's presence
+                    // test honest without giving the codec anything to read (Phase 689).
+                    | (TClosure | TFn _ | TOpaque), (VClosure | VOpaque) -> Some(Ok "(() => undefined)")
+                    | _ -> None
+              // A case IS its wire string on this host.
+              Enum =
+                fun _ v ->
+                    match v with
+                    | VEnum wire -> Ok(SourceLit.tsString wire)
+                    | _ -> Error(mismatchOf "an enum value that is not a wire string")
+              List = fun items -> "[" + String.concat ", " items + "]"
+              // Every omit-at-default member is PRESENT, filled from its declared default, admitted by
+              // the codec's own test ([[tsIsDefault]], Phase 656); an absent optional and a host-only
+              // member (never on the wire, and `undefined` in the decoder's shape) are absent.
+              Member =
+                fun f mv walk ->
+                    match mv with
+                    | MemberValue.Carries v
+                    | MemberValue.Optional v -> walk v |> Result.map Some
+                    | MemberValue.IdentityDefault v ->
+                        tsIsDefault idl idl.Wire.Discriminator "__probe" f.Type v
+                        |> Result.bind (fun _ -> walk v)
+                        |> Result.map Some
+                    | _ -> Ok None
+              Record = fun _ members -> objectOf (keyed members)
+              // Phase 722 — a presence-keyed case is its own members, with no discriminator.
+              Union =
+                fun u c members ->
+                    if Decl.isKeyed u then
+                        objectOf (keyed members)
+                    else
+                        objectOf ((disc, SourceLit.tsString (u.WireTagOf c.Tag)) :: keyed members)
+              Node =
+                fun id k kindMembers envMembers ->
+                    let tagged = (disc, SourceLit.tsString k.Tag)
+
+                    match idl.Wire.NodeEnvelope with
+                    | NodeEnvelopeShape.NestedKind ->
+                        objectOf (
+                            (("id", SourceLit.tsString id) :: keyed envMembers)
+                            @ [ "kind", objectOf (tagged :: keyed kindMembers) ]
+                        )
+                    | NodeEnvelopeShape.FlatKind ->
+                        objectOf (
+                            (tagged :: ("id", SourceLit.tsString id) :: keyed envMembers)
+                            @ keyed kindMembers
+                        )
+              Unmatched = fun t _ -> mismatchOf (sprintf "a value that does not match IDL type %A" t) }
+
+        ValueTraversal.value printer idl t v
+
     /// Phase 524 — the TypeScript printer of a member WRITTEN under its presence
     /// ([[MemberEncTraversal.encMember]]): a `[key, enc]` pair, or `null` (filtered) where the
     /// member is absent. `src` is the JS expression the value is read from (`s.f` in a spec or
@@ -564,7 +534,9 @@ module internal TypeScriptCodec =
                     guarded (src + " !== undefined && " + src + ".length > 0")
                 | WhenEquals(s, v) ->
                     match fields |> List.tryFind (fun g -> g.Name = s) with
-                    | Some g -> guarded (srcOf s + " === " + tsLiteralValue idl g.Type v)
+                    | Some g ->
+                        typescriptValue idl g.Type v
+                        |> Result.bind (fun lit -> guarded (srcOf s + " === " + lit))
                     | None -> Error(Decl.undeclaredSibling self s)
           // Phase 722 — an inline declaration's member pieces, read off the holder ([[tsMemberAt]]).
           Inline =
@@ -906,21 +878,20 @@ module internal TypeScriptCodec =
                     | _, _, Error x -> Error x
                 | other -> Error(opVocabularySlot backend other) }
 
-    /// The TS literal for an omit-when-default value, in its WIRE representation —
-    /// refilled on decode so the encoder's omit test fires again and the bytes match.
+    /// The TS literal for an omit-when-default value, in the decoder's shape — refilled on decode so
+    /// the encoder's omit test fires again and the bytes match.
     ///
-    /// **Admissibility is [[tsIsDefault]]'s, and the rendering is
-    /// [[typescriptValueWith]]'s** — neither is re-decided here. The first is the correctness
-    /// argument (a default the encoder cannot test for must not be one the decoder restores);
-    /// the second keeps every pre-Phase-124 emission byte-identical, since the value emitter
-    /// already rendered a discriminator-tagged object exactly the way this function used to
-    /// build one by hand, and it already handles the payload-carrying case.
+    /// **Admissibility is [[tsIsDefault]]'s, and the rendering is [[typescriptValue]]'s** — neither is
+    /// re-decided here. The first is the correctness argument (a default the encoder cannot test for
+    /// must not be one the decoder restores). The second is the one printer of a value (Phase 747,
+    /// DECISIONS.md D307): a record default's literal is completed with its members' own defaults, at
+    /// every depth, as the omit test reads them, so the value restored is the value the test holds.
     let tsDefaultLit (idl: Idl) (disc: string) (t: IdlType) (d: IdlValue) : Result<string, CodegenError> =
         tsIsDefault idl disc "__probe" t d
         // fuaran#1080 — an absent repeated slot decodes to the EMPTY ARRAY, never to
         // `undefined` or `null`: the missing-list-field decode class, pinned here
         // rather than left to each host's own reading of an absent key.
-        |> Result.map (fun _ -> tsLiteralValue idl t d)
+        |> Result.bind (fun _ -> typescriptValue idl t d)
 
     /// Phase 723 (DECISIONS.md D190, D288) — the reading of a member declaring an alias or a presence
     /// condition ([[Decl.memberReading]], the one reading the F# decoders print too), over the object

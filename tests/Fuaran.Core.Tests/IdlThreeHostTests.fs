@@ -890,6 +890,60 @@ let threeWay =
                   | other -> failtestf "a member the vocabulary does not declare was refused: %A" other) ]
 
 // ---------------------------------------------------------------------------
+// Phase 747 (DECISIONS.md D307) — a member written at its default is left out of the document, and each
+// host restores it. The draws above rarely land on a default, so every committed vocabulary's draws are
+// run again with each omit-at-default member of the node at its declared default.
+// ---------------------------------------------------------------------------
+
+/// A drawn node with every omit-at-default member of its kind and of its envelope at its default.
+let private atDefaults (idl: Idl) (v: IdlValue) : IdlValue =
+    let reset (decl: IdlField list) (fields: (string * IdlValue) list) =
+        let defaults =
+            decl
+            |> List.choose (fun f ->
+                match f.Opt with
+                | OmitDefault d -> Some(f.Name, d)
+                | _ -> None)
+
+        (fields
+         |> List.map (fun (n, x) ->
+             n,
+             defaults
+             |> List.tryFind (fst >> (=) n)
+             |> Option.map snd
+             |> Option.defaultValue x))
+        @ (defaults |> List.filter (fun (n, _) -> not (List.exists (fst >> (=) n) fields)))
+
+    let kindFields tag =
+        idl.Kinds
+        |> List.tryFind (fun k -> k.Tag = tag)
+        |> Option.map _.Fields
+        |> Option.defaultValue []
+
+    match v with
+    | VNode(id, tag, fields) -> VNode(id, tag, reset (kindFields tag) fields)
+    | VNodeEnv(id, env, tag, fields) -> VNodeEnv(id, reset idl.NodeFields env, tag, reset (kindFields tag) fields)
+    | other -> other
+
+[<Tests>]
+let defaultsRestored =
+    testList
+        "Phase 747 — a member written at its default is restored alike on the three hosts"
+        [ for c in certified @ List.map fst parameterised do
+              testCase (sprintf "%s: every drawn node, at its defaults, agrees by value and by bytes" c.Name) (fun _ ->
+                  let vectors =
+                      vectorsFor c.Idl c.HostedDraw (seedOf c.Name) perVocabulary
+                      |> List.map (atDefaults c.Idl)
+
+                  let findings, compared = differential c vectors
+
+                  if findings = [ noNode ] then
+                      skiptest "node not on PATH — the three-way differential's TypeScript leg cannot run"
+
+                  report c.Name findings
+                  Expect.equal compared (List.length vectors) "every vector was written, read back and compared") ]
+
+// ---------------------------------------------------------------------------
 // The §7 direction: the interpreter reads back what its encoder writes at a float slot.
 // ---------------------------------------------------------------------------
 

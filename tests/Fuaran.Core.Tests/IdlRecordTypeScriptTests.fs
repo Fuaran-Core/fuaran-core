@@ -1083,3 +1083,99 @@ let printerAndRefusalTests =
                       Expect.isOk answer (sprintf "%s: %s emits" name entry)
 
                   Expect.isOk (Gen.typescriptValue idl TStr (VStr "x")) (name + ": typescriptValue prints")) ]
+
+// ---------------------------------------------------------------------------
+// Phase 747 (DECISIONS.md D307) — a record default is restored as the value the encoder's omit test
+// holds. The decoder's literal for an omit-at-default RECORD member was the authored literal, its own
+// defaulted members missing, so a decoded document's member failed the test and the encoder wrote
+// `"count":undefined` (or threw, a level down). The literal is the scaffold printer's, completed.
+// ---------------------------------------------------------------------------
+
+module private RecordDefaults =
+    let private field = HeldByItself.field
+
+    let inner =
+        HeldByItself.record "Inner" [] false [ field "count" TInt (OmitDefault(VInt 3)); field "tag" TStr Optional ]
+
+    /// The shapes the review named — a plain record and a generic one — and one a level down: a record
+    /// default whose own record member's literal leaves out a member with a default.
+    let vocabularies: (string * Idl * IdlType * IdlValue) list =
+        [ "a plain record",
+          HeldByItself.vocabulary [ field "b" (TRecord("Inner", [])) (OmitDefault(VRecord [])) ] [] [ inner ],
+          TRecord("Inner", []),
+          VRecord []
+          "a generic record",
+          HeldByItself.vocabulary
+              [ field "b" (TRecord("Box", [ TInt ])) (OmitDefault(VRecord [ "v", VInt 1 ])) ]
+              []
+              [ HeldByItself.record
+                    "Box"
+                    [ "T" ]
+                    false
+                    [ field "v" (TVar "T") Required
+                      field "n" TInt (OmitDefault(VInt 3))
+                      field "tag" TStr Optional ] ],
+          TRecord("Box", [ TInt ]),
+          VRecord [ "v", VInt 1 ]
+          "a record default holding a record default",
+          HeldByItself.vocabulary
+              [ field "o" (TRecord("Outer", [])) (OmitDefault(VRecord [])) ]
+              []
+              [ inner
+                HeldByItself.record
+                    "Outer"
+                    []
+                    false
+                    [ field "in" (TRecord("Inner", [])) (OmitDefault(VRecord [ "tag", VStr "t" ]))
+                      field "z" TInt (OmitDefault(VInt 0)) ] ],
+          TRecord("Outer", []),
+          VRecord [] ]
+
+[<Tests>]
+let recordDefaultTests =
+    testList
+        "Phase 747 — a record default is restored completed, by the one printer of a value"
+        [ for name, idl, t, literal in RecordDefaults.vocabularies do
+              testCase (sprintf "%s: the decoder restores the printer's literal, completed" name) (fun _ ->
+                  Expect.isEmpty (Declare.errors idl) "the declaration is admitted"
+                  let printed = emitted (Gen.typescriptValue idl t literal)
+                  Expect.isFalse (printed.Contains "{  }") "the printer completes the literal"
+
+                  Expect.stringContains
+                      (emitted (Gen.typescriptModule idl [ "K" ]))
+                      (", " + printed + ") }")
+                      "the decoder's default is the printer's literal")
+
+              testCase
+                  (sprintf
+                      "%s: re-encoding a decoded document is the interpreter's bytes, and never writes undefined"
+                      name)
+                  (fun _ ->
+                      // The document at the default, then the sampler's draws: each written by the
+                      // interpreter, read by the generated codec and written again.
+                      let drawn =
+                          match Sample.trySampleNodes idl [ "K" ] 747 40 with
+                          | Ok vs -> vs |> List.map (Encode.encode idl >> Result.defaultWith failwith)
+                          | Error f -> failtestf "the sampler refused: %A" f
+
+                      let docs = """{"id":"k","kind":{"$type":"K"}}""" :: drawn
+
+                      for doc in docs do
+                          Expect.equal
+                              (Decode.decode idl doc |> Result.bind (Encode.encode idl))
+                              (Ok doc)
+                              "the interpreter's bytes"
+
+                      let harness =
+                          docs
+                          |> List.map (fun d -> "console.log(encodeNode(decodeNode(" + js d + ").value));")
+                          |> String.concat "\n"
+
+                      match IdlDeriveTests.runTsModule (emitted (Gen.typescriptModule idl [ "K" ])) harness with
+                      | None -> skiptest "node not on PATH — the executed TypeScript agreement is skipped"
+                      | Some lines ->
+                          Expect.isFalse
+                              (lines |> List.exists (fun l -> l.Contains "undefined"))
+                              "no document is written with undefined"
+
+                          Expect.equal lines docs "the generated codec re-writes the interpreter's bytes") ]
