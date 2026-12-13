@@ -2520,7 +2520,11 @@ let perParameterTests =
                   1
                   "record 'Opt', field 'v': the omit-at-default value does not fit the field's type at the instantiation Opt<int> and at least 0 more (authored value does not match IDL type TInt)")
 
-          testCase
+          // Sequenced (Phase 732): its two walks are CPU-bound for seconds each, and a wall-clock
+          // limit is not meaningful under the suite's own parallel load. Expecto runs a sequenced
+          // test after every parallel one has finished, one at a time, so the limit measures the walk.
+          testSequenced
+          <| testCase
               "the walk that reads each instantiation stops at the step budget, exactly; what it read whole is judged, the rest in classes"
               (fun _ ->
                   // Chain `j` is `Cj_1..Cj_14<T>`, each naming the next at `list<T>` and at
