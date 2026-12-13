@@ -9,6 +9,8 @@ module Fuaran.Core.Tests.IdlRecordInstantiationTests
 open Expecto
 open Fuaran.Core
 open Fuaran.Core.Idl
+open Fuaran.Core.Idl.Emit
+open Fuaran.Core.Idl.Codegen.Types
 open Fuaran.Core.Tests.IdlRecordParamsTests
 
 /// The three positions substitution did not descend before this phase — a tuple's component, a set's
@@ -440,3 +442,193 @@ let keyedClosed =
                   | [ e ] ->
                       Expect.stringContains e.Detail "type variable 'T' is not a parameter" "an unbound variable"
                   | other -> failtestf "the declaration check answered %A" other) ]
+
+// ---------------------------------------------------------------------------
+// Phase 748 — a fold over a self-recursive union visits every value a record holds, however the
+// record recurses: each record instantiation holding the union is folded by a function of its own,
+// so the recursion is in the emitted code, a member is read off the record its value is, and a
+// record many paths reach is emitted once. Each host is run: the F# module under `dotnet fsi`, the
+// TypeScript module under node.
+// ---------------------------------------------------------------------------
+
+let private tree = TUnion("Tree", [])
+
+/// `Tree` holds itself through `Chain { head: Tree; tail: Chain? }`.
+let private chained: Idl =
+    vocabulary
+        [ kind "K" [ f "tree" tree Required ] ]
+        [ union
+              "Tree"
+              []
+              [ case "Leaf" [ f "n" TInt Required ]
+                case "Node" [ f "chain" (TRecord("Chain", [])) Required ] ] ]
+        [ record "Chain" [] [ f "head" tree Required; f "tail" (TRecord("Chain", [])) Optional ] ]
+
+/// `Tree` holds `Kid { child: Tree }` in a list, and `Other`, declared after it, holds `child` at `int`.
+let private clashing: Idl =
+    vocabulary
+        [ kind "K" [ f "tree" tree Required; f "other" (TRecord("Other", [])) Required ] ]
+        [ union
+              "Tree"
+              []
+              [ case "Leaf" [ f "n" TInt Required ]
+                case "Branch" [ f "kids" (TList(TRecord("Kid", []))) Required ] ] ]
+        [ record "Kid" [] [ f "child" tree Required ]
+          record "Other" [] [ f "child" TInt Required ] ]
+
+/// The diamond of depth `n`: `Rk { a: R(k+1); b: R(k+1) }` for k < n, and `Rn { t: Tree? }`.
+let private diamond (n: int) : Idl =
+    vocabulary
+        [ kind "K" [ f "tree" tree Required ] ]
+        [ union
+              "Tree"
+              []
+              [ case "Leaf" [ f "n" TInt Required ]
+                case "Branch" [ f "r" (TRecord("R0", [])) Required ] ] ]
+        [ for i in 0..n ->
+              if i = n then
+                  record (sprintf "R%d" i) [] [ f "t" tree Optional ]
+              else
+                  let next = TRecord(sprintf "R%d" (i + 1), [])
+                  record (sprintf "R%d" i) [] [ f "a" next Required; f "b" next Required ] ]
+
+/// The fold over `Tree`, emitted by each host.
+let private folds (idl: Idl) : (string * Result<string, CodegenError>) list =
+    [ "F#", Gen.fsharpModuleDerived GenSupport.Empty [ Derivation.Fold "Tree" ] "Probe" idl [ "K" ]
+      "TypeScript", Gen.typescriptModuleDerived [ Derivation.Fold "Tree" ] idl [ "K" ] ]
+
+/// The `count …` lines the F# module answers with `body` appended, under `dotnet fsi`.
+let private runFSharp (idl: Idl) (body: string) : string list =
+    let moduleText = IdlDeriveTests.Projected.emitted (snd (List.head (folds idl)))
+
+    match IdlDeriveTests.Projected.runFsi (IdlDeriveTests.Projected.scriptOf "Probe" moduleText body) with
+    | None -> skiptest "dotnet not on PATH - the generated fold's run is skipped"
+    | Some(code, out, err) ->
+        Expect.equal code 0 (sprintf "the generated F# module compiles and runs: %s" err)
+
+        out.Replace("\r\n", "\n").Split('\n')
+        |> Array.filter (fun l -> l.StartsWith "count ")
+        |> List.ofArray
+
+/// The `count …` lines the TypeScript module answers with `harness` appended, under node.
+let private runTypeScript (idl: Idl) (harness: string) : string list =
+    let moduleText = IdlDeriveTests.Projected.emitted (snd (List.last (folds idl)))
+
+    match IdlDeriveTests.runTsModule moduleText harness with
+    | None -> skiptest "node not on PATH - the generated fold's run is skipped"
+    | Some lines -> lines |> List.filter (fun l -> l.StartsWith "count ")
+
+/// `work`'s answer, or a failed test where it has not answered in `seconds` (a backstop only: what
+/// a test pins is a count).
+let private within (seconds: float) (what: string) (work: unit -> 'a) : 'a =
+    let task = System.Threading.Tasks.Task.Run(fun () -> work ())
+
+    if task.Wait(System.TimeSpan.FromSeconds seconds) then
+        task.Result
+    else
+        failtestf "%s did not answer in %.0f s" what seconds
+
+let private chainFSharp =
+    """
+let rec link (trees: Tree list) : Chain =
+    match trees with
+    | [ t ] -> { Head = t; Tail = None }
+    | t :: rest -> { Head = t; Tail = Some(link rest) }
+    | [] -> failwith "no tree"
+let count (v: Tree) = Tree.fold (fun s _ -> s + 1) 0 v
+let three = Tree.Node(link [ Tree.Leaf 1; Tree.Leaf 2; Tree.Leaf 3 ])
+printfn "count three %d" (count three)
+printfn "count ten %d" (count (Tree.Node(link [ for i in 1..10 -> if i = 5 then three else Tree.Leaf i ])))
+printfn "count long %d" (count (Tree.Node(link [ for i in 1..500 -> Tree.Leaf i ])))
+printfn "count order %s" (Tree.fold (fun acc t -> acc @ [ (match t with Tree.Leaf n -> string n | _ -> "N") ]) [] three |> String.concat ",")
+"""
+
+let private chainTypeScript =
+    """
+const leaf = (n) => ({ $type: 'Leaf', n });
+const link = (ts) => ts.length === 1 ? { head: ts[0] } : { head: ts[0], tail: link(ts.slice(1)) };
+const count = (v) => Tree$.fold((s) => s + 1, 0, v);
+const three = { $type: 'Node', chain: link([leaf(1), leaf(2), leaf(3)]) };
+console.log('count three ' + count(three));
+console.log('count ten ' + count({ $type: 'Node', chain: link([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((i) => i === 5 ? three : leaf(i))) }));
+console.log('count long ' + count({ $type: 'Node', chain: link(Array.from({ length: 500 }, (_, i) => leaf(i + 1))) }));
+console.log('count order ' + Tree$.fold((acc, t) => [...acc, t.$type === 'Leaf' ? String(t.n) : 'N'], [], three).join(','));
+"""
+
+let private clashFSharp =
+    """
+let other: Other = { Child = 7 }
+let v = Tree.Branch [ ({ Child = Tree.Leaf 1 }: Kid); ({ Child = Tree.Branch [ ({ Child = Tree.Leaf 2 }: Kid) ] }: Kid) ]
+printfn "count clash %d" (Tree.fold (fun s _ -> s + 1) 0 v)
+"""
+
+let private clashTypeScript =
+    """
+const v = { $type: 'Branch', kids: [ { child: { $type: 'Leaf', n: 1 } }, { child: { $type: 'Branch', kids: [ { child: { $type: 'Leaf', n: 2 } } ] } } ] };
+console.log('count clash ' + Tree$.fold((s) => s + 1, 0, v));
+"""
+
+/// A value of the depth-`n` diamond whose every `Rk` holds one `R(k+1)` twice, `Rn` a leaf: 2^n leaves.
+let private diamondFSharp (n: int) =
+    [ yield sprintf "let r%d: R%d = { T = Some(Tree.Leaf 1) }" n n
+      for k in n - 1 .. -1 .. 0 do
+          yield sprintf "let r%d: R%d = { A = r%d; B = r%d }" k k (k + 1) (k + 1)
+      yield "printfn \"count values %d\" (Tree.fold (fun s _ -> s + 1) 0 (Tree.Branch r0))" ]
+    |> String.concat "\n"
+
+let private diamondTypeScript (n: int) =
+    sprintf
+        "let r = { t: { $type: 'Leaf', n: 1 } };\nfor (let k = 0; k < %d; k++) r = { a: r, b: r };\nconsole.log('count values ' + Tree$.fold((s) => s + 1, 0, { $type: 'Branch', r }));"
+        n
+
+[<Tests>]
+let recursiveFold =
+    testList
+        "Phase 748 — a fold visits every value a recursive record holds"
+        [ testCase "a chain of records counts every value it holds, on both hosts" (fun _ ->
+              let expected =
+                  [ "count three 4"; "count ten 14"; "count long 501"; "count order N,1,2,3" ]
+
+              Expect.equal (runFSharp chained chainFSharp) expected "F#: the tail is walked to its end"
+              Expect.equal (runTypeScript chained chainTypeScript) expected "TypeScript: the tail is walked to its end")
+
+          testCase "a member is read off the record its value is, where a later record declares its label" (fun _ ->
+              Expect.equal (runFSharp clashing clashFSharp) [ "count clash 4" ] "F#: compiles, and counts every value"
+
+              Expect.equal
+                  (runTypeScript clashing clashTypeScript)
+                  [ "count clash 4" ]
+                  "TypeScript: counts every value")
+
+          testCase "a diamond of records emits one function per record, its text linear in the records" (fun _ ->
+              let emitted =
+                  within 60.0 "the diamonds' folds" (fun () ->
+                      [ for n in [ 20; 30; 40 ] ->
+                            n,
+                            folds (diamond n)
+                            |> List.map (fun (host, r) -> host, IdlDeriveTests.Projected.emitted r) ])
+
+              for host, prefix in [ "F#", "    and private __fold_R"; "TypeScript", "const __fold$Tree$R" ] do
+                  let text (n: int) =
+                      emitted |> List.find (fst >> (=) n) |> snd |> List.find (fst >> (=) host) |> snd
+
+                  for n in [ 20; 30; 40 ] do
+                      Expect.equal
+                          ((text n).Split('\n')
+                           |> Array.filter (fun l -> l.StartsWith prefix)
+                           |> Array.length)
+                          (n + 1)
+                          (sprintf "%s, depth %d: one function per record" host n)
+
+                  Expect.equal
+                      ((text 40).Length - (text 30).Length)
+                      ((text 30).Length - (text 20).Length)
+                      (host + ": ten records more cost the same text, whichever ten"))
+
+          testCase "the emitted fold makes one folder call per value a diamond holds, on both hosts" (fun _ ->
+              Expect.equal
+                  (runFSharp (diamond 10) (diamondFSharp 10))
+                  [ "count values 1025" ]
+                  "F#: 2^10 leaves and the root"
+
+              Expect.equal (runTypeScript (diamond 10) (diamondTypeScript 10)) [ "count values 1025" ] "TypeScript") ]
