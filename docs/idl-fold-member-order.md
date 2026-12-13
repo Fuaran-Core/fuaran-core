@@ -10,9 +10,9 @@ measures it first.
 ## The order today
 
 The fold is preorder: a value, then the values it holds. Among the values one value holds, the order is the
-declaration's. `DeriveTraversal.foldPlan` takes each case's self-holding fields "by position", `fold` walks a
-record's members as `Decl.recordFieldsAt` lists them, and `foldMembers` threads the state through them left to
-right. The TypeScript fold is printed from the same derivation through another `FoldPrinter`, so the two hosts
+declaration's. `DeriveTraversal.foldPlan` takes each case's self-holding fields "by position", each record that
+holds the union is folded by a function of its own, which walks the record's members as `Decl.recordFieldsAt` lists
+them (DECISIONS.md D308, Phase 748), and `foldMembers` threads the state through them left to right. The TypeScript fold is printed from the same derivation through another `FoldPrinter`, so the two hosts
 agree, and move together.
 
 A canonical document holds an object's members by key. So the two orders differ wherever a declaration does not
