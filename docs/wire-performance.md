@@ -154,6 +154,20 @@ n^1.6. Lowering it to 16 would make busy machines red on all three attempts.
 show load is discarded, not counted. That means a reading above 1.25 times the leg's baseline, or two
 consecutive readings more than 1.25 apart. A window where the collector could not be held off is
 discarded too. Discarded windows are retried after a back-off of 2 s, doubling, at most 16 s. A case
-is red only when all three counted attempts are red. After five discarded windows it fails with
-**"machine saturated, no verdict"**. That is never a green, and it is not a timing red either: re-run
-when the machine is quieter.
+is red only when all three counted attempts are red. After twelve discarded windows, 142 s of
+back-off in all, it fails with **"machine saturated, no verdict"**. That is never a green, and it is
+not a timing red either: re-run when the machine is quieter.
+
+**The discard budget** is **12** windows. The operator RAISED it from 5 on 2026-12-13; nothing else
+about the leg moved. Five windows, 30 s of back-off, was too short to find a quiet window on a machine
+shared with other work. The readings behind the ruling, all on one such machine:
+
+- A gate at 100% CPU: all three cases gave up with no verdict. Run alone, each passed, with ratios
+  of 8 to 10.
+- A gate that started at 40–70% CPU: escape and render each discarded 5 of 5 windows and failed.
+  Every ratio they did read was 5.7 to 11.7. Run alone, they passed in 3 to 4 seconds.
+- A green gate at 55–77% CPU: escape discarded 4 windows and counted on the 5th, the last allowed;
+  render discarded 3.
+
+The code under test read linear in every one of those readings. The leg was declining to give a
+verdict, not finding a fault.

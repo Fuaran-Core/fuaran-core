@@ -79,8 +79,11 @@ module private Calibration =
     /// The saturation factor, the compute leg's measured value.
     let k = 1.25
 
-    /// Saturated windows a case may discard before it gives up with no verdict.
-    let maxDiscarded = 5
+    /// Saturated windows a case may discard before it gives up with no verdict: 12, raised from 5 by
+    /// the operator on 2026-12-13 (docs/wire-performance.md, "The clock leg's bound"). With the
+    /// back-off below, a case waits 142 s in all before it gives up; 30 s was too short to find a
+    /// quiet window on a shared machine.
+    let maxDiscarded = 12
 
     /// The back-off before a retry: 2 s, doubling, at most 16 s.
     let backoffMs (discarded: int) : int =
