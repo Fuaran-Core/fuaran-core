@@ -888,6 +888,33 @@ let filedTwiceTests =
                   expectEmits "a type named Set where no wider helper is emitted" (emitAll plain)
                   |> ignore)
 
+          testCase "F#: the codec-only module refuses a type named as an encoder the helpers define" (fun _ ->
+              for name, onlyWider in Fuaran.Core.Idl.Emit.FSharpTypes.helperCodecNames do
+                  let idl =
+                      { baseIdl with
+                          Unions = [ union749 name [] ]
+                          Records =
+                              [ { record749 "Holder" [] with
+                                    Fields = [ f "x" (TUnion(name, [])) Required; f "s" (TSet TInt) Optional ] } ] }
+
+                  let request: CodecOnly =
+                      { Roots = [ "Holder" ]
+                        HostTypes = Map.ofList [ name, "Host." + name; "Holder", "Host.Holder" ] }
+
+                  let refusal =
+                      CodegenError.describe (
+                          expectRefusal name (Gen.fsharpCodecModule GenSupport.Empty request "M" idl)
+                      )
+
+                  Expect.stringContains
+                      refusal
+                      (sprintf
+                          "a vocabulary type named '%s' in the F# module beside the function 'enc%s' the module's %s define"
+                          name
+                          name
+                          (if onlyWider then "wider-data helpers" else "helpers"))
+                      "named")
+
           testCase "F#: a type named as the keyed positions' witness is refused by the derived module alone" (fun _ ->
               let idl =
                   { DeriveIdl.deriveIdl with

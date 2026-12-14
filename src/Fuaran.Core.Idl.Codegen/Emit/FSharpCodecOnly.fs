@@ -439,11 +439,14 @@ let private sMember (name: string) (fs: (string * JVal) list) (w: JVal -> Result
                     let args = declParams decl.Msg name ps
                     sprintf "type %s%s = %s%s" name args request.HostTypes[name] args
 
+                // Phase 749 (D309) — a type named as an encoder the helpers define is refused by name.
                 let encoders =
-                    (decl.Unions |> List.map (unionEncoderOf typedName doc decl))
-                    @ (decl.Records |> List.map (recordEncoderOf decl.Msg idl))
-                    @ (sup.EncodeSplice |> Option.toList |> List.map Ok)
-                    |> sequenceR
+                    FSharpTypes.codecNamedTwice decl (Decl.reachesWider idl)
+                    |> Result.bind (fun () ->
+                        (decl.Unions |> List.map (unionEncoderOf typedName doc decl))
+                        @ (decl.Records |> List.map (recordEncoderOf decl.Msg idl))
+                        @ (sup.EncodeSplice |> Option.toList |> List.map Ok)
+                        |> sequenceR)
 
                 let decoders =
                     (decl.Unions |> List.map (unionDecoderOf doc sup.CaseRefines decl))
