@@ -828,6 +828,22 @@ let private compiled (stem: string) (idl: Idl) (body: string) : string list =
         with _ ->
             ()
 
+let private int64Texts: string list =
+    [ "0x1F"
+      "0b1"
+      "0o7"
+      "+5"
+      " 5"
+      "5 "
+      "1_000"
+      "\u0661\u0662\u0663"
+      "31"
+      "-5" ]
+
+let private int64Doc (s: string) : string =
+    // The texts hold no quote and no backslash, so each is its own JSON string body.
+    sprintf """{"id":"n","kind":{"$type":"K","n":"%s"}}""" s
+
 [<Tests>]
 let compiledModuleTests =
     testList
@@ -854,4 +870,45 @@ let compiledModuleTests =
                           idl
                           "printfn \"%s\" (encodeNode { Id = \"n\"; Kind = NodeKind.K { Cfg = { Act = Act.Idle } } })"
 
-                  Expect.equal lines [ """{"id":"n","kind":{"$type":"K"}}""" ] "the default is left out, by a match") ]
+                  Expect.equal lines [ """{"id":"n","kind":{"$type":"K"}}""" ] "the default is left out, by a match")
+
+          testCase "the int64 reader converts with no format provider (Fable 5 flags one)" (fun _ ->
+              let template =
+                  use s =
+                      typeof<GenSupport>.Assembly.GetManifestResourceStream "Templates/fs-wider-decode.fs.txt"
+
+                  (new System.IO.StreamReader(s)).ReadToEnd()
+
+              Expect.isFalse (template.Contains "Int64.Parse") "no provider-taking parse"
+              Expect.stringContains template "|> Result.map int64" "the conversion is FSharp.Core's int64")
+
+          testCase
+              "an int64 text is refused or read as the interpreter does: hex, binary, octal, +, spaces, _ and non-ASCII digits refused"
+              (fun _ ->
+                  let idl = vocabulary [ kind "K" [ f "n" TInt64 Required ] ]
+
+                  let interpreter (s: string) =
+                      match Decode.decodeDetailed idl (int64Doc s) with
+                      | Ok v -> "ok " + (Encode.encode idl v |> Result.defaultValue "?")
+                      | Error e -> "refused " + Fuaran.Core.DecodeError.codeName e.Code
+
+                  let body =
+                      int64Texts
+                      |> List.map (fun s ->
+                          sprintf
+                              "match decodeNode %s with\n| Ok n -> printfn \"ok %%s\" (encodeNode n)\n| Error e -> printfn \"refused %%s\" (DecodeError.codeName e.Code)"
+                              (SourceLit.fsString (int64Doc s)))
+                      |> String.concat "\n"
+
+                  let generated = compiled "int64-texts" idl body
+
+                  Expect.equal
+                      generated
+                      (int64Texts |> List.map interpreter)
+                      "the compiled module answers each as the interpreter"
+
+                  Expect.equal
+                      (generated |> List.filter (fun l -> l.StartsWith "ok"))
+                      [ """ok {"id":"n","kind":{"$type":"K","n":"31"}}"""
+                        """ok {"id":"n","kind":{"$type":"K","n":"-5"}}""" ]
+                      "only the canonical decimal texts are read") ]
