@@ -374,17 +374,28 @@ check refuses is refused as `UnsupportedConstruct`, naming the check's first fau
 
 **D310.5 — the backends' own refusals.** No public entry can reach these any more, so they go: `Decl.laidOut`,
 `layoutFault`, `layoutFaultConstruct`, `referencesApplied`, `referencesAppliedIdl`, the misapplied-reference
-refusal, the codec-only module's layout arm, and the F\* target's own ask of the check (D293.1).
+refusal, the codec-only module's layout arm, the F\* target's own ask of the check (D293.1), and the hosted-slot
+refusal's arm for a format on a non-string wire, which the check refuses (`Declare.hostedWireErrors`).
 
 Each arm a match needs stays a typed refusal, with a comment beside it saying which match needs it:
 
 - `Decl.undeclaredSibling`, for a sibling lookup's `None`;
 - `FSharpDefaults.hostOnlyFn`'s non-`TFn` arm, for the match over the slot's type;
+- `Decl.caseLayout`'s arm for a transparent case without exactly one field, for the match over the case's fields;
 - the F\* model's arms for an unresolved type parameter, a default omitting a required member, an undeclared record
   or union and an arity mismatch, each for a lookup, a binding or a match over a type.
 
-The F\* model's undeclared-kind refusal is not one of them: it answers the caller's kind selection, which the check
-does not see. Each test that reached an arm through a public entry now pins the check's refusal of the same shape.
+Three refusals stay because a checked vocabulary reaches them:
+
+- the F\* model's undeclared-kind refusal, which answers the caller's kind selection, and the check does not see that
+  selection;
+- the hosted-slot refusal of a wire form, because the check admits a tuple, a set, a keyed map or a wider scalar
+  as a hosted slot's wire form, and no backend reads one;
+- `transparentArity`, because the check admits a transparent declaration naming no case of its union.
+
+The TypeScript module's line-ending normalisation stays for its templates. The check refuses the module's one
+authored prose input carrying a line break, a deprecation message. Each test that reached a removed arm through a
+public entry now pins the check's refusal of the same shape.
 
 **D310.6 — the check runs once a vocabulary value (amends D303.1).** A vocabulary derived from a checked one is a
 new value, and it is checked where it is derived, in `contractTypes` and in `applyDelta`. Each derivation costs one

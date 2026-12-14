@@ -1059,6 +1059,8 @@ module internal Decl =
         | Some ttag when ttag = c.Tag ->
             match c.Fields with
             | [ f ] -> CaseLayout.Bare(Ok f)
+            // Phase 877 — no public entry reaches this: the declaration check refuses a transparent case
+            // without exactly one field. The match over the case's fields needs the arm.
             | _ -> CaseLayout.Bare(Error(transparentArity u.Name c.Tag))
         | _ -> CaseLayout.Tagged
 

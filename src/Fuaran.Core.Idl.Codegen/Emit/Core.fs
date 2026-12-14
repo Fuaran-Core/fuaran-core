@@ -266,10 +266,11 @@ module internal Core =
         )
 
     /// Phase 252 — the typed refusal for a hosted slot whose declared wire form no
-    /// backend can read without the host codec (another erased slot, a node, a type
-    /// variable), or whose format is not one [[HostedFormat]] knows or sits on a
-    /// non-string wire. `None` ⇒ the declaration is well-formed. The per-slot face of
-    /// [[Declare.hostedWireErrors]]; a backend that would emit the slot asks it first.
+    /// backend can read without the host codec. `None` ⇒ the backends read the slot. The
+    /// declaration check refuses an erased wire form (another erased slot, a node, a type
+    /// variable) and a format on a non-string wire; this refuses, too, the wire forms the
+    /// check admits and no backend reads through a hosted slot (a tuple, a set, a keyed map
+    /// or a wider scalar). A backend that would emit the slot asks it first.
     let hostedWireRefusal (backend: string) (h: HostedCodec) : CodegenError option =
         let rec unreadable (t: IdlType) =
             match t with
@@ -293,10 +294,10 @@ module internal Core =
                 )
             )
 
-        match h.Wire, h.Format with
-        | Some w, _ when unreadable w -> refuse (sprintf "declaring the wire form %A" w)
-        | w, Some f when w <> Some TStr ->
-            refuse (sprintf "declaring the format '%s' on a non-string wire" (HostedFormat.name f))
+        // Phase 877 — a format on a wire other than a string is the declaration check's refusal
+        // (`Declare.hostedWireErrors`), which no entry is handed, so this asks only the wire form.
+        match h.Wire with
+        | Some w when unreadable w -> refuse (sprintf "declaring the wire form %A" w)
         | _ -> None
 
     /// `one of 'a', 'b'` — what an `UnknownTag` refusal says the position expected, spelled as
