@@ -133,27 +133,31 @@ let private idl = DeriveIdl.deriveIdl
 let private tags = idl.Kinds |> List.map _.Tag
 
 let private modelled (v: Idl) =
-    FStarTarget.partition v |> List.filter _.Refusal.IsNone |> List.map _.Tag
+    FStarTarget.partition (checkedOf v)
+    |> List.filter _.Refusal.IsNone
+    |> List.map _.Tag
 
 /// Every target the stamp heads, emitted fresh over one vocabulary.
 let private emissions (v: Idl) (moduleName: string) : (string * string) list =
     let ts = v.Kinds |> List.map _.Tag
 
-    [ "F# module", Gen.fsharpModule moduleName v ts |> ok "F# module"
+    [ "F# module", Gen.fsharpModule moduleName (checkedOf v) ts |> ok "F# module"
       "F# derived module",
-      Gen.fsharpModuleDerived GenSupport.Empty DeriveIdl.derivations moduleName v ts
+      Gen.fsharpModuleDerived GenSupport.Empty DeriveIdl.derivations moduleName (checkedOf v) ts
       |> ok "F# derived module"
-      "TypeScript module", Gen.typescriptModule v ts |> ok "TypeScript module"
+      "TypeScript module", Gen.typescriptModule (checkedOf v) ts |> ok "TypeScript module"
       "TypeScript derived module",
-      Gen.typescriptModuleDerived [ Derivation.StructuralAccess ] v ts
+      Gen.typescriptModuleDerived [ Derivation.StructuralAccess ] (checkedOf v) ts
       |> ok "TypeScript derived module"
-      "TypeScript declarations", Gen.typescriptDeclarations v ts |> ok "TypeScript declarations"
+      "TypeScript declarations", Gen.typescriptDeclarations (checkedOf v) ts |> ok "TypeScript declarations"
       "TypeScript derived declarations",
-      Gen.typescriptDeclarationsDerived [ Derivation.StructuralAccess ] v ts
+      Gen.typescriptDeclarationsDerived [ Derivation.StructuralAccess ] (checkedOf v) ts
       |> ok "TypeScript derived declarations"
-      "F* model", FStarTarget.vocabularyModule moduleName v (modelled v) |> ok "F* model"
+      "F* model",
+      FStarTarget.vocabularyModule moduleName (checkedOf v) (modelled v)
+      |> ok "F* model"
       "F* proofs",
-      FStarTarget.proofsModule (moduleName + "Proofs") moduleName v (modelled v)
+      FStarTarget.proofsModule (moduleName + "Proofs") moduleName (checkedOf v) (modelled v)
       |> ok "F* proofs" ]
 
 [<Tests>]

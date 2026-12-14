@@ -668,10 +668,10 @@ let tests =
 
                     holds (
                         Corpus.refusalLaws
-                            (fun (_: Idl) -> parse text)
+                            (fun (_: CheckedIdl) -> parse text)
                             (Artifact.ofJsonDetailed >> Result.mapError List.head)
 
-                            (fun _ -> MiniIdl.miniIdl)
+                            (fun _ -> checkedOf MiniIdl.miniIdl)
                             0
                             1
                     )

@@ -311,7 +311,7 @@ let generate () : Result<string, CodegenError> =
         GenSupport.Empty
         [ Derivation.SpecDecoders ]
         moduleName
-        layout
+        (checkedOf layout)
         (layout.Kinds |> List.map _.Tag)
 
 // ---------------------------------------------------------------------------
@@ -420,7 +420,12 @@ let derivedGeneratedFile = "tests/Fuaran.Core.Tests/LayoutDerivedGenerated.fs"
 
 /// The module text the generator emits for `derived`, with `derivations` requested.
 let generateDerived () : Result<string, CodegenError> =
-    Gen.fsharpModuleDerived GenSupport.Empty derivations derivedModuleName derived (derived.Kinds |> List.map _.Tag)
+    Gen.fsharpModuleDerived
+        GenSupport.Empty
+        derivations
+        derivedModuleName
+        (checkedOf derived)
+        (derived.Kinds |> List.map _.Tag)
 
 // ---------------------------------------------------------------------------
 // Phase 722 (DECISIONS.md D285) — the CODEC-ONLY module over inline declarations. Its roots are the
@@ -447,4 +452,4 @@ let codecGeneratedFile = "tests/Fuaran.Core.Tests/LayoutCodecGenerated.fs"
 
 /// The codec-only module text the generator emits for `codecRequest`.
 let generateCodec () : Result<string, CodegenError> =
-    Gen.fsharpCodecModule GenSupport.Empty codecRequest codecModuleName derived
+    Gen.fsharpCodecModule GenSupport.Empty codecRequest codecModuleName (checkedOf derived)

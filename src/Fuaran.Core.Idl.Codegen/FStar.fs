@@ -53,7 +53,8 @@ open Fuaran.Core.Idl.Codegen.Types
 
 /// The F* proof-model backend. `Gen` emits source a consumer compiles and ships; this
 /// emits source a PROVER checks, which is why it is a module of its own rather than a
-/// fourth function beside the three in `Gen`.
+/// fourth function beside the three in `Gen`. Phase 877 (DECISIONS.md D310) — like `Gen`'s, every entry
+/// takes a [[CheckedIdl]], the vocabulary the declaration check admitted, and none takes an `Idl`.
 [<RequireQualifiedAccess>]
 module FStarTarget =
 
@@ -62,14 +63,15 @@ module FStarTarget =
     /// node envelope is unmodellable has no expressible kind at all and says so on each.
     /// Each verdict is the model of that kind ALONE (Phase 525: a projection of the one
     /// resolution per selection, where it used to be the target's own walk per kind).
-    let partition (idl: Idl) : KindVerdict list = FStarModel.partition idl
+    let partition (vocabulary: CheckedIdl) : KindVerdict list = FStarModel.partition vocabulary.Idl
 
     /// Why a kind the target CAN express is nonetheless outside the proof vocabulary — the
     /// declared types it would add beyond the node envelope's own closure. Empty when it is
     /// inside it (or cannot be expressed at all, which `partition` already answers).
     /// [[proofKinds]] filters on this answer being empty, so the set difference lives in one
     /// place (Phase 348).
-    let beyondEnvelope (idl: Idl) (tag: string) : string list = FStarModel.beyondEnvelope idl tag
+    let beyondEnvelope (vocabulary: CheckedIdl) (tag: string) : string list =
+        FStarModel.beyondEnvelope vocabulary.Idl tag
 
     /// The kinds the PROOF VOCABULARY covers: every kind the target can express **that
     /// introduces no declared type beyond the node envelope's own closure**, in the
@@ -91,7 +93,7 @@ module FStarTarget =
     /// see the `vocabulary-generated-model` row of Fuaran.Core's `proofs.json`.
     ///
     /// A kind is in exactly when it is expressible and [[beyondEnvelope]] answers it empty.
-    let proofKinds (idl: Idl) : string list = FStarModel.proofKinds idl
+    let proofKinds (vocabulary: CheckedIdl) : string list = FStarModel.proofKinds vocabulary.Idl
 
     /// RE-PURPOSED by Phase 182, not retired: it was the count at which the round trip was split
     /// one lemma per presence PATTERN, and it is now the count at which the LINEAR per-member
@@ -110,16 +112,20 @@ module FStarTarget =
     let vocabularyModuleFrom
         (provenance: Provenance)
         (moduleName: string)
-        (idl: Idl)
+        (vocabulary: CheckedIdl)
         (kindTags: string list)
         : Result<string, CodegenError> =
-        FStarVocabulary.vocabularyModuleFrom provenance moduleName idl kindTags
+        FStarVocabulary.vocabularyModuleFrom provenance moduleName vocabulary.Idl kindTags
 
     /// The whole model module under the generator's own provenance — the entry point a caller
     /// with no named source uses. `vocabularyModuleFrom` is the one this repository calls,
     /// because its source is named (fuaran-core Phase 173).
-    let vocabularyModule (moduleName: string) (idl: Idl) (kindTags: string list) : Result<string, CodegenError> =
-        FStarVocabulary.vocabularyModule moduleName idl kindTags
+    let vocabularyModule
+        (moduleName: string)
+        (vocabulary: CheckedIdl)
+        (kindTags: string list)
+        : Result<string, CodegenError> =
+        FStarVocabulary.vocabularyModule moduleName vocabulary.Idl kindTags
 
     /// The theorems over a generated model — same IDL, same kind selection, or the two files
     /// are about different vocabularies — with the header naming where the model came from.
@@ -127,10 +133,10 @@ module FStarTarget =
         (provenance: Provenance)
         (moduleName: string)
         (modelName: string)
-        (idl: Idl)
+        (vocabulary: CheckedIdl)
         (kindTags: string list)
         : Result<string, CodegenError> =
-        FStarProofs.proofsModuleFrom provenance moduleName modelName idl kindTags
+        FStarProofs.proofsModuleFrom provenance moduleName modelName vocabulary.Idl kindTags
 
     /// The theorems over a generated model under the generator's own provenance — the entry
     /// point a caller with no named source uses. `proofsModuleFrom` is the one this repository
@@ -138,10 +144,10 @@ module FStarTarget =
     let proofsModule
         (moduleName: string)
         (modelName: string)
-        (idl: Idl)
+        (vocabulary: CheckedIdl)
         (kindTags: string list)
         : Result<string, CodegenError> =
-        FStarProofs.proofsModule moduleName modelName idl kindTags
+        FStarProofs.proofsModule moduleName modelName vocabulary.Idl kindTags
 
     /// The interpreter's vectors as NORMALISER facts over generated models (Phase 303): one
     /// top-level `<prefix>_vectors_agree` per model, asserting for every vector that the model's
@@ -183,8 +189,13 @@ module FStarTarget =
     /// they generate is a theorem about a call's arguments and about its answer. Every declared
     /// type and the node envelope are kept, so a type means what it means in `idl`. An argument's
     /// bound is not modelled: it stays in the contract. A contract the vocabulary does not declare
-    /// is refused, and so is a kind name that is already a declared name.
-    let contractTypes (idl: Idl) (contract: string) : Result<Idl * string list, CodegenError> =
+    /// is refused, and so is a kind name that is already a declared name. Phase 877 (DECISIONS.md D310) —
+    /// the derived vocabulary is a new value, so it is checked here, where it is derived, and answered as
+    /// the check's [[CheckedIdl]]; one the check refuses is refused in this entry's one error, naming the
+    /// check's first fault in the check's words.
+    let contractTypes (vocabulary: CheckedIdl) (contract: string) : Result<CheckedIdl * string list, CodegenError> =
+        let idl = vocabulary.Idl
+
         let refuse (construct: string) (why: string) (alternative: string) =
             Error(CodegenError.UnsupportedConstruct(construct, why, alternative))
 
@@ -245,9 +256,16 @@ module FStarTarget =
                     "the name is already a declared name of the vocabulary, or two methods give it"
                     "rename the method or the declaration"
             | None ->
-                Ok(
-                    { idl with
-                        Kinds = idl.Kinds @ kinds
-                        Contracts = [] },
-                    tags
-                )
+                match
+                    Declare.check
+                        { idl with
+                            Kinds = idl.Kinds @ kinds
+                            Contracts = [] }
+                with
+                | Ok derived -> Ok(derived, tags)
+                | Error faults ->
+                    refuse
+                        (sprintf "the kinds of contract `%s`" contract)
+                        ("the declaration check refuses the vocabulary they make: "
+                         + VocabularyFault.describe (List.head faults))
+                        "correct the contract's declaration"

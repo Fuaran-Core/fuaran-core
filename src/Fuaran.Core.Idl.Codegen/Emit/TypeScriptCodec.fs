@@ -539,6 +539,8 @@ module internal TypeScriptCodec =
                     | Some g ->
                         typescriptValue idl g.Type v
                         |> Result.bind (fun lit -> guarded (srcOf s + " === " + lit))
+                    // No public entry reaches this arm (Phase 877: the check refuses the condition); the sibling
+                    // lookup answers an option, so the match needs it.
                     | None -> Error(Decl.undeclaredSibling self s)
           // Phase 722 — an inline declaration's member pieces, read off the holder ([[tsMemberAt]]).
           Inline =

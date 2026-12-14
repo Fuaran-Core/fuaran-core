@@ -73,7 +73,7 @@ let private roundTrip (idl: Idl) =
 /// backend gained a refusal channel), so every call site unwraps. A refusal HERE is a codegen
 /// defect rather than an expectation: the vocabularies below declare nothing unrenderable.
 let private emitTsModule (idl: Idl) (tags: string list) : string =
-    match Gen.typescriptModule idl tags with
+    match Gen.typescriptModule (checkedOf idl) tags with
     | Ok src -> src
     | Error e -> failwithf "TypeScript codegen rejected the vocabulary: %A" e
 
@@ -283,14 +283,14 @@ let tests =
 
               // Phase 195 — the schema leg's channel carries its refusal now.
               let schema =
-                  match Gen.jsonSchema idl with
+                  match Gen.jsonSchema (checkedOf idl) with
                   | Ok s -> s
                   | Error e -> failtestf "the schema leg refused the vocabulary: %A" e
 
               Expect.isTrue (schema.Contains "\"tag\"") "the schema's const key is the declared discriminator"
               Expect.isFalse (schema.Contains "$type") "no $type appears in a shaped schema"
 
-              match Gen.fsharpModule "Shaped.Test" idl [ "Note" ] with
+              match Gen.fsharpModule "Shaped.Test" (checkedOf idl) [ "Note" ] with
               | Error e -> failtestf "fsharp emitter: %A" e
               | Ok src ->
                   Expect.isTrue (src.Contains "typedTag") "the F# module carries the declared-key helper"

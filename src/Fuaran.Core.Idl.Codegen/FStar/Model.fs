@@ -226,6 +226,8 @@ module internal FStarModel =
             |> Result.map (fun ss -> SRecord(n, ss))
         | TList inner -> slotOf where inner |> Result.map SList
         | TMap vt -> slotOf where vt |> Result.map SMap
+        // The declaration check refuses a variable nothing binds, and no public entry reaches this with
+        // one (Phase 877); the match over the type needs the arm.
         | TVar v -> unmodellable (sprintf "an unresolved type parameter '%s" v) where
         | TUnion(n, args) ->
             args
@@ -686,6 +688,8 @@ module internal FStarModel =
                     | _, MemberValue.Optional av ->
                         defaultLit idl where m.Type av |> Result.map (fun e -> "(Some " + e + ")")
                     | _, MemberValue.Carries av -> defaultLit idl where m.Type av |> Result.map (fun e -> "(" + e + ")")
+                    // The declaration check refuses a default omitting a required member, and no public
+                    // entry reaches this with one (Phase 877); the match over the member's value needs it.
                     | _, MemberValue.Refused _
                     | _, MemberValue.Placeholder
                     | _, MemberValue.Parameter ->
@@ -1214,14 +1218,16 @@ module internal FStarModel =
             match t with
             | TRecord(n, args) ->
                 match CodegenLookup.tryRecord idl n with
+                // Unreachable from a public entry: the check refuses an undeclared name (Phase 877).
                 | None -> unmodellable ("an undeclared record '" + n + "'") ("record " + n)
                 // Phase 722 — an inline record's members sit on its holder's object, where
                 // [[fieldMembers]] lays them out: it declares nothing of its own.
                 | Some r when r.Inline -> Ok()
                 // Phase 732 — one declaration per instantiation, its members at the reference's
                 // arguments, exactly as a union's cases are.
-                // [[model]] has already refused a reference no binding can be made for, in every
-                // backend's sentence; the arm below keeps this function total over an unchecked value.
+                // The declaration check refuses a reference no binding can be made for, and no public
+                // entry reaches this with one (Phase 877); the binding answers an option, so the match
+                // needs the arm.
                 | Some r ->
                     match TypeParams.bindRecord r args, slotOf ("record " + n) t with
                     | None, _ -> unmodellable ("a record arity mismatch on '" + n + "'") ("record " + n)
@@ -1235,6 +1241,7 @@ module internal FStarModel =
                             |> Result.map (fun () -> recordMap[key] <- constructors key "Mk" found))
             | TUnion(n, args) ->
                 match CodegenLookup.tryUnion idl n with
+                // Unreachable from a public entry: the check refuses an undeclared name (Phase 877).
                 | None -> unmodellable ("an undeclared union '" + n + "'") ("union " + n)
                 // Phase 722 — a presence-keyed union has no tag and no object of its own, so it
                 // declares no type: its cases are laid out on each holder ([[fieldVariants]]). What
@@ -1255,8 +1262,8 @@ module internal FStarModel =
 
                     Ok()
                 | Some u ->
-                    // As for a record above: [[model]] has refused a misapplied reference already, and
-                    // this arm keeps the function total over an unchecked value.
+                    // As for a record above: unreachable from a public entry (Phase 877); the binding
+                    // answers an option, so the match needs the arm.
                     match TypeParams.bind u args, slotOf ("union " + n) t with
                     | None, _ -> unmodellable ("a union arity mismatch on '" + n + "'") ("union " + n)
                     | _, Error e -> Error e
@@ -1559,27 +1566,15 @@ module internal FStarModel =
                       DeclaredWire = everyMember |> Seq.exists (fun m -> declaredWire m.Type) }
 
 
-    /// [[modelOf]] behind the one question every backend asks of a record reference (Phase 732,
-    /// [[Decl.referencesAppliedIdl]]): a reference no binding can be made for has no instantiation to
-    /// model, and is refused in the other backends' sentence. Since Phase 723 (D290, D291) a member's
-    /// aliases, an enum case's aliases and the four presence conditions are modelled, and the few
-    /// shapes the model's type cannot state are refused where they are met, by name.
+    /// [[modelOf]], the model of a selection. Since Phase 723 (D290, D291) a member's aliases, an enum
+    /// case's aliases and the four presence conditions are modelled, and the few shapes the model's type
+    /// cannot state are refused where they are met, by name.
     ///
-    /// Phase 723 (D293) — the target is handed an `Idl` value, not a declaration that was checked, and
-    /// a vocabulary the declaration check refuses has no document that reads canonically: a model of
-    /// it states a round trip nobody has checked. So the target asks the check WHOLE before it models
-    /// anything ([[Declare.errors]]), and refuses such a vocabulary naming the check's first fault.
-    let model (idl: Idl) (kindTags: string list) : Result<Model, CodegenError> =
-        Decl.referencesAppliedIdl idl
-        |> Result.bind (fun () ->
-            match Declare.errors idl with
-            | fault :: _ ->
-                unmodellable
-                    ("a vocabulary the declaration check refuses ("
-                     + VocabularyFault.describe fault
-                     + ")")
-                    "the vocabulary"
-            | [] -> modelOf idl kindTags)
+    /// Phase 877 (DECISIONS.md D310) — every public entry of the target takes a `CheckedIdl`, so the
+    /// vocabulary reaching this has been admitted by the declaration check once, by its caller. The
+    /// target no longer asks the check itself (D293.1 asked it once a kind), nor the reference rule,
+    /// which the check holds (a reference applied to another number of arguments than it declares).
+    let model (idl: Idl) (kindTags: string list) : Result<Model, CodegenError> = modelOf idl kindTags
 
     // -----------------------------------------------------------------------
     // 6. The expressibility partition — which of a vocabulary's kinds the target can

@@ -42,10 +42,10 @@ let provesLines =
 /// types. The fixture's own two kinds are left out: they exist for the membership law, and no method
 /// of `orders` takes a tree.
 let contractVocabulary: Idl =
-    match FStarTarget.contractTypes ContractsIdl.idl "orders" with
+    match FStarTarget.contractTypes (checkedOf ContractsIdl.idl) "orders" with
     | Ok(vocabulary, kinds) ->
-        { vocabulary with
-            Kinds = vocabulary.Kinds |> List.filter (fun k -> List.contains k.Tag kinds) }
+        { vocabulary.Idl with
+            Kinds = vocabulary.Idl.Kinds |> List.filter (fun k -> List.contains k.Tag kinds) }
     | Error e -> failwithf "the contract fixture has no F* vocabulary: %s" (CodegenError.describe e)
 
 /// The certification set the F* backend is proved over, in the order the F# and TypeScript
@@ -217,7 +217,9 @@ let proofsPath (g: Generated) =
 /// there is nothing for a cost control to control. The rule itself is unchanged, because it is
 /// the adopter's (`fuaran#1754`) instrument at the scale it was measured at.
 let selection (idl: Idl) : string list =
-    FStarTarget.partition idl |> List.filter _.Refusal.IsNone |> List.map _.Tag
+    FStarTarget.partition (checkedOf idl)
+    |> List.filter _.Refusal.IsNone
+    |> List.map _.Tag
 
 /// Both generated files for one vocabulary, from one walk: the model and the theorems over it.
 /// Phase 150 committed only the model, because the theorems did not discharge at the UI
@@ -226,8 +228,8 @@ let selection (idl: Idl) : string list =
 let pair (g: Generated) : (string * Result<string, CodegenError>) list =
     let kinds = selection g.Idl
 
-    [ modelPath g, FStarTarget.vocabularyModuleFrom g.Provenance g.Module g.Idl kinds
-      proofsPath g, FStarTarget.proofsModuleFrom g.Provenance (proofsName g) g.Module g.Idl kinds ]
+    [ modelPath g, FStarTarget.vocabularyModuleFrom g.Provenance g.Module (checkedOf g.Idl) kinds
+      proofsPath g, FStarTarget.proofsModuleFrom g.Provenance (proofsName g) g.Module (checkedOf g.Idl) kinds ]
 
 /// `render fstar` — rewrite every committed model and proof script from the certification set.
 /// The command the generation diff names when it fails, and the only sanctioned way those files

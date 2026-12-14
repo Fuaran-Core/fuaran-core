@@ -620,14 +620,15 @@ module Proposal =
 
     /// Apply the delta to a vocabulary, returning a NEW value.
     ///
-    /// Refuses a vocabulary [[Declare.errors]] reports (Phase 292) — the result, so a base
-    /// that is itself ill-formed is refused too.
+    /// Refuses a vocabulary [[Declare.errors]] reports (Phase 292) — the result. Phase 877 — the base is
+    /// a vocabulary the check admitted and the result is the check's own [[CheckedIdl]], so what a delta
+    /// produces is handed to a generator entry as it is.
     ///
     /// Refuses a collision rather than overwriting: a proposal whose "new" kind
     /// tag already exists is not additive, and the interesting fact about it is
     /// exactly that — silently replacing the existing declaration would produce a
     /// spike report about a vocabulary nobody proposed.
-    let applyDelta (idl: Idl) (delta: ProposalDelta list) : Result<Idl, string> =
+    let applyDelta (baseline: CheckedIdl) (delta: ProposalDelta list) : Result<CheckedIdl, string> =
         let step (acc: Result<Idl, string>) (op: ProposalDelta) =
             acc
             |> Result.bind (fun idl ->
@@ -753,11 +754,11 @@ module Proposal =
         // rules a loaded one is (DECISIONS D95): a proposal is authored data, and a delta
         // adding a kind with a dangling type name or a wrong-typed default must be refused
         // here, naming every error, rather than priced as though it were a vocabulary.
-        List.fold step (Ok idl) delta
+        List.fold step (Ok baseline.Idl) delta
         |> Result.bind (fun proposed ->
-            match Declare.errors proposed with
-            | [] -> Ok proposed
-            | errs ->
+            match Declare.check proposed with
+            | Ok admitted -> Ok admitted
+            | Error errs ->
                 Error(
                     sprintf
                         "the proposed vocabulary is not well-formed (%d error(s)): %s"

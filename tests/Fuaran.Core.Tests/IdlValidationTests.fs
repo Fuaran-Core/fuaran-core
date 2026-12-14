@@ -416,7 +416,7 @@ let declareErrorsTests =
               Expect.isEmpty (Declare.errors idl) "marker kind and empty record"
 
               match Artifact.parse (Artifact.render idl) with
-              | Ok back -> Expect.equal (Artifact.render back) (Artifact.render idl) "the artifact round-trips"
+              | Ok back -> Expect.equal (Artifact.render back.Idl) (Artifact.render idl) "the artifact round-trips"
               | Error e -> failtestf "the artifact did not read back: %s" e
           }
 
@@ -444,11 +444,11 @@ let declareErrorsTests =
           }
 
           test "Proposal.applyDelta refuses a delta whose vocabulary is not well-formed" {
-              match Proposal.applyDelta small [ AddKind(kind "Bad" [ f "x" (TEnum "Nope") Required ]) ] with
+              match Proposal.applyDelta (checkedOf small) [ AddKind(kind "Bad" [ f "x" (TEnum "Nope") Required ]) ] with
               | Ok _ -> failtest "a delta adding a dangling enum name applied"
               | Error e -> Expect.stringContains e "enum 'Nope'" "the refusal names the dangling enum"
 
-              match Proposal.applyDelta small [ AddKind(kind "Fine" [ f "x" TStr Required ]) ] with
+              match Proposal.applyDelta (checkedOf small) [ AddKind(kind "Fine" [ f "x" TStr Required ]) ] with
               | Ok _ -> ()
               | Error e -> failtestf "a well-formed delta was refused: %s" e
           } ]
@@ -493,8 +493,8 @@ let private expectNoInjection (what: string) (emitted: string) =
                  || (line.Contains "\\n__INJECTED__" && insideLiteral line))
                 (sprintf "%s: the payload reached source as code: %s" what line)
 
-/// A vocabulary built IN CODE — no loader sees it, so only the escaper stands between its
-/// text and the generated source.
+/// A vocabulary built IN CODE carrying the payload in its category and annotation prose, which the
+/// declaration check refuses (Phase 877: no entry is handed it).
 let private hostile: Idl =
     { small with
         Kinds =
@@ -512,7 +512,7 @@ let private hostile: Idl =
 /// Phase 723 — a hostile vocabulary the declaration check ADMITS, so the F* target models it: the
 /// payload is an enum case's wire string, a string member's omit-at-default value and the literal a
 /// `WhenEquals` condition compares that member with ([[hostile]]'s category and annotations are
-/// refused by the check, and the F* target asks the check first).
+/// refused by the check, and no entry is handed a vocabulary it refuses).
 let private admittedHostile: Idl =
     { small with
         Kinds =
@@ -528,9 +528,9 @@ let private admittedHostile: Idl =
 
 /// The F* model and proof script of [[admittedHostile]], under the names the prover is given.
 let private admittedHostileFStar () : (string * Result<string, CodegenError>) list =
-    [ "Phase723Hostile", FStarTarget.vocabularyModule "Phase723Hostile" admittedHostile [ "Note" ]
+    [ "Phase723Hostile", FStarTarget.vocabularyModule "Phase723Hostile" (checkedOf admittedHostile) [ "Note" ]
       "Phase723HostileProofs",
-      FStarTarget.proofsModule "Phase723HostileProofs" "Phase723Hostile" admittedHostile [ "Note" ] ]
+      FStarTarget.proofsModule "Phase723HostileProofs" "Phase723Hostile" (checkedOf admittedHostile) [ "Note" ] ]
 
 [<Tests>]
 let sourceLitTests =
@@ -592,29 +592,22 @@ let sourceLitTests =
           }
 
           test "go-red: hostile vocabulary text never reaches a generated artefact as source" {
-              // Without SourceLit each of these emitted the payload's second line as code:
-              // the enum wire string in an F# pattern and encoder literal, the deprecation
-              // prose in `///` and `//` lines, the category in a `//` line.
+              // Without SourceLit each of these emitted the payload's second line as code: the enum
+              // wire string in an F# pattern and encoder literal, a string default and the literal a
+              // condition compares with. Phase 877 — the category and annotation prose [[hostile]]
+              // carries are the declaration check's to refuse, and no entry is handed what it refuses.
+              Expect.isError (Declare.check hostile) "the check refuses the hostile category and annotations"
+              let vocabulary = checkedOf admittedHostile
               let tags = [ "Note" ]
 
-              let artefacts =
-                  [ "F# module", Gen.fsharpModule "Phase292.Hostile" hostile tags
-                    "F# types", Gen.fsharpTypes hostile
-                    "TypeScript module", Gen.typescriptModule hostile tags
-                    "TypeScript declarations", Gen.typescriptDeclarations hostile tags
-                    "F* vocabulary", FStarTarget.vocabularyModule "Phase292Hostile" hostile tags ]
-
-              for name, result in artefacts do
-                  match name, result with
-                  | _, Ok emitted -> expectNoInjection name emitted
-                  // Phase 723 — the F* target asks the declaration check first, which refuses the
-                  // hostile category, so no F* source is emitted here; the F* leg is the next test,
-                  // over a hostile vocabulary the check admits.
-                  | "F* vocabulary", Error(CodegenError.UnmodellableInFStar(construct, _)) when
-                      construct.StartsWith "a vocabulary the declaration check refuses ("
-                      ->
-                      ()
-                  | _, Error e -> failtestf "%s refused the hostile vocabulary: %A" name e
+              for name, result in
+                  [ "F# module", Gen.fsharpModule "Phase292.Hostile" vocabulary tags
+                    "F# types", Gen.fsharpTypes vocabulary
+                    "TypeScript module", Gen.typescriptModule vocabulary tags
+                    "TypeScript declarations", Gen.typescriptDeclarations vocabulary tags ] do
+                  match result with
+                  | Ok emitted -> expectNoInjection name emitted
+                  | Error e -> failtestf "%s refused the hostile vocabulary: %A" name e
           }
 
           test "go-red: hostile text a vocabulary the check admits carries reaches the F* model and proofs escaped" {
@@ -707,7 +700,8 @@ let sourceLitTests =
                           ()
           }
 
-          test "go-red: a hostile discriminator is spliced as a literal in every backend" {
+          // Phase 877 — the declaration check refuses the discriminator, so no backend is handed it.
+          test "a hostile discriminator is refused by the declaration check" {
               let disc = "ty\"pe\n__INJECTED__();"
 
               let idl =
@@ -716,23 +710,20 @@ let sourceLitTests =
                           { WireShape.Default with
                               Discriminator = disc } }
 
-              for name, result in
-                  [ "F# module", Gen.fsharpModule "Phase292.Disc" idl [ "Note" ]
-                    "TypeScript module", Gen.typescriptModule idl [ "Note" ] ] do
-                  match result with
-                  | Ok emitted ->
-                      Expect.isFalse (emitted.Contains disc) (name + ": the discriminator never appears raw")
-                      expectNoInjection name emitted
-                  | Error e -> failtestf "%s refused: %A" name e
+              Expect.exists
+                  (checkFaults idl)
+                  (fun f ->
+                      f.Contains "the discriminator key must not contain quotes, backslashes or control characters")
+                  "the check refuses it by name"
           }
 
           test "go-red: a hostile VEnum is refused by the F# scaffold and escaped by the TypeScript one" {
-              match Gen.fsharpValue small (TEnum "Level") (VEnum payload) with
+              match Gen.fsharpValue (checkedOf small) (TEnum "Level") (VEnum payload) with
               | Ok src -> failtestf "the F# scaffold emitted a wire string the enum does not admit: %s" src
               | Error _ -> ()
 
               // Admitted by the enum: F# writes the HOST case, TypeScript an escaped literal.
-              match Gen.fsharpValue hostile (TEnum "Level") (VEnum payload) with
+              match Gen.fsharpValue (checkedOf admittedHostile) (TEnum "Level") (VEnum payload) with
               | Ok src ->
                   Expect.equal
                       src
@@ -740,7 +731,7 @@ let sourceLitTests =
                       "the host case, never the wire text"
               | Error e -> failtestf "the F# scaffold refused an admitted value: %A" e
 
-              match Gen.typescriptValue hostile (TEnum "Level") (VEnum payload) with
+              match Gen.typescriptValue (checkedOf admittedHostile) (TEnum "Level") (VEnum payload) with
               | Ok src ->
                   Expect.equal src (SourceLit.tsString payload) "the escaped literal"
                   expectNoInjection "TypeScript value" src
@@ -748,13 +739,16 @@ let sourceLitTests =
           }
 
           test "the scaffold writes a whole float at a float slot as a float literal" {
-              match Gen.fsharpValue small TFloat (VInt 2), Gen.fsharpValue small TFloat (VFloat 2.0) with
+              match
+                  Gen.fsharpValue (checkedOf small) TFloat (VInt 2),
+                  Gen.fsharpValue (checkedOf small) TFloat (VFloat 2.0)
+              with
               | Ok a, Ok b ->
                   Expect.equal a "(Ok(2.0) : Result<_, Fuaran.Core.DecodeError>)" "an int-authored float"
                   Expect.equal b "(Ok(2.0) : Result<_, Fuaran.Core.DecodeError>)" "a whole float"
               | r -> failtestf "refused: %A" r
 
-              match Gen.fsharpValue small TFloat (VFloat nan) with
+              match Gen.fsharpValue (checkedOf small) TFloat (VFloat nan) with
               | Ok src -> failtestf "a non-finite float has no F# literal, yet emitted %s" src
               | Error _ -> ()
           }

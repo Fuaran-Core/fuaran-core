@@ -311,7 +311,7 @@ let private paragraphMissingRuns =
 /// backend gained a refusal channel), so every call site unwraps. A refusal HERE is a codegen
 /// defect rather than an expectation: the vocabularies below declare nothing unrenderable.
 let private emitTsModule (idl: Idl) (tags: string list) : string =
-    match Gen.typescriptModule idl tags with
+    match Gen.typescriptModule (checkedOf idl) tags with
     | Ok src -> src
     | Error e -> failwithf "TypeScript codegen rejected the vocabulary: %A" e
 
@@ -611,7 +611,7 @@ let tests =
                       Gen.fsharpModuleWith
                           GenSupport.Empty
                           "Fuaran.Core.Tests.DocGenerated"
-                          docIdl
+                          (checkedOf docIdl)
                           (docIdl.Kinds |> List.map _.Tag)
                   with
                   | Ok s -> s

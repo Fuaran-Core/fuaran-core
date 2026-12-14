@@ -69,9 +69,8 @@ module ContractsCorpus =
     /// Every method of the fixture, as `<contract>.<method>`, with the canonical declaration of the
     /// capability it projects to on the server.
     let projections: (string * string) list =
-        match ContractProjection.capabilities Server ContractsIdl.idl with
-        | Ok capabilities -> capabilities |> List.map (fun c -> c.Id, CapabilityCodec.encode c)
-        | Error faults -> failwithf "the contract fixture did not project: %A" faults
+        ContractProjection.capabilities Server (checkedOf ContractsIdl.idl)
+        |> List.map (fun c -> c.Id, CapabilityCodec.encode c)
 
     /// The differ's answer for one pair of revisions: the verdict's class, and each row's case and class
     /// in report order.

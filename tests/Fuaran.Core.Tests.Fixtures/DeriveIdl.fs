@@ -189,4 +189,9 @@ let derivations: Derivation list =
 
 /// The module text the generator emits for this vocabulary with every derivation requested.
 let generate () : Result<string, CodegenError> =
-    Gen.fsharpModuleDerived GenSupport.Empty derivations moduleName deriveIdl (deriveIdl.Kinds |> List.map _.Tag)
+    Gen.fsharpModuleDerived
+        GenSupport.Empty
+        derivations
+        moduleName
+        (checkedOf deriveIdl)
+        (deriveIdl.Kinds |> List.map _.Tag)

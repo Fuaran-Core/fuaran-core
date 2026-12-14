@@ -13,7 +13,10 @@ module internal FSharpDefaults =
     /// The `TFn` a HostOnly field is declared at. A host-only field must be a `TFn`, because that is
     /// what carries both the declared host type and the value to restore; anything else is an IDL
     /// defect the generator refuses rather than guesses at. Phase 747 (DECISIONS.md D307) — every
-    /// F# and TypeScript entry refuses it here, so the refusal and its sentence are one.
+    /// F# and TypeScript entry refuses it here, so the refusal and its sentence are one. Phase 877 — no
+    /// public entry reaches the refusal: the declaration check refuses a host-only member not typed `TFn`
+    /// and every entry takes a `CheckedIdl`. The arm is kept because the match that reads the `TFn`'s
+    /// signature needs one for every other type.
     let hostOnlyFn (f: IdlField) : Result<ClosureSig, CodegenError> =
         match f.Type with
         | TFn sg -> Ok sg

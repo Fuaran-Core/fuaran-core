@@ -226,27 +226,29 @@ let backends (idl: Idl) : (string * Result<unit, string>) list =
         { Roots = idl.Records |> List.filter (fun r -> not r.Inline) |> List.map _.Name
           HostTypes = hostTypes }
 
-    [ "fsharpTypes", describe (Gen.fsharpTypes idl)
-      "fsharpModule", describe (Gen.fsharpModule "Boxed.Generated" idl tags)
-      "fsharpModuleDerived", describe (Gen.fsharpModuleDerived GenSupport.Empty [] "Boxed.Generated" idl tags)
-      "fsharpCodecModule", describe (Gen.fsharpCodecModule GenSupport.Empty codecOnly "Boxed.Codec" idl)
-      "fsharpCodecModuleWith", describe (Gen.fsharpCodecModuleWith GenSupport.Empty codecOnly [] "Boxed.Codec" idl)
-      "fsharpValue", describe (Gen.fsharpValue idl TStr (VStr "x"))
-      "typescriptModule", describe (Gen.typescriptModule idl tags)
-      "typescriptModuleDerived", describe (Gen.typescriptModuleDerived [] idl tags)
-      "typescriptDeclarations", describe (Gen.typescriptDeclarations idl tags)
-      "typescriptDeclarationsDerived", describe (Gen.typescriptDeclarationsDerived [] idl tags)
-      "typescriptValue", describe (Gen.typescriptValue idl TStr (VStr "x"))
-      "FStarTarget.vocabularyModule", describe (FStarTarget.vocabularyModule "Boxed" idl tags)
-      "FStarTarget.proofsModule", describe (FStarTarget.proofsModule "Boxed" "BoxedProofs" idl tags) ]
+    [ "fsharpTypes", describe (Gen.fsharpTypes (checkedOf idl))
+      "fsharpModule", describe (Gen.fsharpModule "Boxed.Generated" (checkedOf idl) tags)
+      "fsharpModuleDerived",
+      describe (Gen.fsharpModuleDerived GenSupport.Empty [] "Boxed.Generated" (checkedOf idl) tags)
+      "fsharpCodecModule", describe (Gen.fsharpCodecModule GenSupport.Empty codecOnly "Boxed.Codec" (checkedOf idl))
+      "fsharpCodecModuleWith",
+      describe (Gen.fsharpCodecModuleWith GenSupport.Empty codecOnly [] "Boxed.Codec" (checkedOf idl))
+      "fsharpValue", describe (Gen.fsharpValue (checkedOf idl) TStr (VStr "x"))
+      "typescriptModule", describe (Gen.typescriptModule (checkedOf idl) tags)
+      "typescriptModuleDerived", describe (Gen.typescriptModuleDerived [] (checkedOf idl) tags)
+      "typescriptDeclarations", describe (Gen.typescriptDeclarations (checkedOf idl) tags)
+      "typescriptDeclarationsDerived", describe (Gen.typescriptDeclarationsDerived [] (checkedOf idl) tags)
+      "typescriptValue", describe (Gen.typescriptValue (checkedOf idl) TStr (VStr "x"))
+      "FStarTarget.vocabularyModule", describe (FStarTarget.vocabularyModule "Boxed" (checkedOf idl) tags)
+      "FStarTarget.proofsModule", describe (FStarTarget.proofsModule "Boxed" "BoxedProofs" (checkedOf idl) tags) ]
 
 /// The two JSON-schema entries, asked the same way.
 let schemas (idl: Idl) : (string * Result<unit, string>) list =
     let describe (r: Result<'a, CodegenError>) =
         r |> Result.map ignore |> Result.mapError CodegenError.describe
 
-    [ "jsonSchema", describe (Gen.jsonSchema idl)
-      "contractArgumentSchemas", describe (Gen.contractArgumentSchemas idl) ]
+    [ "jsonSchema", describe (Gen.jsonSchema (checkedOf idl))
+      "contractArgumentSchemas", describe (Gen.contractArgumentSchemas (checkedOf idl)) ]
 
 [<Tests>]
 let tests =
@@ -464,7 +466,10 @@ let tests =
           testCase "the artifact writes the parameters and the arguments, and reads them back" (fun _ ->
               let text = Artifact.render boxed
 
-              Expect.equal (Artifact.parse text) (Ok(Artifact.canonicalise boxed)) "the vocabulary reads back"
+              Expect.equal
+                  (Artifact.parse text)
+                  (Ok(checkedOf (Artifact.canonicalise boxed)))
+                  "the vocabulary reads back"
 
               match Artifact.json boxed with
               | JObj ms ->
@@ -512,7 +517,7 @@ let tests =
 
                   Expect.equal
                       (Artifact.parse (Artifact.render idl))
-                      (Ok(Artifact.canonicalise idl))
+                      (Ok(checkedOf (Artifact.canonicalise idl)))
                       (sprintf "%s reads back" name)
 
               // And the two members are the only ones a record's two objects can gain: a reference
@@ -529,80 +534,70 @@ let tests =
               for entry, answer in emitting @ schemas boxed do
                   Expect.equal answer (Ok()) (sprintf "%s emits the parameterised records" entry))
 
-          testCase "a misapplied reference is refused by every entry in one sentence, a union's as a record's" (fun _ ->
-              // Each way a reference can apply another number of arguments than its declaration
-              // declares, for a union and for a record, at a kind's member.
-              let misapplied (asUnion: bool) (pars: string list) (args: IdlType list) : Idl =
-                  let held =
-                      if asUnion then
-                          TUnion("Shape", args)
-                      else
-                          TRecord("Shape", args)
+          // Phase 877 — the declaration check refuses each, and no entry is handed a vocabulary it refuses.
+          testCase
+              "a misapplied reference is refused by the declaration check in one sentence, a union's as a record's"
+              (fun _ ->
+                  // Each way a reference can apply another number of arguments than its declaration
+                  // declares, for a union and for a record, at a kind's member.
+                  let misapplied (asUnion: bool) (pars: string list) (args: IdlType list) : Idl =
+                      let held =
+                          if asUnion then
+                              TUnion("Shape", args)
+                          else
+                              TRecord("Shape", args)
 
-                  let members = [ f "w" TInt Required ]
+                      let members = [ f "w" TInt Required ]
 
-                  vocabulary
-                      [ kind "Holder" [ f "shape" held Required ] ]
-                      (if asUnion then
-                           [ union "Shape" pars [ case "Mk" members ] ]
-                       else
-                           [])
-                      (if asUnion then [] else [ record "Shape" pars members ])
+                      vocabulary
+                          [ kind "Holder" [ f "shape" held Required ] ]
+                          (if asUnion then
+                               [ union "Shape" pars [ case "Mk" members ] ]
+                           else
+                               [])
+                          (if asUnion then [] else [ record "Shape" pars members ])
 
-              let ways: (string * string list * IdlType list) list =
-                  [ "arguments applied to a declaration that declares none", [], [ TStr ]
-                    "no argument applied to a declaration that declares one", [ "T" ], []
-                    "two arguments applied to a declaration that declares one", [ "T" ], [ TStr; TInt ] ]
+                  let ways: (string * string list * IdlType list) list =
+                      [ "arguments applied to a declaration that declares none", [], [ TStr ]
+                        "no argument applied to a declaration that declares one", [ "T" ], []
+                        "two arguments applied to a declaration that declares one", [ "T" ], [ TStr; TInt ] ]
 
-              // Every entry is asked of every way before the test answers, so a failure names
-              // all of the entries at fault, not the first.
-              let atFault = ResizeArray<string>()
+                  let asked (where: string) (sentence: string) (idl: Idl) =
+                      Expect.exists (checkFaults idl) (fun f -> f.Contains sentence) (where + ": the check names it")
 
-              let asked (where: string) (sentence: string) (idl: Idl) =
-                  for entry, answer in backends idl @ schemas idl do
-                      match answer with
-                      | Ok() -> atFault.Add(sprintf "%s: %s emitted" where entry)
-                      | Error description ->
-                          if not (description.Contains sentence) then
-                              atFault.Add(sprintf "%s: %s refused in other words: %s" where entry description)
+                  for what, asUnion in [ "union", true; "record", false ] do
+                      for way, pars, args in ways do
+                          let sentence =
+                              sprintf
+                                  "applies %s 'Shape' to %d type argument(s); it declares %d"
+                                  what
+                                  (List.length args)
+                                  (List.length pars)
 
-              for what, asUnion in [ "union", true; "record", false ] do
-                  for way, pars, args in ways do
-                      let idl = misapplied asUnion pars args
-                      Expect.isNonEmpty (Declare.errors idl) (sprintf "%s, %s: the declaration is refused" what way)
+                          asked (what + ", " + way) sentence (misapplied asUnion pars args)
 
-                      let sentence =
-                          sprintf
-                              "a reference applying %s 'Shape' to %d type argument(s) where it declares %d"
-                              what
-                              (List.length args)
-                              (List.length pars)
+                  // And at a contract method's argument, which no kind reaches.
+                  for what, name, held in
+                      [ "union", "Maybe", TUnion("Maybe", []); "record", "Box", TRecord("Box", []) ] do
+                      let idl =
+                          { boxed with
+                              Contracts =
+                                  [ { ContractsIdl.orders with
+                                        Methods =
+                                            ContractsIdl.orders.Methods
+                                            |> List.truncate 1
+                                            |> List.map (fun m ->
+                                                { m with
+                                                    Result = None
+                                                    Arguments =
+                                                        m.Arguments
+                                                        |> List.truncate 1
+                                                        |> List.map (fun x -> { x with Type = held }) }) } ] }
 
-                      asked (what + ", " + way) sentence idl
-
-              // And at a contract method's argument, which no kind reaches.
-              for what, name, held in [ "union", "Maybe", TUnion("Maybe", []); "record", "Box", TRecord("Box", []) ] do
-                  let idl =
-                      { boxed with
-                          Contracts =
-                              [ { ContractsIdl.orders with
-                                    Methods =
-                                        ContractsIdl.orders.Methods
-                                        |> List.truncate 1
-                                        |> List.map (fun m ->
-                                            { m with
-                                                Result = None
-                                                Arguments =
-                                                    m.Arguments
-                                                    |> List.truncate 1
-                                                    |> List.map (fun x -> { x with Type = held }) }) } ] }
-
-                  asked
-                      (what + " at a method's argument")
-                      (sprintf "a reference applying %s '%s' to 0 type argument(s) where it declares 1" what name)
-                      idl
-
-              Expect.equal (List.ofSeq atFault) [] "every entry refuses every misapplied reference, by name")
+                      asked
+                          (what + " at a method's argument")
+                          (sprintf "applies %s '%s' to 0 type argument(s); it declares 1" what name)
+                          idl)
 
           testCase
               "the value entries print a parameterised record's value at its instantiation, and refuse one misapplied in the type handed them"
@@ -612,7 +607,9 @@ let tests =
                   let held = TRecord("Box", [ TInt ])
                   let value = VRecord [ "value", VInt 7 ]
 
-                  match Gen.fsharpValue boxed held value, Gen.typescriptValue boxed held value with
+                  match
+                      Gen.fsharpValue (checkedOf boxed) held value, Gen.typescriptValue (checkedOf boxed) held value
+                  with
                   | Ok fs, Ok ts ->
                       Expect.stringContains fs "Value = 7" "F#: the member at the argument"
                       Expect.stringContains ts "value: 7" "TypeScript: the member at the argument"
@@ -620,8 +617,8 @@ let tests =
 
                   // The member is read at the argument: a string there is not a value of Box<int>.
                   for what, answer in
-                      [ "F#", Gen.fsharpValue boxed held (VRecord [ "value", VStr "x" ])
-                        "TypeScript", Gen.typescriptValue boxed held (VRecord [ "value", VStr "x" ]) ] do
+                      [ "F#", Gen.fsharpValue (checkedOf boxed) held (VRecord [ "value", VStr "x" ])
+                        "TypeScript", Gen.typescriptValue (checkedOf boxed) held (VRecord [ "value", VStr "x" ]) ] do
                       match answer with
                       | Error e ->
                           Expect.stringContains
@@ -634,8 +631,8 @@ let tests =
                       let misapplied = TRecord("Box", args)
 
                       for what, answer in
-                          [ "F#", Gen.fsharpValue boxed misapplied value
-                            "TypeScript", Gen.typescriptValue boxed misapplied value ] do
+                          [ "F#", Gen.fsharpValue (checkedOf boxed) misapplied value
+                            "TypeScript", Gen.typescriptValue (checkedOf boxed) misapplied value ] do
                           match answer with
                           | Error e ->
                               Expect.stringContains

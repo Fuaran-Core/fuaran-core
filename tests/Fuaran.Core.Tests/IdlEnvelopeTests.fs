@@ -168,12 +168,12 @@ let private requiredEnvelopeIdl: Idl =
 let private tags (idl: Idl) = idl.Kinds |> List.map _.Tag
 
 let private emitFs (what: string) (idl: Idl) : string =
-    match Gen.fsharpModule "Phase201.Generated" idl (tags idl) with
+    match Gen.fsharpModule "Phase201.Generated" (checkedOf idl) (tags idl) with
     | Ok src -> src
     | Error e -> failtestf "%s: F# codegen refused the vocabulary: %s" what (CodegenError.describe e)
 
 let private emitTs (what: string) (idl: Idl) : string =
-    match Gen.typescriptModule idl (tags idl) with
+    match Gen.typescriptModule (checkedOf idl) (tags idl) with
     | Ok src -> src
     | Error e -> failtestf "%s: TypeScript codegen refused the vocabulary: %s" what (CodegenError.describe e)
 
@@ -296,7 +296,7 @@ let tests =
 
               Expect.stringContains tsSrc "state" "the TypeScript node carries the envelope too"
 
-              match Gen.jsonSchema envelopeIdl with
+              match Gen.jsonSchema (checkedOf envelopeIdl) with
               | Error e -> failtestf "the schema leg refused the five-slot envelope: %s" (CodegenError.describe e)
               | Ok schema ->
                   Expect.stringContains schema "\"state\"" "the schema describes the wire-visible envelope members"
@@ -400,7 +400,7 @@ let tests =
                   let kindTags = tags canonical
 
                   match
-                      Gen.fsharpModule "Phase201.Regen" canonical kindTags,
+                      Gen.fsharpModule "Phase201.Regen" (checkedOf canonical) kindTags,
                       Gen.fsharpModule "Phase201.Regen" reloaded kindTags
                   with
                   | Ok a, Ok b ->
@@ -408,7 +408,9 @@ let tests =
                   | Error e, _
                   | _, Error e -> failtestf "%s: F# codegen refused: %s" name (CodegenError.describe e)
 
-                  match Gen.typescriptModule canonical kindTags, Gen.typescriptModule reloaded kindTags with
+                  match
+                      Gen.typescriptModule (checkedOf canonical) kindTags, Gen.typescriptModule reloaded kindTags
+                  with
                   | Ok a, Ok b ->
                       Expect.equal b a (sprintf "%s: the reloaded vocabulary emits a different TypeScript module" name)
                   | Error e, _
@@ -516,7 +518,9 @@ let codecOnlyNode =
                   { Roots = [ "Holder" ]
                     HostTypes = names |> List.map (fun n -> n, n) |> Map.ofList }
 
-              match Gen.fsharpCodecModule Fuaran.Core.Idl.Codegen.Types.GenSupport.Empty request "M" idl with
+              match
+                  Gen.fsharpCodecModule Fuaran.Core.Idl.Codegen.Types.GenSupport.Empty request "M" (checkedOf idl)
+              with
               | Error(CodegenError.UnsupportedConstruct(construct, principle, _)) ->
                   Expect.equal construct "a codec-only module reaching a node through field 'node'" "the field"
                   Expect.equal principle "a codec-only module prints no node layer" "the reason, by name"

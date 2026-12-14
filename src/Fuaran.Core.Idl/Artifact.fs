@@ -1592,11 +1592,12 @@ module Artifact =
 
     /// Phase 292 — a read vocabulary is VALIDATED before anyone receives it: `idl.json` is untrusted
     /// input (DECISIONS D95). Every fault is named, each a `SchemaFault` at its owner's path
-    /// (`Declare.errors`, Phase 520).
-    let private validated (idl: Idl) : Result<Idl, DecodeError list> =
-        match Declare.errors idl with
-        | [] -> Ok idl
-        | faults ->
+    /// (`Declare.errors`, Phase 520). Phase 877 — the check's own verdict, so a vocabulary read is a
+    /// [[CheckedIdl]].
+    let private validated (idl: Idl) : Result<CheckedIdl, DecodeError list> =
+        match Declare.check idl with
+        | Ok admitted -> Ok admitted
+        | Error faults ->
             faults
             |> List.map (fun f ->
                 DecodeError.make DecodeCode.SchemaFault "a well-formed vocabulary" f.Detail
@@ -1607,10 +1608,11 @@ module Artifact =
     /// `idl.json`'s value with `identity`'s members, `ReadAll` the vocabulary from it — every
     /// structural defect at its path, then every [[Declare.errors]] fault at its owner's — and
     /// `Schema` the JSON Schema of the document. The identity a document carries is read by
-    /// [[identityOfJson]].
+    /// [[identityOfJson]]. Phase 877 — its decode side answers the admitted vocabulary's `Idl`, which no
+    /// generator entry accepts: [[ofJsonDetailed]] and [[parse]] answer the [[CheckedIdl]] an entry takes.
     let codecWith (identity: Identity) : Codec<Idl> =
         { Write = fun idl -> document.Write(identity, idl)
-          ReadAll = fun root -> document.ReadAll root |> Result.bind (snd >> validated)
+          ReadAll = fun root -> document.ReadAll root |> Result.bind (snd >> validated) |> Result.map _.Idl
           Schema = document.Schema }
 
     /// The artifact's codec (Phase 527) — [[codecWith]] [[unnamed]]: `idl.json` written, read and
@@ -1665,8 +1667,10 @@ module Artifact =
 
     /// Read a vocabulary from the artifact's parsed root — [[codec]]'s reader: every structural
     /// defect at its path (the encoding version first, alone), then every `SchemaFault`
-    /// [[Declare.errors]] names at its owner's path (Phase 292).
-    let ofJsonDetailed (root: JVal) : Result<Idl, DecodeError list> = codec.ReadAll root
+    /// [[Declare.errors]] names at its owner's path (Phase 292). Phase 877 — it answers the check's
+    /// [[CheckedIdl]], which every generator entry takes.
+    let ofJsonDetailed (root: JVal) : Result<CheckedIdl, DecodeError list> =
+        document.ReadAll root |> Result.bind (snd >> validated)
 
     /// Every refusal, one per line in `DecodeError.render`'s form (code, path, sentence).
     let private describeAll (errors: DecodeError list) : string =
@@ -1674,18 +1678,18 @@ module Artifact =
 
     /// Read a vocabulary from the artifact's parsed root — [[ofJsonDetailed]]'s refusals as text,
     /// one per line, each with its code and path.
-    let ofJson (root: JVal) : Result<Idl, string> =
+    let ofJson (root: JVal) : Result<CheckedIdl, string> =
         ofJsonDetailed root |> Result.mapError describeAll
 
     /// [[ofJsonDetailed]] over `idl.json` bytes; a parse failure is refused at the root.
-    let parseDetailed (text: string) : Result<Idl, DecodeError list> =
+    let parseDetailed (text: string) : Result<CheckedIdl, DecodeError list> =
         Decoder.parse ReadOptions.strict text
         |> Result.mapError List.singleton
         |> Result.bind ofJsonDetailed
 
     /// Read a vocabulary from `idl.json` bytes — the inverse of [[render]], up to the ordering
     /// [[canonicalise]] states.
-    let parse (text: string) : Result<Idl, string> =
+    let parse (text: string) : Result<CheckedIdl, string> =
         parseDetailed text |> Result.mapError describeAll
 
     /// The [[Identity]] an artifact declares (Phase 252) — read by the same codec as the

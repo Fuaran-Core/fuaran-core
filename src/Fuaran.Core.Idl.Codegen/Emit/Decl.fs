@@ -1422,18 +1422,6 @@ module internal Decl =
     // fuaran#1068 — the instantiations of every GENERIC union, monomorphised.
     // -----------------------------------------------------------------------
 
-    /// The construct a backend names for a union or record reference no binding can be made for:
-    /// one sentence, `what` the family (`union` / `record`).
-    let private misappliedConstruct (what: string) (name: string) (given: int) (declared: int) : string =
-        sprintf "a reference applying %s '%s' to %d type argument(s) where it declares %d" what name given declared
-
-    /// The refusal of a backend handed such a reference ([[misappliedConstruct]]).
-    let private misappliedRefusal (construct: string) : Result<'a, CodegenError> =
-        refuse
-            construct
-            "GP5: the refusal names the construct and thereby the set that IS supported"
-            "apply the declaration to as many arguments as it declares parameters — `Declare.errors` names every fault of the vocabulary"
-
     /// Why a walk of every instantiation WRITTEN in a wire member cannot name them all from
     /// `roots`, or `None` where it can (`Instantiations.unread`).
     [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
@@ -1515,8 +1503,9 @@ module internal Decl =
                                 foundRecords
 
                         queue <- t :: queue
-                    // A reference no binding can be made for has no instantiation to name; every
-                    // entry refuses the vocabulary before it asks for this walk ([[referencesApplied]]).
+                    // A reference no binding can be made for has no instantiation to name. The declaration
+                    // check refuses it (Phase 877: every public entry takes a `CheckedIdl`), and the
+                    // lookup's answer needs the arm.
                     | Some(_, None)
                     | None -> ()
             | _ -> ()
@@ -1603,123 +1592,16 @@ module internal Decl =
     let isKeyed (u: IdlUnion) : bool =
         u.Discrimination <> UnionDiscrimination.Tagged
 
-    /// Phase 722 — what EVERY backend asks of a vocabulary before it lays an inline declaration out:
-    /// the declaration check's own verdict on the layout ([[Declare.layoutErrors]]), its first fault.
-    /// A backend is handed an `Idl` value, not a declaration that was checked, and an inline
-    /// declaration is laid out as the check leaves it: where it stands, one key per case, what a
-    /// case may synthesise, no key on its object twice. `None` where the selection reaches no inline
-    /// declaration on the wire, so a vocabulary declaring none is asked nothing and emits as it did.
-    /// A selection whose reach was not walked ([[WireReach.Unread]]) is asked whatever it reaches.
-    let layoutFault (d: Decl) : VocabularyFault option =
-        let reachesInline =
-            d.Wire.Unread.IsSome
-            || d.Wire.FromEnvelope @ d.Wire.FromKinds
-               |> List.exists (fun t -> (inlineSlot d.Idl t).IsSome)
-
-        if reachesInline then
-            Declare.layoutErrors d.Idl |> List.tryHead
-        else
-            None
-
     /// Phase 723 — the refusal of a host encoder whose presence condition names a sibling the owner
-    /// does not declare, which only a vocabulary the declaration check refuses reaches.
+    /// does not declare. Phase 877 — no public entry reaches it: the declaration check refuses the
+    /// condition and every entry takes a `CheckedIdl`. Kept because each caller's sibling lookup
+    /// answers an option and the match needs its `None` arm.
     let undeclaredSibling (self: IdlField) (sibling: string) : CodegenError =
         CodegenError.UnsupportedConstruct(
             sprintf "the presence condition of field '%s', which names '%s', no member of its owner" self.Name sibling,
             "a presence condition reads a sibling member of the same owner (D190.2)",
             "correct the declaration — `Declare.errors` names every fault of the vocabulary"
         )
-
-    /// The construct a backend names when [[layoutFault]] answers a fault. The fault is the layout's,
-    /// not always an inline declaration's: an alias spelt as a key its object already carries is one
-    /// (Phase 723, DECISIONS.md D292.1).
-    let layoutFaultConstruct (fault: VocabularyFault) : string =
-        "a layout the declaration check refuses (" + fault.Detail + ")"
-
-    /// [[layoutFault]] as the refusal of a backend that answers `UnsupportedConstruct`, or the
-    /// resolution itself.
-    let laidOut (d: Decl) : Result<Decl, CodegenError> =
-        match layoutFault d with
-        | None -> Ok d
-        | Some fault ->
-            Error(
-                CodegenError.UnsupportedConstruct(
-                    layoutFaultConstruct fault,
-                    "GP5: a backend lays a declaration out as the declaration check leaves its layout, or refuses it by name",
-                    "correct the declaration — `Declare.errors` names every fault of the vocabulary"
-                )
-            )
-
-    /// The first answer `pick` gives a union or record reference anywhere in the WHOLE vocabulary:
-    /// every declared member's type and every contract method's, at any depth, a reference's own
-    /// arguments after the reference. Every case of the type is named.
-    let private firstReference (pick: IdlType -> string option) (idl: Idl) : string option =
-        let rec walk (t: IdlType) : string option =
-            match t with
-            | TUnion(_, args)
-            | TRecord(_, args) -> pick t |> Option.orElseWith (fun () -> args |> List.tryPick walk)
-            | TList i
-            | TMap i
-            | TSet i -> walk i
-            | TTuple args -> args |> List.tryPick walk
-            | TKeyedMap(k, v) -> [ k; v ] |> List.tryPick walk
-            | THosted h -> h.Wire |> Option.bind walk
-            | TStr
-            | TInt
-            | TBool
-            | TFloat
-            | TEnum _
-            | TVar _
-            | TNode
-            | TKind
-            | TOp
-            | TClosure
-            | TOpaque
-            | TFn _
-            | TJson
-            | TInt64
-            | TDecimal
-            | TBytes
-            | TTimeOfDay
-            | TDuration -> None
-
-        let methodTypes =
-            idl.Contracts
-            |> List.collect _.Methods
-            |> List.collect (fun m -> (m.Arguments |> List.map _.Type) @ Option.toList m.Result)
-
-        (allFieldLists idl |> List.collect (List.map _.Type)) @ methodTypes
-        |> List.tryPick walk
-
-    /// Phase 732 — what every backend's entries ask of a vocabulary before they emit: that every
-    /// reference applies as many arguments as its union or record declares parameters. A backend
-    /// is handed an `Idl` value, not a declaration that was checked, and a reference no binding can
-    /// be made for has no generic type, function, definition or model instance to name; it is
-    /// refused by the declaration's name, a union's in the sentence a record's is.
-    let referencesAppliedIdl (idl: Idl) : Result<unit, CodegenError> =
-        let misapplied (t: IdlType) =
-            let counted (what: string) (name: string) (args: IdlType list) (declared: string list option) =
-                match declared with
-                | Some pars when List.length pars <> List.length args ->
-                    Some(misappliedConstruct what name (List.length args) (List.length pars))
-                | _ -> None
-
-            match t with
-            | TUnion(n, args) ->
-                idl.Unions
-                |> List.tryFind (fun u -> u.Name = n)
-                |> Option.map _.Params
-                |> counted "union" n args
-            | TRecord(n, args) -> CodegenLookup.tryRecord idl n |> Option.map _.Params |> counted "record" n args
-            | _ -> None
-
-        match firstReference misapplied idl with
-        | Some construct -> misappliedRefusal construct
-        | None -> Ok()
-
-    /// [[referencesAppliedIdl]] over a resolution, answering the resolution itself.
-    let referencesApplied (d: Decl) : Result<Decl, CodegenError> =
-        referencesAppliedIdl d.Idl |> Result.map (fun () -> d)
 
     /// A presence-keyed union's roster — see [[WireForm.keyedRoster]].
     [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]

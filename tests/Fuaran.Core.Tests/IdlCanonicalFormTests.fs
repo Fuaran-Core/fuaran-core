@@ -271,7 +271,12 @@ let tests =
               // locate a refusal under an alias as the interpreter does.
               let moduleText =
                   match
-                      Gen.fsharpModuleDerived GenSupport.Empty [ Derivation.SpecDecoders ] "CanonicalForm" idl kinds
+                      Gen.fsharpModuleDerived
+                          GenSupport.Empty
+                          [ Derivation.SpecDecoders ]
+                          "CanonicalForm"
+                          (checkedOf idl)
+                          kinds
                   with
                   | Ok s -> s
                   | Error e -> failtestf "the F# backend refused the fixture: %s" (CodegenError.describe e)
@@ -354,7 +359,7 @@ let tests =
                     HostTypes = Map.ofList [ "Point", "Host.Point"; "Mark", "Host.Mark" ] }
 
               let codecText =
-                  match Gen.fsharpCodecModule GenSupport.Empty request "AliasCodec" idl with
+                  match Gen.fsharpCodecModule GenSupport.Empty request "AliasCodec" (checkedOf idl) with
                   | Ok s -> s
                   | Error e -> failtestf "the codec-only module refused the fixture: %s" (CodegenError.describe e)
 
@@ -454,7 +459,11 @@ let tests =
               let text = Artifact.render idl
               Expect.stringContains text "\"aliases\"" "the aliases member"
               Expect.stringContains text "\"whenEquals\"" "the presence member"
-              Expect.equal (Artifact.parse text) (Ok(Artifact.canonicalise idl)) "the round trip is the canonical model"
+
+              Expect.equal
+                  (Artifact.parse text)
+                  (Ok(checkedOf (Artifact.canonicalise idl)))
+                  "the round trip is the canonical model"
 
           testCase "a vocabulary that declares none of them renders and generates exactly as before"
           <| fun _ ->
@@ -475,13 +484,13 @@ let tests =
               Expect.isFalse ((Artifact.render plain).Contains "\"aliases\"") "no aliases member"
               Expect.isFalse ((Artifact.render plain).Contains "\"presence\"") "no presence member"
 
-              match Gen.fsharpModule "Plain" plain kinds with
+              match Gen.fsharpModule "Plain" (checkedOf plain) kinds with
               | Ok s -> Expect.isFalse (s.Contains "dMember") "no member-reading helper"
               | Error e -> failtestf "refused: %s" (CodegenError.describe e)
 
               // Phase 723 — nor in the TypeScript module (every byte of it is pinned in
               // `IdlCanonicalFormEmissionTests`, over the fixture library).
-              match Gen.typescriptModule plain kinds with
+              match Gen.typescriptModule (checkedOf plain) kinds with
               | Ok s -> Expect.isFalse (s.Contains "dSpelling") "no TypeScript member-reading helper"
               | Error e -> failtestf "refused: %s" (CodegenError.describe e)
 
@@ -494,7 +503,7 @@ let tests =
               "the generated TypeScript codec reads every vector as the reference does, and omits as the encoder does (under node)"
           <| fun _ ->
               let moduleText =
-                  match Gen.typescriptModuleDerived [ Derivation.SpecDecoders ] idl kinds with
+                  match Gen.typescriptModuleDerived [ Derivation.SpecDecoders ] (checkedOf idl) kinds with
                   | Ok s -> s
                   | Error e -> failtestf "the TypeScript backend refused the fixture: %s" (CodegenError.describe e)
 
@@ -502,7 +511,7 @@ let tests =
                   System.Text.Json.JsonSerializer.Serialize s
 
               let value (v: IdlValue) =
-                  match Gen.typescriptValue idl TNode v with
+                  match Gen.typescriptValue (checkedOf idl) TNode v with
                   | Ok src -> src
                   | Error e -> failtestf "the TypeScript value emitter refused %A: %s" v (CodegenError.describe e)
 
@@ -655,12 +664,12 @@ let tests =
                     node "Link" [ "hint", VStr "h"; "source", VUnion("ByRef", [ "ref", VStr "r" ]) ] ]
 
               let ts =
-                  match Gen.typescriptModule hosts (hosts.Kinds |> List.map _.Tag) with
+                  match Gen.typescriptModule (checkedOf hosts) (hosts.Kinds |> List.map _.Tag) with
                   | Ok s -> s
                   | Error e -> failtestf "the TypeScript backend refused: %s" (CodegenError.describe e)
 
               let literal (v: IdlValue) =
-                  match Gen.typescriptValue hosts TNode v with
+                  match Gen.typescriptValue (checkedOf hosts) TNode v with
                   | Ok src -> src
                   | Error e -> failtestf "the TypeScript value emitter refused %A: %s" v (CodegenError.describe e)
 
@@ -704,14 +713,14 @@ let tests =
           // no certified vocabulary holds.
           testCase "the F* model carries every declaration of the law set's vocabulary"
           <| fun _ ->
-              let verdicts = FStarTarget.partition idl
+              let verdicts = FStarTarget.partition (checkedOf idl)
               Expect.equal (verdicts |> List.map _.Tag) kinds "every kind is partitioned"
 
               for v in verdicts do
                   Expect.isNone v.Refusal (v.Tag + " is modelled")
 
               let model =
-                  FStarTarget.vocabularyModule "M" idl kinds
+                  FStarTarget.vocabularyModule "M" (checkedOf idl) kinds
                   |> Result.defaultWith (CodegenError.describe >> failtest)
 
               for wanted, what in
@@ -735,7 +744,7 @@ let tests =
           testCase "the F* model carries each shape it can state and refuses the rest by name"
           <| fun _ ->
               let refusalOf (v: Idl) (tag: string) =
-                  FStarTarget.partition v
+                  FStarTarget.partition (checkedOf v)
                   |> List.tryFind (fun k -> k.Tag = tag)
                   |> Option.bind _.Refusal
                   |> Option.defaultValue "(modelled)"
@@ -878,7 +887,7 @@ let tests =
                   "which compares the number its sibling 'count' holds with VInt 1: the opaque numeric model cannot spell it"
                   "Gate is refused by name"
 
-              // REFUSED by the declaration check, which the target asks first (D293): its first fault.
+              // REFUSED by the declaration check, so the target is never handed them (Phase 877).
               for v, tag in
                   [ recordField "Paging" "pageSize" (aliased [ "size" ]) LayoutIdl.layout, "Grid"
                     spot (VRecord [ "t", VStr "b" ]), "Place"
@@ -886,15 +895,7 @@ let tests =
                     spotAbsent (VRecord [ "s", VStr "a"; "t", VStr "b" ]), "Place"
                     spotNonEmpty (VRecord [ "t", VList [] ]), "Place"
                     hostOnlySibling, "Grid" ] do
-                  match faults v with
-                  | [] -> failtestf "%s: the declaration check admits it" tag
-                  | _ ->
-                      Expect.stringContains
-                          (refusalOf v tag)
-                          ("a vocabulary the declaration check refuses ("
-                           + VocabularyFault.describe (Declare.errors v).Head
-                           + ")")
-                          (tag + " is refused in the check's words")
+                  Expect.isError (Declare.check v) (tag + " is refused by the check")
 
               // The model's own default rule is reached by a vocabulary the check admits: a member at its
               // own default under another spelling (a JSON object in another key order, one value under
@@ -918,7 +919,7 @@ let tests =
                   "(modelled)"
                   "a kind meeting no such shape is modelled"
 
-              for k in FStarTarget.partition CanonicalFormHostsIdl.proved do
+              for k in FStarTarget.partition (checkedOf CanonicalFormHostsIdl.proved) do
                   Expect.isNone k.Refusal (k.Tag + " of the certified vocabulary is modelled")
 
           // Phase 723 — a vocabulary no document of which reads canonically is refused at its declaration.
@@ -1315,8 +1316,8 @@ let tests =
                   (faults (synthesising (VRecord [ "s", VStr "a"; "t", VStr "b" ])))
                   "a synthesised value whose member's condition holds is admitted"
 
-              // A host encoder handed an unchecked vocabulary whose equality names no sibling refuses the
-              // construct, the condition, in one sentence on both hosts.
+              // Phase 877 — an equality naming no sibling is the check's refusal, so neither host encoder
+              // is handed it; the hosts' own refusal of it is kept for their lookup's totality.
               let noSibling =
                   kindField
                       "Gate"
@@ -1326,25 +1327,10 @@ let tests =
                               Presence = Some(WhenEquals("nosuch", VStr "x")) })
                       proved
 
-              for name, emitted in
-                  [ "F#", Gen.fsharpModule "M" noSibling [ "Gate" ]
-                    "TypeScript", Gen.typescriptModule noSibling [ "Gate" ] ] do
-                  match emitted with
-                  | Error(CodegenError.UnsupportedConstruct(construct, _, _)) ->
-                      Expect.equal
-                          construct
-                          "the presence condition of field 'alert', which names 'nosuch', no member of its owner"
-                          (name + " names the condition")
-                  | other -> failtestf "%s: %A" name (Result.map ignore other)
-
-              // The layout check is the one every backend asks, so the F# entry refuses it too.
-              match Gen.fsharpModule "M" (synthesising (VRecord [ "t", VStr "b" ])) [ "Link" ] with
-              | Ok _ -> failtest "the F# backend emitted a vocabulary synthesising a value that is not canonical"
-              | Error e ->
-                  Expect.stringContains
-                      (CodegenError.describe e)
-                      "the synthesised value is not canonical"
-                      "the F# backend names the fault"
+              refusedAs
+                  "an equality naming no sibling"
+                  "kind 'Gate', field 'alert': the presence condition names 'nosuch', which is not a sibling"
+                  noSibling
 
           testCase "the validator refuses an ill-formed declaration at its path, by name"
           <| fun _ ->

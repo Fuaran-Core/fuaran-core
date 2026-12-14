@@ -235,15 +235,15 @@ let tests =
                   let idl = library[name]
                   let tags = idl.Kinds |> List.map _.Tag
 
-                  Expect.equal (emitted (Gen.typescriptModule idl tags)) moduleSha (name + ": the module")
+                  Expect.equal (emitted (Gen.typescriptModule (checkedOf idl) tags)) moduleSha (name + ": the module")
 
                   Expect.equal
-                      (emitted (Gen.typescriptModuleDerived [ Derivation.SpecDecoders ] idl tags))
+                      (emitted (Gen.typescriptModuleDerived [ Derivation.SpecDecoders ] (checkedOf idl) tags))
                       specSha
                       (name + ": the module with the collecting decoders")
 
                   Expect.equal
-                      (emitted (Gen.typescriptModuleDerived [ Derivation.VocabularyConstants ] idl tags))
+                      (emitted (Gen.typescriptModuleDerived [ Derivation.VocabularyConstants ] (checkedOf idl) tags))
                       constantsSha
                       (name + ": the module with the vocabulary constants")
 
@@ -263,16 +263,20 @@ let tests =
                   let idl = library[name]
 
                   let tags =
-                      match FStarTarget.partition idl |> List.filter _.Refusal.IsNone |> List.map _.Tag with
+                      match
+                          FStarTarget.partition (checkedOf idl)
+                          |> List.filter _.Refusal.IsNone
+                          |> List.map _.Tag
+                      with
                       | [] -> idl.Kinds |> List.map _.Tag
                       | modelled -> modelled
 
                   Expect.equal
-                      (shown (FStarTarget.vocabularyModule "Probe" idl tags))
+                      (shown (FStarTarget.vocabularyModule "Probe" (checkedOf idl) tags))
                       modelSha
                       (name + ": the F* model")
 
                   Expect.equal
-                      (shown (FStarTarget.proofsModule "ProbeProofs" "Probe" idl tags))
+                      (shown (FStarTarget.proofsModule "ProbeProofs" "Probe" (checkedOf idl) tags))
                       proofsSha
                       (name + ": the F* proof script") ]

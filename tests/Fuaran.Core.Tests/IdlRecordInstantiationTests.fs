@@ -494,8 +494,8 @@ let private diamond (n: int) : Idl =
 
 /// The fold over `Tree`, emitted by each host.
 let private folds (idl: Idl) : (string * Result<string, CodegenError>) list =
-    [ "F#", Gen.fsharpModuleDerived GenSupport.Empty [ Derivation.Fold "Tree" ] "Probe" idl [ "K" ]
-      "TypeScript", Gen.typescriptModuleDerived [ Derivation.Fold "Tree" ] idl [ "K" ] ]
+    [ "F#", Gen.fsharpModuleDerived GenSupport.Empty [ Derivation.Fold "Tree" ] "Probe" (checkedOf idl) [ "K" ]
+      "TypeScript", Gen.typescriptModuleDerived [ Derivation.Fold "Tree" ] (checkedOf idl) [ "K" ] ]
 
 /// The `count …` lines the F# module answers with `body` appended, under `dotnet fsi`.
 let private runFSharp (idl: Idl) (body: string) : string list =

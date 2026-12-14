@@ -55,16 +55,17 @@ let private printers: (string * (Idl -> Result<string, CodegenError>)) list =
         { Roots = [ "Box" ]
           HostTypes = Map [ "Box", "Host.Box"; "Mark", "Host.Mark" ] }
 
-    [ "F# module", (fun v -> Gen.fsharpModule "M" v holder)
+    [ "F# module", (fun v -> Gen.fsharpModule "M" (checkedOf v) holder)
       "F# collecting decoders",
-      (fun v -> Gen.fsharpModuleDerived GenSupport.Empty [ Derivation.SpecDecoders ] "M" v holder)
+      (fun v -> Gen.fsharpModuleDerived GenSupport.Empty [ Derivation.SpecDecoders ] "M" (checkedOf v) holder)
       "F# default records",
-      (fun v -> Gen.fsharpModuleDerived GenSupport.Empty [ Derivation.DefaultRecords ] "M" (only v) holder)
-      "F# codec-only module", (fun v -> Gen.fsharpCodecModule GenSupport.Empty codecOnly "M" (boxed v))
-      "F# scaffold", (fun v -> Gen.fsharpValue v TNode node)
-      "TypeScript module", (fun v -> Gen.typescriptModule v holder)
-      "TypeScript default records", (fun v -> Gen.typescriptModuleDerived [ Derivation.DefaultRecords ] (only v) holder)
-      "TypeScript scaffold", (fun v -> Gen.typescriptValue v TNode node) ]
+      (fun v -> Gen.fsharpModuleDerived GenSupport.Empty [ Derivation.DefaultRecords ] "M" (checkedOf (only v)) holder)
+      "F# codec-only module", (fun v -> Gen.fsharpCodecModule GenSupport.Empty codecOnly "M" (checkedOf (boxed v)))
+      "F# scaffold", (fun v -> Gen.fsharpValue (checkedOf v) TNode node)
+      "TypeScript module", (fun v -> Gen.typescriptModule (checkedOf v) holder)
+      "TypeScript default records",
+      (fun v -> Gen.typescriptModuleDerived [ Derivation.DefaultRecords ] (checkedOf (only v)) holder)
+      "TypeScript scaffold", (fun v -> Gen.typescriptValue (checkedOf v) TNode node) ]
 
 let private unsupportedDefault (what: string) (r: Result<string, CodegenError>) =
     match r with
@@ -110,7 +111,7 @@ let private fsModule () =
             GenSupport.Empty
             [ Derivation.SpecDecoders; Derivation.DefaultRecords ]
             "Wider"
-            idl
+            (checkedOf idl)
             kinds
     with
     | Ok s -> s
@@ -181,24 +182,11 @@ let tests =
               Expect.equal (lit (TSet TStr) (VList [])) (Ok Literal.EmptySet) "empty set"
               Expect.equal (lit (TKeyedMap(TInt64, TStr)) (VList [])) (Ok Literal.EmptyKeyedMap) "empty keyed map"
 
-          testCase "a spelling that is not canonical is refused by name everywhere, and never repaired"
+          // Phase 877 — the declaration check refuses it, so no generator is handed it and none repairs it.
+          testCase "a spelling that is not canonical is refused by the check, and never repaired"
           <| fun _ ->
               for t, d in nonCanonical do
-                  let what = sprintf "%A at %A" d t
-                  let v = at t d
-
-                  Expect.isNonEmpty (Declare.errors v) (what + ": the interpreter refuses it at declaration too")
-
-                  for name, gen in printers do
-                      unsupportedDefault (name + ", " + what) (gen v)
-
-                  // Phase 723 — the target asks the declaration check first, and refuses in its words.
-                  match FStarTarget.vocabularyModule "M" v [ "Holder" ] with
-                  | Error(CodegenError.UnmodellableInFStar(construct, _)) when
-                      construct.StartsWith "a vocabulary the declaration check refuses ("
-                      ->
-                      ()
-                  | other -> failtestf "F*, %s: %A" what (Result.map ignore other)
+                  Expect.isNonEmpty (checkFaults (at t d)) (sprintf "%A at %A: the check refuses it" d t)
 
           testCase "every generator that prints a default prints one at each type"
           <| fun _ ->
@@ -235,7 +223,7 @@ let tests =
 
           testCase "the TypeScript literals are the host values: a bigint, text, a Uint8Array, a tuple and empty arrays"
           <| fun _ ->
-              match Gen.typescriptModuleDerived [ Derivation.DefaultRecords ] idl kinds with
+              match Gen.typescriptModuleDerived [ Derivation.DefaultRecords ] (checkedOf idl) kinds with
               | Error e -> failtestf "refused: %s" (CodegenError.describe e)
               | Ok src ->
                   for expected in
@@ -254,7 +242,7 @@ let tests =
           testCase "the F* model prints the empty set and keyed map, and refuses the string-borne scalars by name"
           <| fun _ ->
               for name, t, d in WiderDefaultsIdl.defaults do
-                  match t, FStarTarget.vocabularyModule "M" (at t d) [ "Holder" ] with
+                  match t, FStarTarget.vocabularyModule "M" (checkedOf (at t d)) [ "Holder" ] with
                   | (TSet _ | TKeyedMap _), Ok src -> Expect.stringContains src "[]" name
                   | (TInt64 | TDecimal | TBytes | TTimeOfDay | TDuration | TTuple _),
                     Error(CodegenError.UnmodellableInFStar(construct, _)) ->
@@ -268,7 +256,7 @@ let tests =
               match
                   FStarTarget.vocabularyModule
                       "M"
-                      (at (TTuple [ TStr; TBool ]) (VList [ VStr "a"; VBool true ]))
+                      (checkedOf (at (TTuple [ TStr; TBool ]) (VList [ VStr "a"; VBool true ])))
                       [ "Holder" ]
               with
               | Ok src -> Expect.stringContains src "(\"a\", true)" "the F* tuple literal"
@@ -348,7 +336,7 @@ let tests =
           testCase "law: the generated TypeScript codec fills each default the interpreter fills (under node)"
           <| fun _ ->
               let ts =
-                  match Gen.typescriptModuleDerived [ Derivation.DefaultRecords ] idl kinds with
+                  match Gen.typescriptModuleDerived [ Derivation.DefaultRecords ] (checkedOf idl) kinds with
                   | Ok s -> s
                   | Error e -> failtestf "the TypeScript codec refused: %s" (CodegenError.describe e)
 

@@ -161,7 +161,12 @@ let tests =
                     for name, sup, idl in vocabularies () do
                         let text =
                             emitted (
-                                Gen.fsharpModuleDerived sup [ Derivation.SpecDecoders ] ("M." + name) idl (tags idl)
+                                Gen.fsharpModuleDerived
+                                    sup
+                                    [ Derivation.SpecDecoders ]
+                                    ("M." + name)
+                                    (checkedOf idl)
+                                    (tags idl)
                             )
 
                         for k in idl.Kinds do
@@ -182,7 +187,8 @@ let tests =
                     "the decoders are appended: the emission without them is a prefix, on every vocabulary"
                     (fun _ ->
                         for name, sup, idl in vocabularies () do
-                            let plain = emitted (Gen.fsharpModuleWith sup ("M." + name) idl (tags idl))
+                            let plain =
+                                emitted (Gen.fsharpModuleWith sup ("M." + name) (checkedOf idl) (tags idl))
 
                             let withDecoders =
                                 emitted (
@@ -190,7 +196,7 @@ let tests =
                                         sup
                                         [ Derivation.SpecDecoders ]
                                         ("M." + name)
-                                        idl
+                                        (checkedOf idl)
                                         (tags idl)
                                 )
 
@@ -600,7 +606,7 @@ let typescriptTests =
                   match
                       Gen.typescriptModuleDerived
                           [ Derivation.SpecDecoders ]
-                          DeriveIdl.deriveIdl
+                          (checkedOf DeriveIdl.deriveIdl)
                           (DeriveIdl.deriveIdl.Kinds |> List.map _.Tag)
                   with
                   | Ok s -> s
@@ -649,7 +655,7 @@ let typescriptTests =
                       match
                           Gen.typescriptModuleDerived
                               DeriveIdl.derivations
-                              DeriveIdl.deriveIdl
+                              (checkedOf DeriveIdl.deriveIdl)
                               (DeriveIdl.deriveIdl.Kinds |> List.map _.Tag)
                       with
                       | Ok s -> s
@@ -688,8 +694,8 @@ let declarationTests =
         "Phase 381 - the spec-decoder vocabulary's declarations type its derived members"
         [ testCase "requesting nothing emits typescriptDeclarations byte for byte" (fun _ ->
               Expect.equal
-                  (Gen.typescriptDeclarationsDerived [] SpecDecodersIdl.idl (tags SpecDecodersIdl.idl))
-                  (Gen.typescriptDeclarations SpecDecodersIdl.idl (tags SpecDecodersIdl.idl))
+                  (Gen.typescriptDeclarationsDerived [] (checkedOf SpecDecodersIdl.idl) (tags SpecDecodersIdl.idl))
+                  (Gen.typescriptDeclarations (checkedOf SpecDecodersIdl.idl) (tags SpecDecodersIdl.idl))
                   "the empty request")
 
           testCase
@@ -704,7 +710,7 @@ let declarationTests =
               match
                   Gen.typescriptDeclarationsDerived
                       [ Derivation.SpecDecoders ]
-                      SpecDecodersIdl.idl
+                      (checkedOf SpecDecodersIdl.idl)
                       (tags SpecDecodersIdl.idl)
               with
               | Ok d ->

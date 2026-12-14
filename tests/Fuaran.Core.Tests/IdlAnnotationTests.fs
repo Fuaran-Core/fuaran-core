@@ -112,7 +112,7 @@ let private authored =
     VNode("a", "Note", [ "label", VStr "x"; "src", VUnion("Lit", [ "value", VStr "y" ]) ])
 
 let private emitFs (idl: Idl) =
-    match Gen.fsharpModule "Ann.Generated" idl [ "Note" ] with
+    match Gen.fsharpModule "Ann.Generated" (checkedOf idl) [ "Note" ] with
     | Ok s -> s
     | Error e -> failtestf "codegen rejected the vocabulary: %A" e
 
@@ -137,7 +137,7 @@ let private theOne (pick: Change -> bool) (cs: Classification list) =
 /// backend gained a refusal channel), so every call site unwraps. A refusal HERE is a codegen
 /// defect rather than an expectation: the vocabularies below declare nothing unrenderable.
 let private emitTsModule (idl: Idl) (tags: string list) : string =
-    match Gen.typescriptModule idl tags with
+    match Gen.typescriptModule (checkedOf idl) tags with
     | Ok src -> src
     | Error e -> failwithf "TypeScript codegen rejected the vocabulary: %A" e
 

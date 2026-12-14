@@ -25,6 +25,7 @@
     <Compile Include="Snapshots.fs" />
     <Compile Include="OwnedConformance.fs" />
     <Compile Include="SiblingCorpus.fs" />
+    <Compile Include="Checked.fs" />
     <Compile Include="MiniIdl.fs" />
     <Compile Include="SecondDomainIdl.fs" />
     <Compile Include="ScoreDomainIdl.fs" />

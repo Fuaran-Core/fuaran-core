@@ -40,6 +40,8 @@ module internal FSharpCanonicalForm =
                     match g.Opt with
                     | Optional -> sprintf "(%s) = Some(%s)" (srcOf s) l
                     | _ -> sprintf "(%s) = %s" (srcOf s) l)
+            // No public entry reaches this arm (Phase 877: the check refuses the condition); the sibling
+            // lookup answers an option, so the match needs it.
             | None -> Error(Decl.undeclaredSibling self s)
 
     /// Phase 539 — the generated reading of a member a vocabulary declares aliases or a presence

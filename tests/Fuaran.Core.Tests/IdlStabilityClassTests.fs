@@ -81,7 +81,7 @@ let private runFsi (source: string) : (int * string) option =
 /// Phase 195 — the type emitter's channel carries its refusal now; a revision whose
 /// declarations the emitter cannot express is a test defect here, not a class to compile.
 let private types (idl: Idl) : string =
-    match Gen.fsharpTypes idl with
+    match Gen.fsharpTypes (checkedOf idl) with
     | Ok s -> s
     | Error e -> failtestf "the type emitter refused a revision under test: %A" e
 
@@ -89,7 +89,7 @@ let private types (idl: Idl) : string =
 /// smart constructors, which the type emitter alone does not. The consequence property reads
 /// the constructors' parameter lists off this text.
 let private generatedModule (idl: Idl) : string =
-    match Gen.fsharpModule "Generated" idl (idl.Kinds |> List.map _.Tag) with
+    match Gen.fsharpModule "Generated" (checkedOf idl) (idl.Kinds |> List.map _.Tag) with
     | Ok s -> s
     | Error e -> failtestf "the module emitter refused a revision under test: %A" e
 
@@ -871,7 +871,7 @@ module private Evolution304 =
     /// when node is not on PATH.
     let typescript (idl: Idl) (docs: string list) : Outcome list option =
         let tsModule =
-            match Gen.typescriptModule idl (idl.Kinds |> List.map _.Tag) with
+            match Gen.typescriptModule (checkedOf idl) (idl.Kinds |> List.map _.Tag) with
             | Ok src -> src
             | Error e -> failtestf "TypeScript codegen refused: %s" (CodegenError.describe e)
 

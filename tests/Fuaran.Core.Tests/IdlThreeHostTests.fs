@@ -369,12 +369,12 @@ type private TsResult =
 
 let private tsLeg (idl: Idl) (rows: (IdlValue * IdlValue * string) list) : Map<int, TsResult> option =
     let lit (v: IdlValue) =
-        match Gen.typescriptValue idl TNode v with
+        match Gen.typescriptValue (checkedOf idl) TNode v with
         | Ok src -> src
         | Error e -> failtestf "the TypeScript value emitter refused %A: %s" v (CodegenError.describe e)
 
     let tsModule =
-        match Gen.typescriptModule idl (idl.Kinds |> List.map _.Tag) with
+        match Gen.typescriptModule (checkedOf idl) (idl.Kinds |> List.map _.Tag) with
         | Ok src -> src
         | Error e -> failtestf "TypeScript codegen refused: %s" (CodegenError.describe e)
 
@@ -544,7 +544,7 @@ let private driftGuard (rel: string) (modName: string) (sup: GenSupport) (idl: I
     if not (File.Exists path) then
         failtestf "%s not found — regenerate with: dotnet run --project tools/Fuaran.Core.Tools -- render generated" rel
 
-    match Gen.fsharpModuleWith sup modName idl (idl.Kinds |> List.map _.Tag) with
+    match Gen.fsharpModuleWith sup modName (checkedOf idl) (idl.Kinds |> List.map _.Tag) with
     | Error e -> failtestf "codegen refused %s: %s" rel (CodegenError.describe e)
     | Ok src ->
         Expect.equal
@@ -601,7 +601,7 @@ let compiledFixtures =
                             Inline = false }
                           :: ScoreDomainIdl.scoreIdl.Records }
 
-              match Gen.fsharpTypes idl with
+              match Gen.fsharpTypes (checkedOf idl) with
               | Ok src ->
                   Expect.stringContains src "Empty =\n    | Empty" "a marker type, not `{ }`"
                   Expect.isFalse (src.Contains "{\n\n    }") "no empty record body anywhere"
@@ -836,7 +836,7 @@ let threeWay =
                       "the compiled F# host refuses it, at the same member"
 
                   let tsModule =
-                      match Gen.typescriptModule current (current.Kinds |> List.map _.Tag) with
+                      match Gen.typescriptModule (checkedOf current) (current.Kinds |> List.map _.Tag) with
                       | Ok src -> src
                       | Error e -> failtestf "TypeScript codegen refused: %s" (CodegenError.describe e)
 
@@ -1006,13 +1006,13 @@ let section7 =
 
               match Artifact.parse (Artifact.render idl) with
               | Ok back ->
-                  let d = back.Defaults |> List.find (fun d -> d.Field = "ratio")
+                  let d = back.Idl.Defaults |> List.find (fun d -> d.Field = "ratio")
 
                   match d.Value with
                   | VFloat f -> Expect.isTrue (Double.IsNaN f) "the NaN default survives its own bytes"
                   | other -> failtestf "the default came back as %A" other
 
-                  Expect.equal (Artifact.render back) (Artifact.render idl) "and renders the same bytes again"
+                  Expect.equal (Artifact.render back.Idl) (Artifact.render idl) "and renders the same bytes again"
               | Error m -> failtestf "Artifact.parse refused the artifact Artifact.render wrote: %s" m) ]
 
 // ---------------------------------------------------------------------------
@@ -1232,7 +1232,7 @@ let fstarFacts =
                       "Probe"
                       [ { Model = "Vocabulary"
                           Prefix = "R"
-                          Idl = idl
+                          Idl = (checkedOf idl)
                           Wires = [ wire ] } ]
               with
               | Ok _ -> failtest "a node of a kind the model does not declare was emitted into a fact"
@@ -1281,7 +1281,7 @@ let private plantMarker (idl: Idl) (v: IdlValue) : IdlValue option =
 /// The TypeScript decoder of `idl` over raw documents: `true` per document it accepted.
 let private tsAccepts (idl: Idl) (docs: string list) : bool list option =
     let tsModule =
-        match Gen.typescriptModule idl (idl.Kinds |> List.map _.Tag) with
+        match Gen.typescriptModule (checkedOf idl) (idl.Kinds |> List.map _.Tag) with
         | Ok src -> src
         | Error e -> failtestf "TypeScript codegen refused: %s" (CodegenError.describe e)
 
@@ -1647,7 +1647,7 @@ module private Seam550 =
     /// verdict. `None` without `dotnet`.
     let fsharpLeg (rows: (string * string) list) : (string * string) list option =
         let moduleText =
-            match Gen.fsharpCodecModule GenSupport.Empty request "Seam550Codec" idl with
+            match Gen.fsharpCodecModule GenSupport.Empty request "Seam550Codec" (checkedOf idl) with
             | Ok m -> m
             | Error e -> failtestf "the codec-only module was refused: %s" (CodegenError.describe e)
 
@@ -1771,7 +1771,7 @@ let seamCodecs550 =
               | Ok back ->
                   Expect.equal
                       back
-                      (Artifact.canonicalise Seam550.idl)
+                      (checkedOf (Artifact.canonicalise Seam550.idl))
                       "the tag rule, the typed refusals and the case codec round-trip")
 
           testCase "the interpreter and the TypeScript host agree on every drawn node, under the tag rule" (fun _ ->
@@ -1935,7 +1935,7 @@ let seamCodecs550 =
               "the structural module declares the host payload of a case codec and agrees with the interpreter"
               (fun _ ->
                   let moduleText =
-                      match Gen.fsharpModule "Seam550Structural" Seam550.idl [ "Holder"; "Seams" ] with
+                      match Gen.fsharpModule "Seam550Structural" (checkedOf Seam550.idl) [ "Holder"; "Seams" ] with
                       | Ok m -> m
                       | Error e -> failtestf "the structural module was refused: %s" (CodegenError.describe e)
 
@@ -2128,7 +2128,7 @@ module private Synthesised745 =
     /// The generated F# module under `dotnet fsi`, a line per document; `None` without `dotnet`.
     let fsharpLeg (idl: Idl) (docs: string list) : string list option =
         let moduleText =
-            match Gen.fsharpModule "Synthesised745" idl (kinds idl) with
+            match Gen.fsharpModule "Synthesised745" (checkedOf idl) (kinds idl) with
             | Ok m -> m
             | Error e -> failtestf "the F# backend refused: %s" (CodegenError.describe e)
 
@@ -2173,7 +2173,7 @@ module private Synthesised745 =
     /// The generated TypeScript codec under node, a line per document; `None` without `node`.
     let typescriptLeg (idl: Idl) (docs: string list) : string list option =
         let moduleText =
-            match Gen.typescriptModule idl (kinds idl) with
+            match Gen.typescriptModule (checkedOf idl) (kinds idl) with
             | Ok m -> m
             | Error e -> failtestf "the TypeScript backend refused: %s" (CodegenError.describe e)
 
@@ -2209,7 +2209,7 @@ let synthesisedInValueSpace =
 
           testCase "the F* model does not state the numeric vocabulary, so these hosts are its only witnesses"
           <| fun _ ->
-              match FStarTarget.vocabularyModule "M" Synthesised745.numbers [ "Link" ] with
+              match FStarTarget.vocabularyModule "M" (checkedOf Synthesised745.numbers) [ "Link" ] with
               | Ok _ -> failtest "the F* target modelled a synthesised value holding a number"
               | Error e -> Expect.stringContains (CodegenError.describe e) "holds a number" "refused by name"
 

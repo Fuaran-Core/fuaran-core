@@ -72,7 +72,7 @@ let private refusedAtPresence (v: Idl) =
     | None -> failtestf "expected the non-empty refusal, got %A" (fs |> List.map VocabularyFault.describe)
 
 let private fsModule (v: Idl) =
-    match Gen.fsharpModuleDerived GenSupport.Empty [ Derivation.SpecDecoders ] "OmitWhenEmpty" v kinds with
+    match Gen.fsharpModuleDerived GenSupport.Empty [ Derivation.SpecDecoders ] "OmitWhenEmpty" (checkedOf v) kinds with
     | Ok s -> s
     | Error e -> failtestf "the F# backend refused: %s" (CodegenError.describe e)
 
@@ -122,11 +122,11 @@ let tests =
               Expect.isEmpty (faults plain) "the plain twin"
 
               Expect.equal
-                  (Gen.fsharpTypes idl)
-                  (Gen.fsharpTypes plain)
+                  (Gen.fsharpTypes (checkedOf idl))
+                  (Gen.fsharpTypes (checkedOf plain))
                   "the declaration moves no host type: each member stays a `'T list option`"
 
-              match Gen.fsharpTypes idl with
+              match Gen.fsharpTypes (checkedOf idl) with
               | Ok t -> Expect.stringContains t "dependsOn: string list option" "the arm keeps its option type"
               | Error e -> failtestf "refused: %s" (CodegenError.describe e)
 
@@ -199,14 +199,14 @@ let tests =
           <| fun _ ->
               Expect.isFalse ((fsModule plain).Contains "dMember") "no F# member-reading helper"
 
-              match Gen.typescriptModule plain kinds with
+              match Gen.typescriptModule (checkedOf plain) kinds with
               | Ok s -> Expect.isFalse (s.Contains "dEmpty") "no TypeScript reading helper"
               | Error e -> failtestf "refused: %s" (CodegenError.describe e)
 
           testCase "the generated TypeScript codec writes [] and undefined alike and reads [] as absent (under node)"
           <| fun _ ->
               let ts =
-                  match Gen.typescriptModule idl kinds with
+                  match Gen.typescriptModule (checkedOf idl) kinds with
                   | Ok s -> s
                   | Error e -> failtestf "the TypeScript codec refused the declaration: %s" (CodegenError.describe e)
 
@@ -251,9 +251,12 @@ let tests =
 
           testCase "the JSON Schema states what the encoder writes: the member optional, an empty array readable"
           <| fun _ ->
-              Expect.equal (Gen.jsonSchema idl) (Gen.jsonSchema plain) "the declaration moves no schema"
+              Expect.equal
+                  (Gen.jsonSchema (checkedOf idl))
+                  (Gen.jsonSchema (checkedOf plain))
+                  "the declaration moves no schema"
 
-              match Gen.jsonSchema idl with
+              match Gen.jsonSchema (checkedOf idl) with
               | Ok s -> Expect.isFalse (s.Contains "minItems") "an empty array is still accepted on read"
               | Error e -> failtestf "refused: %s" (CodegenError.describe e)
 
@@ -261,7 +264,7 @@ let tests =
           <| fun _ ->
               let text = Artifact.render idl
               Expect.stringContains text "\"whenNonEmpty\"" "the presence member"
-              Expect.equal (Artifact.parse text) (Ok(Artifact.canonicalise idl)) "the round trip"
+              Expect.equal (Artifact.parse text) (Ok(checkedOf (Artifact.canonicalise idl))) "the round trip"
               Expect.isFalse ((Artifact.render plain).Contains "\"presence\"") "the plain twin carries none"
 
           testCase "the sampler never draws Some [] for a declared member, and every draw round-trips"
@@ -307,7 +310,7 @@ let tests =
               Expect.isNonEmpty (severities plain idl) "the change is reported"
 
               // Phase 723 (D290) — the model's type holds no `Some []`, and its decoder reads one as `None`.
-              match FStarTarget.vocabularyModule "M" idl kinds with
+              match FStarTarget.vocabularyModule "M" (checkedOf idl) kinds with
               | Error e -> failtestf "the F* model refused the declaration: %s" (CodegenError.describe e)
               | Ok model ->
                   Expect.stringContains model "(match tags with | Some [] -> false | _ -> true)" "the type refines it"

@@ -9,7 +9,7 @@ open Fuaran.Core.Idl.Codegen.Types
 
 /// Rewrite one committed generated module from its vocabulary.
 let private writeGen (rel: string) (modName: string) (sup: GenSupport) (idl: Fuaran.Core.Idl.Idl) (kinds: string list) =
-    match Fuaran.Core.Idl.Gen.fsharpModuleWith sup modName idl kinds with
+    match Fuaran.Core.Idl.Gen.fsharpModuleWith sup modName (checkedOf idl) kinds with
     | Ok src ->
         let p = Snapshots.repoFile rel
         File.WriteAllText(p, src)

@@ -107,7 +107,7 @@ let predicateTests =
     testList
         "Phase 732 — the vocabulary-wide predicates descend every type"
         [ testCase
-              "a hosted slot held in a tuple, a set, a keyed map or a generic's argument has its helpers emitted"
+              "a hosted slot held in a tuple, a keyed map's value or a generic's argument has its helpers emitted"
               (fun _ ->
                   for where, t, admitted in holdings hosted do
                       let idl = carriers [ kind "K" [ f "held" t Required ] ]
@@ -117,22 +117,27 @@ let predicateTests =
                           admitted
                           (sprintf "%s: whether the declaration check admits it" where)
 
-                      let src = emitted (Gen.fsharpModule "Probe" idl [ "K" ])
+                      // Phase 877 — a position the check refuses reaches no entry.
+                      if admitted then
+                          let src = emitted (Gen.fsharpModule "Probe" (checkedOf idl) [ "K" ])
 
-                      Expect.stringContains
-                          src
-                          "dHosted "
-                          (sprintf "%s: the decoder reads the slot through dHosted" where)
+                          Expect.stringContains
+                              src
+                              "dHosted "
+                              (sprintf "%s: the decoder reads the slot through dHosted" where)
 
-                      Expect.stringContains src "let private dHosted " (sprintf "%s: and the module defines it" where)
+                          Expect.stringContains
+                              src
+                              "let private dHosted "
+                              (sprintf "%s: and the module defines it" where)
 
-                      Expect.stringContains
-                          src
-                          "let private dFormat "
-                          (sprintf "%s: and the format check the slot declares" where))
+                          Expect.stringContains
+                              src
+                              "let private dFormat "
+                              (sprintf "%s: and the format check the slot declares" where))
 
           testCase
-              "a function over the message held in a tuple, a set, a keyed map or a generic's argument makes its holder generic"
+              "a function over the message held in a tuple, a keyed map's value or a generic's argument makes its holder generic"
               (fun _ ->
                   for where, t, admitted in holdings handler do
                       // `Plain` holds a node (a keyed map's value may be one), so it is generic when `K` is.
@@ -146,15 +151,21 @@ let predicateTests =
                           admitted
                           (sprintf "%s: whether the declaration check admits it" where)
 
-                      let src = emitted (Gen.fsharpModule "Probe" idl [ "K"; "Plain" ])
+                      // Phase 877 — a position the check refuses reaches no entry.
+                      if admitted then
+                          let src = emitted (Gen.fsharpModule "Probe" (checkedOf idl) [ "K"; "Plain" ])
 
-                      Expect.stringContains src "KSpec<'Msg> =" (sprintf "%s: the holder binds the parameter" where)
-                      Expect.stringContains src "Node<'Msg> =" (sprintf "%s: and so does the node" where)
+                          Expect.stringContains
+                              src
+                              "KSpec<'Msg> ="
+                              (sprintf "%s: the holder binds the parameter" where)
 
-                      Expect.stringContains
-                          src
-                          "PlainSpec<'Msg> ="
-                          (sprintf "%s: and a kind holding a node as a keyed map's value" where)) ]
+                          Expect.stringContains src "Node<'Msg> =" (sprintf "%s: and so does the node" where)
+
+                          Expect.stringContains
+                              src
+                              "PlainSpec<'Msg> ="
+                              (sprintf "%s: and a kind holding a node as a keyed map's value" where)) ]
 
 // ---------------------------------------------------------------------------
 // The committed generated module over the fixture vocabulary ([[ParameterisedRecordsIdl]]): compiled
@@ -456,7 +467,7 @@ let printerAndRefusalTests =
               // `value` is the record's parameter: an enum at one reference, a record at another.
               Expect.equal
                   (Gen.fsharpValue
-                      idl
+                      (checkedOf idl)
                       (TRecord("Entry", [ TStr; TEnum "Direction" ]))
                       (VRecord [ "key", VStr "name"; "value", VEnum "desc" ]))
                   (Ok "(Ok({ Key = \"name\"; Value = Some(Direction.desc) }) : Result<_, Fuaran.Core.DecodeError>)")
@@ -464,7 +475,7 @@ let printerAndRefusalTests =
 
               Expect.equal
                   (Gen.fsharpValue
-                      idl
+                      (checkedOf idl)
                       (TRecord("Labelled", [ TRecord("Ranged", [ TInt ]) ]))
                       (VRecord [ "label", VStr "w"; "value", VRecord [ "low", VInt 2; "high", VInt 4 ] ]))
                   (Ok
@@ -474,7 +485,7 @@ let printerAndRefusalTests =
               // The value does not fit the argument: refused, not printed at the declared variable.
               Expect.isError
                   (Gen.fsharpValue
-                      idl
+                      (checkedOf idl)
                       (TRecord("Labelled", [ TInt ]))
                       (VRecord [ "label", VStr "w"; "value", VStr "x" ]))
                   "a string where the argument is an integer")
@@ -507,7 +518,7 @@ let printerAndRefusalTests =
               Expect.isEmpty (Declare.errors atParameter) "the declaration is admitted"
 
               Expect.stringContains
-                  (emitted (Gen.fsharpModule "Probe" atParameter [ "K" ]))
+                  (emitted (Gen.fsharpModule "Probe" (checkedOf atParameter) [ "K" ]))
                   "(match s.Pin with | { Label = \"a\"; Value = 3 } -> None | _ -> Some(\"pin\", (encPinned JInt) s.Pin))"
                   "the member at the parameter is an integer literal")
 
@@ -536,7 +547,7 @@ let printerAndRefusalTests =
                   Expect.isEmpty (Declare.errors idl) (what + ": the declaration is admitted")
 
                   Expect.equal
-                      (Gen.fsharpModule "Probe" idl [ "K" ])
+                      (Gen.fsharpModule "Probe" (checkedOf idl) [ "K" ])
                       (Error(CodegenError.UnsupportedDefault(TVar "T", VInt 0)))
                       (what + ": refused as a default no literal spells"))
 
@@ -551,7 +562,7 @@ let printerAndRefusalTests =
 
                   // The structural module emits the record; only the per-declaration walk refuses.
                   Expect.isOk
-                      (Gen.fsharpModule "Probe" idl [ "K"; "Leaf" ])
+                      (Gen.fsharpModule "Probe" (checkedOf idl) [ "K"; "Leaf" ])
                       "the codec reads the node through the argument"
 
                   Expect.stringContains
@@ -560,7 +571,7 @@ let printerAndRefusalTests =
                               GenSupport.Empty
                               [ Derivation.KeyedPositions ]
                               "Probe"
-                              idl
+                              (checkedOf idl)
                               [ "K"; "Leaf" ]
                       ))
                       "a node held through a type argument of the generic record 'Box'"
@@ -580,7 +591,7 @@ let printerAndRefusalTests =
                               GenSupport.Empty
                               [ Derivation.KeyedPositions ]
                               "Probe"
-                              asUnion
+                              (checkedOf asUnion)
                               [ "K"; "Leaf" ]
                       ))
                       "a node held through a type argument of the generic union 'Box'"
@@ -599,7 +610,7 @@ let printerAndRefusalTests =
                       { vocabulary [ kind "K" [ f "boxed" (TRecord("Box", [ handler ])) Required ] ] with
                           Records = [ record "Box" [ "T" ] [ f "held" (TVar "T") Required ] ] }
 
-                  let src = emitted (Gen.fsharpModule "Probe" idl [ "K" ])
+                  let src = emitted (Gen.fsharpModule "Probe" (checkedOf idl) [ "K" ])
 
                   Expect.stringContains
                       src
@@ -609,7 +620,14 @@ let printerAndRefusalTests =
                   Expect.stringContains src "Box<'T> =" "and the record is generic in its own parameter alone"
 
                   Expect.stringContains
-                      (refusal (Gen.fsharpModuleDerived GenSupport.Empty [ Derivation.MapMsg ] "Probe" idl [ "K" ]))
+                      (refusal (
+                          Gen.fsharpModuleDerived
+                              GenSupport.Empty
+                              [ Derivation.MapMsg ]
+                              "Probe"
+                              (checkedOf idl)
+                              [ "K" ]
+                      ))
                       "the message map through a type argument of 'Box' at K.boxed"
                       "by the record's name and the member")
 
@@ -631,11 +649,18 @@ let printerAndRefusalTests =
                                   f "next" (TRecord("Grow", [ TList(TVar "T") ])) Optional ] ] }
 
               Expect.isOk
-                  (Gen.fsharpModule "Probe" idl [ "K" ])
+                  (Gen.fsharpModule "Probe" (checkedOf idl) [ "K" ])
                   "the codec emits the growing record (F# recurses polymorphically)"
 
               Expect.stringContains
-                  (refusal (Gen.fsharpModuleDerived GenSupport.Empty [ Derivation.Fold "Tree" ] "Probe" idl [ "K" ]))
+                  (refusal (
+                      Gen.fsharpModuleDerived
+                          GenSupport.Empty
+                          [ Derivation.Fold "Tree" ]
+                          "Probe"
+                          (checkedOf idl)
+                          [ "K" ]
+                  ))
                   "a fold over 'Tree' through the generic record 'Grow', which has no finite set of instantiations: Grow<'T> reaches Grow<list<'T>>"
                   "by the union's and the record's names")
 
@@ -653,14 +678,14 @@ let printerAndRefusalTests =
                             [ kind "K" [ f "plain" (TRecord("Plain", pars |> List.map (fun _ -> TInt))) Required ] ] with
                           Records = [ record "Plain" pars [ f "n" TInt Required; f "onTick" hostOnly HostOnly ] ] }
 
-                  let plain = emitted (Gen.fsharpModule "Probe" (idl []) [ "K" ])
+                  let plain = emitted (Gen.fsharpModule "Probe" (checkedOf (idl [])) [ "K" ])
 
                   Expect.stringContains
                       plain
                       "[<CustomEquality; NoComparison>]\ntype Plain ="
                       "the record compares its wire members"
 
-                  let generic = emitted (Gen.fsharpModule "Probe" (idl [ "T" ]) [ "K" ])
+                  let generic = emitted (Gen.fsharpModule "Probe" (checkedOf (idl [ "T" ])) [ "K" ])
                   Expect.stringContains generic "type Plain<'T> =" "the generic record is declared"
                   Expect.isFalse (generic.Contains "CustomEquality") "and takes no custom equality") ]
 
@@ -733,7 +758,7 @@ let defaultedTests =
                               Annotations = Annotations.Empty
                               Inline = false } ] }
 
-              let text = emitted (Gen.fsharpModule "Probe" plain [ "K" ])
+              let text = emitted (Gen.fsharpModule "Probe" (checkedOf plain) [ "K" ])
               Expect.stringContains text "(if s.P = { Tag = \"\"; N = 0 } then None else " "tested by `=`, as before"
               Expect.isFalse (text.Contains "match s.P with") "not by a match")
 
@@ -789,7 +814,7 @@ let defaultedTests =
 /// Compile (and run) `body` after the module `idl` generates; the lines it prints, or a failure.
 let private compiled (stem: string) (idl: Idl) (body: string) : string list =
     let decls =
-        emitted (Gen.fsharpModule "Probe749" idl (idl.Kinds |> List.map _.Tag))
+        emitted (Gen.fsharpModule "Probe749" (checkedOf idl) (idl.Kinds |> List.map _.Tag))
         |> fun m -> m.Replace("module Probe749\n", "")
 
     let dllRef (name: string) =
@@ -897,7 +922,10 @@ let plainRecordOmitTests =
                           Unions = unions
                           Records = records }
 
-                  Expect.stringContains (emitted (Gen.fsharpModule "Probe749" idl [ "K" ])) test "the omit test"
+                  Expect.stringContains
+                      (emitted (Gen.fsharpModule "Probe749" (checkedOf idl) [ "K" ]))
+                      test
+                      "the omit test"
 
                   let lines =
                       compiled
@@ -1055,7 +1083,7 @@ let scaffoldValueTests =
                   let at = TUnion("Choice", (if generic then [ TInt ] else []))
 
                   let value =
-                      match Gen.fsharpValue idl at (VUnion("Choice1Of2", [ "v", VInt 4 ])) with
+                      match Gen.fsharpValue (checkedOf idl) at (VUnion("Choice1Of2", [ "v", VInt 4 ])) with
                       | Ok v -> v
                       | Error e -> failtestf "refused: %A" e
 
@@ -1077,11 +1105,15 @@ let nodelessTests =
                       Unions = [ union "Act" [] [ "Run", [ f "n" TInt Required ]; "Idle", [] ] ]
                       Records = [ record "Cfg" [] [ f "act" (TUnion("Act", [])) Required ] ] }
 
-              let src = emitted (Gen.fsharpModule "Probe749" idl [])
+              let src = emitted (Gen.fsharpModule "Probe749" (checkedOf idl) [])
               Expect.isFalse (src.Contains "NodeKind") "no node kind"
               Expect.isFalse (src.Contains "decodeNode") "no node entry"
               Expect.equal (compiled "nodeless" idl "printfn \"compiled\"") [ "compiled" ] "the module compiles"
-              Expect.stringContains (emitted (Gen.fsharpTypes idl)) "Cfg" "the types alone emit, with no node")
+
+              Expect.stringContains
+                  (emitted (Gen.fsharpTypes (checkedOf idl)))
+                  "Cfg"
+                  "the types alone emit, with no node")
 
           testCase "refuses by name a member holding a node" (fun _ ->
               let idl =
@@ -1090,7 +1122,7 @@ let nodelessTests =
 
               // The module reaches declarations from the kinds it emits, so with none it reaches no
               // member; the type declarations take every declaration, and meet this one.
-              match Gen.fsharpTypes idl with
+              match Gen.fsharpTypes (checkedOf idl) with
               | Ok _ -> failtest "a node held with no kind was emitted"
               | Error e ->
                   Expect.stringContains

@@ -12,17 +12,18 @@ open Fuaran.Core.Idl.Emit
 /// modules under `Emit/`, each over the one `Decl` resolution. The types it takes and answers
 /// (`GenSupport`, `KindProjection`, `Derivation`) are declared in `Fuaran.Core.Idl.Codegen.Types`
 /// since Phase 524, ahead of every emitter, so no emitter reads a mirror of them.
+///
+/// Phase 877 (DECISIONS.md D310) — every entry takes a [[CheckedIdl]], the vocabulary the declaration
+/// check admitted, and none takes an `Idl`: a vocabulary the check refuses has no route to generated text,
+/// and the check runs once for a vocabulary however many targets it is generated for.
 module Gen =
 
     /// Which declarations are generic in `'Msg` — see `Decl.msgCarrying`.
     let internal msgCarrying (idl: Idl) : Set<string> = Decl.msgCarrying idl
 
     /// The F# type declarations for a whole vocabulary, from the one type emitter (Phase 293).
-    let fsharpTypes (idl: Idl) : Result<string, CodegenError> =
-        Decl.declared idl
-        |> Decl.laidOut
-        |> Result.bind Decl.referencesApplied
-        |> Result.bind FSharpTypes.fsharpTypes
+    let fsharpTypes (vocabulary: CheckedIdl) : Result<string, CodegenError> =
+        FSharpTypes.fsharpTypes (Decl.declared vocabulary.Idl)
 
     /// Emit a compiling, self-contained F# encoder module (`moduleName`) for the named kinds,
     /// drawing in the enums/unions they transitively reference, under the declared support.
@@ -30,13 +31,10 @@ module Gen =
     let fsharpModuleWith
         (sup: GenSupport)
         (moduleName: string)
-        (idl: Idl)
+        (vocabulary: CheckedIdl)
         (kindTags: string list)
         : Result<string, CodegenError> =
-        Decl.resolve idl sup.KindProjections kindTags
-        |> Decl.laidOut
-        |> Result.bind Decl.referencesApplied
-        |> Result.bind (FSharpCodec.fsharpModuleWith sup moduleName)
+        FSharpCodec.fsharpModuleWith sup moduleName (Decl.resolve vocabulary.Idl sup.KindProjections kindTags)
 
     /// `fsharpModuleWith` plus the requested structural derivations (Phase 374) and, under
     /// `Derivation.SpecDecoders`, the collecting decoders and public per-spec entries (Phase 377),
@@ -46,18 +44,20 @@ module Gen =
         (sup: GenSupport)
         (derivations: Derivation list)
         (moduleName: string)
-        (idl: Idl)
+        (vocabulary: CheckedIdl)
         (kindTags: string list)
         : Result<string, CodegenError> =
-        Decl.resolve idl sup.KindProjections kindTags
-        |> Decl.laidOut
-        |> Result.bind Decl.referencesApplied
-        |> Result.bind (FSharpCodec.fsharpModuleDerived sup derivations moduleName)
+        Decl.resolve vocabulary.Idl sup.KindProjections kindTags
+        |> FSharpCodec.fsharpModuleDerived sup derivations moduleName
 
     /// The pre-945 entry — `fsharpModuleWith` under an empty declared-support record,
     /// emitting byte-identically to the generator before the support channel existed.
-    let fsharpModule (moduleName: string) (idl: Idl) (kindTags: string list) : Result<string, CodegenError> =
-        fsharpModuleWith GenSupport.Empty moduleName idl kindTags
+    let fsharpModule
+        (moduleName: string)
+        (vocabulary: CheckedIdl)
+        (kindTags: string list)
+        : Result<string, CodegenError> =
+        fsharpModuleWith GenSupport.Empty moduleName vocabulary kindTags
 
     /// Phase 550 — a CODEC-ONLY F# module over host-declared types (see [[CodecOnly]]): an abbreviation
     /// of each reached declaration's host type, the encoder and decoder groups the structural module
@@ -68,10 +68,9 @@ module Gen =
         (sup: GenSupport)
         (request: CodecOnly)
         (moduleName: string)
-        (idl: Idl)
+        (vocabulary: CheckedIdl)
         : Result<string, CodegenError> =
-        Decl.referencesAppliedIdl idl
-        |> Result.bind (fun () -> FSharpCodecOnly.fsharpCodecModule sup request moduleName idl)
+        FSharpCodecOnly.fsharpCodecModule sup request moduleName vocabulary.Idl
 
     /// Phase 685 — `fsharpCodecModule` with a per-root visibility option: each root `internalWriters`
     /// names emits its `encode<Name>` `internal`, so a host type's writer stays inside its package
@@ -83,39 +82,35 @@ module Gen =
         (request: CodecOnly)
         (internalWriters: string list)
         (moduleName: string)
-        (idl: Idl)
+        (vocabulary: CheckedIdl)
         : Result<string, CodegenError> =
-        Decl.referencesAppliedIdl idl
-        |> Result.bind (fun () -> FSharpCodecOnly.fsharpCodecModuleWith sup request internalWriters moduleName idl)
+        FSharpCodecOnly.fsharpCodecModuleWith sup request internalWriters moduleName vocabulary.Idl
 
     /// The JSON Schema (draft 2020-12) of the vocabulary's wire.
-    let jsonSchema (idl: Idl) : Result<string, CodegenError> =
-        Decl.declared idl
-        |> Decl.laidOut
-        |> Result.bind Decl.referencesApplied
-        |> Result.bind JsonSchema.jsonSchema
+    let jsonSchema (vocabulary: CheckedIdl) : Result<string, CodegenError> =
+        JsonSchema.jsonSchema (Decl.declared vocabulary.Idl)
 
     /// Phase 644 — the JSON Schema (draft 2020-12) of the arguments of every method of every
     /// contract, in the shape a tool definition takes: one object schema a method, keyed
     /// `<contract>.<method>`, contracts and methods in declared order. Empty for a vocabulary that
     /// declares no contract. Nothing a runtime needs is emitted: no client, server table,
     /// protocol, route, envelope or tool executor.
-    let contractArgumentSchemas (idl: Idl) : Result<(string * string) list, CodegenError> =
-        Decl.declared idl
-        |> Decl.laidOut
-        |> Result.bind Decl.referencesApplied
-        |> Result.bind (fun decl ->
-            (Ok [], idl.Contracts |> List.collect (fun c -> c.Methods |> List.map (fun m -> c, m)))
-            ||> List.fold (fun acc (c, m) ->
-                match acc, JsonSchema.methodArguments decl c m with
-                | Error e, _
-                | _, Error e -> Error e
-                | Ok done_, Ok schema -> Ok(done_ @ [ c.Name + "." + m.Id, Fuaran.Core.Json.render schema ])))
+    let contractArgumentSchemas (vocabulary: CheckedIdl) : Result<(string * string) list, CodegenError> =
+        let decl = Decl.declared vocabulary.Idl
+
+        (Ok [],
+         vocabulary.Idl.Contracts
+         |> List.collect (fun c -> c.Methods |> List.map (fun m -> c, m)))
+        ||> List.fold (fun acc (c, m) ->
+            match acc, JsonSchema.methodArguments decl c m with
+            | Error e, _
+            | _, Error e -> Error e
+            | Ok done_, Ok schema -> Ok(done_ @ [ c.Name + "." + m.Id, Fuaran.Core.Json.render schema ]))
 
     /// Phase 644 — the JSON Schema of one method's arguments, named `<contract>.<method>`; a name
     /// the vocabulary does not declare is refused.
-    let methodArgumentsSchema (idl: Idl) (method: string) : Result<string, CodegenError> =
-        contractArgumentSchemas idl
+    let methodArgumentsSchema (vocabulary: CheckedIdl) (method: string) : Result<string, CodegenError> =
+        contractArgumentSchemas vocabulary
         |> Result.bind (fun all ->
             match all |> List.tryFind (fun (name, _) -> name = method) with
             | Some(_, schema) -> Ok schema
@@ -152,10 +147,8 @@ module Gen =
     /// D190, D288) — it applies a member's aliases, an enum case's aliases and every presence condition,
     /// as the interpreter and the F# codec do; the declarations leg is unaffected, since neither shape
     /// moves a type.
-    let typescriptModule (idl: Idl) (kindTags: string list) : Result<string, CodegenError> =
-        Decl.laidOut (Decl.resolve idl Map.empty kindTags)
-        |> Result.bind Decl.referencesApplied
-        |> Result.bind TypeScriptCodec.typescriptModule
+    let typescriptModule (vocabulary: CheckedIdl) (kindTags: string list) : Result<string, CodegenError> =
+        TypeScriptCodec.typescriptModule (Decl.resolve vocabulary.Idl Map.empty kindTags)
 
     /// Phase 380 — `typescriptModule` plus the requested derivations, the TypeScript host's
     /// `fsharpModuleDerived`: the same requests, appended after the module's members with one
@@ -166,26 +159,21 @@ module Gen =
     /// and carries no message type, so there is nothing to map.
     let typescriptModuleDerived
         (derivations: Derivation list)
-        (idl: Idl)
+        (vocabulary: CheckedIdl)
         (kindTags: string list)
         : Result<string, CodegenError> =
         tsDerives derivations
-        |> Result.bind (fun () -> Decl.laidOut (Decl.resolve idl Map.empty kindTags))
-        |> Result.bind Decl.referencesApplied
-        |> Result.bind (TypeScriptDerived.typescriptModuleDerived derivations)
+        |> Result.bind (fun () ->
+            TypeScriptDerived.typescriptModuleDerived derivations (Decl.resolve vocabulary.Idl Map.empty kindTags))
 
     /// A TypeScript value literal for an authored value of a declared type, in the decoder's shape: the
     /// one printer of a value on this host, which also prints the literal a decoder restores at a default.
-    let typescriptValue (idl: Idl) (t: IdlType) (v: IdlValue) : Result<string, CodegenError> =
-        Decl.referencesAppliedIdl idl
-        |> Result.bind (fun () -> TypeScriptCodec.typescriptValue idl t v)
+    let typescriptValue (vocabulary: CheckedIdl) (t: IdlType) (v: IdlValue) : Result<string, CodegenError> =
+        TypeScriptCodec.typescriptValue vocabulary.Idl t v
 
     /// The TypeScript type declarations for the named kinds.
-    let typescriptDeclarations (idl: Idl) (kindTags: string list) : Result<string, CodegenError> =
-        Decl.resolve idl Map.empty kindTags
-        |> Decl.laidOut
-        |> Result.bind Decl.referencesApplied
-        |> Result.bind TypeScriptDeclarations.typescriptDeclarations
+    let typescriptDeclarations (vocabulary: CheckedIdl) (kindTags: string list) : Result<string, CodegenError> =
+        TypeScriptDeclarations.typescriptDeclarations (Decl.resolve vocabulary.Idl Map.empty kindTags)
 
     /// Phase 381 — `typescriptDeclarations` plus one declaration per member
     /// `typescriptModuleDerived` exports under the same requests, so the derived module and its
@@ -195,19 +183,19 @@ module Gen =
     /// nothing, as the module exports nothing for it, and the file's header comment says why.
     let typescriptDeclarationsDerived
         (derivations: Derivation list)
-        (idl: Idl)
+        (vocabulary: CheckedIdl)
         (kindTags: string list)
         : Result<string, CodegenError> =
         tsDerives derivations
-        |> Result.bind (fun () -> Decl.laidOut (Decl.resolve idl Map.empty kindTags))
-        |> Result.bind Decl.referencesApplied
-        |> Result.bind (TypeScriptDerived.typescriptDeclarationsDerived derivations)
+        |> Result.bind (fun () ->
+            TypeScriptDerived.typescriptDeclarationsDerived
+                derivations
+                (Decl.resolve vocabulary.Idl Map.empty kindTags))
 
     /// An authored value as compilable F# source — the scaffold leg: an expression of type
     /// `Result<'T, DecodeError>` since Phase 384, a hosted slot's codec refusal its `Error`.
-    let fsharpValue (idl: Idl) (t: IdlType) (v: IdlValue) : Result<string, CodegenError> =
-        Decl.referencesAppliedIdl idl
-        |> Result.bind (fun () -> Scaffold.fsharpValue idl t v)
+    let fsharpValue (vocabulary: CheckedIdl) (t: IdlType) (v: IdlValue) : Result<string, CodegenError> =
+        Scaffold.fsharpValue vocabulary.Idl t v
 
     /// The provenance header every scaffold leg emits.
     let provenanceHeader (commentPrefix: string) (sourceWireHash: string) (actor: string) : string =

@@ -477,7 +477,7 @@ let tests =
                             [ AddField(OwnerKind "Holder", f "extra" (TRecord("Box", [ TInt ])) Optional) ]
                             "the reference's arguments are read"
 
-                        match Proposal.applyDelta boxed proposal.Delta with
+                        match Proposal.applyDelta (checkedOf boxed) proposal.Delta with
                         | Error e -> failtestf "the delta was refused: %s" e
                         | Ok proposed ->
                             let extra (v: IdlValue) =
@@ -490,10 +490,12 @@ let tests =
                                 )
 
                             Expect.isOk
-                                (Encode.encode proposed (extra (VInt 7)))
+                                (Encode.encode proposed.Idl (extra (VInt 7)))
                                 "a document holds the member at the argument"
 
-                            Expect.isError (Encode.encode proposed (extra (VStr "seven"))) "and no other type there")
+                            Expect.isError
+                                (Encode.encode proposed.Idl (extra (VStr "seven")))
+                                "and no other type there")
 
                 testCase "a read delta naming a host-surface type as an argument is refused at the argument" (fun _ ->
                     let delta =
@@ -519,18 +521,22 @@ let tests =
                             "NotAdmitted at the argument's tag, as a union reference's argument is")
 
                 testCase "a delta may widen a generic record at its own parameter" (fun _ ->
-                    match Proposal.applyDelta boxed [ AddField(OwnerRecord "Box", f "spare" (TVar "T") Optional) ] with
+                    match
+                        Proposal.applyDelta
+                            (checkedOf boxed)
+                            [ AddField(OwnerRecord "Box", f "spare" (TVar "T") Optional) ]
+                    with
                     | Error e -> failtestf "refused: %s" e
                     | Ok proposed ->
                         Expect.equal
-                            ((proposed.Records |> List.find (fun r -> r.Name = "Box")).Fields
+                            ((proposed.Idl.Records |> List.find (fun r -> r.Name = "Box")).Fields
                              |> List.map _.Name)
                             [ "value"; "more"; "maybe"; "spare" ]
                             "the member is appended to the record")
 
                 testCase "a delta that breaks one of the declaration's three rules is refused by applyDelta" (fun _ ->
                     let refusal (delta: ProposalDelta list) : string =
-                        match Proposal.applyDelta boxed delta with
+                        match Proposal.applyDelta (checkedOf boxed) delta with
                         | Ok _ -> failtestf "the delta was applied: %A" delta
                         | Error e -> e
 

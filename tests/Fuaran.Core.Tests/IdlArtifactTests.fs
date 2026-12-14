@@ -157,10 +157,10 @@ let tests =
                     match Artifact.parse text with
                     | Error m -> failtestf "the undeclared artifact did not parse: %s" m
                     | Ok back ->
-                        Expect.equal back.Harden HardenPolicy.Undeclared "the declaration survives the round trip"
+                        Expect.equal back.Idl.Harden HardenPolicy.Undeclared "the declaration survives the round trip"
 
                         Expect.notEqual
-                            back.Harden
+                            back.Idl.Harden
                             retiredDefaultTokens
                             "and is still a different claim from the tokens the engine used to supply") ]
 
@@ -174,10 +174,13 @@ let tests =
                         match Artifact.parse text with
                         | Error m -> failtestf "'%s': the artifact did not parse: %s" name m
                         | Ok back ->
-                            Expect.equal (Artifact.render back) text (sprintf "'%s': the bytes are not stable" name)
+                            Expect.equal
+                                (Artifact.render back.Idl)
+                                text
+                                (sprintf "'%s': the bytes are not stable" name)
 
                             Expect.equal
-                                back.Harden
+                                back.Idl.Harden
                                 policy
                                 (sprintf "'%s': the policy survived the round trip exactly" name))
 
@@ -204,12 +207,12 @@ let tests =
                     | Error m -> failtestf "the pre-179 artifact did not parse: %s" m
                     | Ok back ->
                         Expect.equal
-                            back.Harden
+                            back.Idl.Harden
                             HardenPolicy.Undeclared
                             "an absent block reads as Undeclared — Phase 180's inversion"
 
                         Expect.notEqual
-                            back.Harden
+                            back.Idl.Harden
                             retiredDefaultTokens
                             "the tokens the engine used to supply are not supplied by anything now")
 
@@ -226,12 +229,12 @@ let tests =
                     | Error m -> failtestf "the pre-179 artifact did not parse: %s" m
                     | Ok back ->
                         Expect.equal
-                            (Artifact.render back)
+                            (Artifact.render back.Idl)
                             (Artifact.render (at HardenPolicy.Undeclared))
                             "the re-render declares nothing, because the artifact declared nothing"
 
                         Expect.notEqual
-                            (Artifact.render back)
+                            (Artifact.render back.Idl)
                             (Artifact.render idl)
                             "and is NOT the artifact the tokens would have produced — the meaning moved, deliberately")
 
@@ -245,7 +248,7 @@ let tests =
                     | Error m -> failtestf "the pre-179 artifact did not parse: %s" m
                     | Ok back ->
                         Expect.equal
-                            (Artifact.render back)
+                            (Artifact.render back.Idl)
                             (Artifact.render idl)
                             "the re-render is the current artifact, block included") ]
 
@@ -353,7 +356,7 @@ let identityAndWireFormTests =
               match Artifact.identityOf text, Artifact.parse text with
               | Ok readBack, Ok idl ->
                   Expect.equal readBack identity "the identity reads back"
-                  Expect.equal (Artifact.renderWith readBack idl) text "and the artifact re-renders byte-for-byte"
+                  Expect.equal (Artifact.renderWith readBack idl.Idl) text "and the artifact re-renders byte-for-byte"
               | e1, e2 -> failtestf "did not read back: %A / %A" e1 e2)
 
           testCase "render declares no identity: no name and no description (D40 amended)" (fun _ ->
@@ -393,10 +396,10 @@ let identityAndWireFormTests =
 
                       match Artifact.parse text with
                       | Ok back ->
-                          Expect.equal (Artifact.render back) text (sprintf "re-renders (%A, %A)" wire format)
+                          Expect.equal (Artifact.render back.Idl) text (sprintf "re-renders (%A, %A)" wire format)
 
                           Expect.equal
-                              back.Kinds.Head.Fields.Head.Type
+                              back.Idl.Kinds.Head.Fields.Head.Type
                               idl.Kinds.Head.Fields.Head.Type
                               "the slot reads back"
                       | Error e -> failtestf "did not parse: %s" e
@@ -710,7 +713,7 @@ let codecTests =
               for v in [ atDefaults; offDefaults ] do
                   Expect.equal
                       (Artifact.parse (Artifact.render v))
-                      (Ok(Artifact.canonicalise v))
+                      (Ok(checkedOf (Artifact.canonicalise v)))
                       "and each side reads back to its vocabulary")
 
           testCase "the reader is strict and collects every defect at its path" (fun _ ->
@@ -883,7 +886,7 @@ let codecTests =
 
                   match Artifact.parseDetailed text, Artifact.identityOf text with
                   | Ok idl, Ok identity ->
-                      Expect.equal (Artifact.renderWith identity idl) text "byte for byte, under its own identity"
+                      Expect.equal (Artifact.renderWith identity idl.Idl) text "byte for byte, under its own identity"
                       Expect.isTrue (accepts (build Artifact.schema) text) "and the schema accepts it"
                   | e1, e2 -> failtestf "the corpus artifact did not read: %A / %A" e1 e2) ]
 

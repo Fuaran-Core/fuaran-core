@@ -81,7 +81,18 @@ let private jsString (s: string) : string =
 
 /// The generated TypeScript module for every kind of a vocabulary.
 let private tsModuleOf (idl: Idl) : string =
-    match Gen.typescriptModule idl (idl.Kinds |> List.map _.Tag) with
+    match Gen.typescriptModule (checkedOf idl) (idl.Kinds |> List.map _.Tag) with
+    | Ok src -> src
+    | Error e -> failtestf "TypeScript codegen refused: %s" (CodegenError.describe e)
+
+/// Phase 877 — the TypeScript module of a vocabulary the declaration check refuses, through the emitter
+/// behind the public entry, which is handed no such vocabulary. The D114 evidence measures what the host
+/// does with a name the check refuses.
+let private tsModuleUnchecked (idl: Idl) : string =
+    let decl =
+        Fuaran.Core.Idl.Emit.Decl.resolve idl Map.empty (idl.Kinds |> List.map _.Tag)
+
+    match Fuaran.Core.Idl.Emit.TypeScriptCodec.typescriptModule decl with
     | Ok src -> src
     | Error e -> failtestf "TypeScript codegen refused: %s" (CodegenError.describe e)
 
@@ -166,7 +177,7 @@ let decodeVectors =
               let idl, _, _ = DecodeVectorsIdl.current ()
               let path = Snapshots.repoFile DecodeVectorsIdl.generatedFile
 
-              match Gen.fsharpModule DecodeVectorsIdl.moduleName idl (idl.Kinds |> List.map _.Tag) with
+              match Gen.fsharpModule DecodeVectorsIdl.moduleName (checkedOf idl) (idl.Kinds |> List.map _.Tag) with
               | Error e -> failtestf "codegen refused the decode-vector vocabulary: %s" (CodegenError.describe e)
               | Ok src ->
                   Expect.equal
@@ -623,7 +634,9 @@ let mutationLaw =
           testCase "drift guard: the generator still reproduces the committed CanonicalFormGenerated.fs" (fun _ ->
               let idl = CanonicalFormHostsIdl.idl
 
-              match Gen.fsharpModule CanonicalFormHostsIdl.moduleName idl (idl.Kinds |> List.map _.Tag) with
+              match
+                  Gen.fsharpModule CanonicalFormHostsIdl.moduleName (checkedOf idl) (idl.Kinds |> List.map _.Tag)
+              with
               | Error e -> failtestf "codegen refused the canonical-form vocabulary: %s" (CodegenError.describe e)
               | Ok src ->
                   Expect.equal
@@ -772,7 +785,7 @@ let cornerTests =
         [ testCase "drift guard: the generator still reproduces the committed RefusalCornersGenerated.fs" (fun _ ->
               let path = Snapshots.repoFile RefusalCornersIdl.generatedFile
 
-              match Gen.fsharpModule RefusalCornersIdl.moduleName RefusalCornersIdl.idl [ "Corner" ] with
+              match Gen.fsharpModule RefusalCornersIdl.moduleName (checkedOf RefusalCornersIdl.idl) [ "Corner" ] with
               | Error e -> failtestf "codegen refused the corner vocabulary: %s" (CodegenError.describe e)
               | Ok src ->
                   Expect.equal
@@ -897,7 +910,7 @@ let cornerTests =
 
 /// The generated declaration file for every kind of a vocabulary.
 let private tsDeclarationsOf (idl: Idl) : string =
-    match Gen.typescriptDeclarations idl (idl.Kinds |> List.map _.Tag) with
+    match Gen.typescriptDeclarations (checkedOf idl) (idl.Kinds |> List.map _.Tag) with
     | Ok src -> src
     | Error e -> failtestf "TypeScript declarations refused: %s" (CodegenError.describe e)
 
@@ -1013,7 +1026,7 @@ let declarationTests =
                                                 Presence = None
                                                 Annotations = Annotations.Empty } ] }) }
 
-                  match Gen.typescriptDeclarations idl [ "Corner" ] with
+                  match Gen.typescriptDeclarations (checkedOf idl) [ "Corner" ] with
                   | Error(CodegenError.UnsupportedConstruct(construct, _, _)) ->
                       Expect.stringContains construct (sprintf "'%s'" name) "the refusal names the type"
                   | other -> failtestf "%s: expected a typed refusal, got %A" name other)
@@ -1162,7 +1175,7 @@ let inheritedNameTests =
                       Canonical.write Rendering.CrossHost (JObj [ "id", JStr "x"; disc, JStr "K"; "a", JStr "s" ])
 
                   let script =
-                      tsModuleOf idl
+                      tsModuleUnchecked idl
                       + "\nconst __rt = (d) => { try { const r = decodeNode(d); return r.ok && encodeNode(r.value) === d; } catch (e) { return false; } };\n"
                       + "const __built = (v) => { try { return encodeNode(v) === "
                       + Canonical.write Rendering.CrossHost (JStr absent)

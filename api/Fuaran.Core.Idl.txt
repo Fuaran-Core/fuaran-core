@@ -168,10 +168,10 @@ method Fuaran.Core.Idl.Artifact.identityOf(System.String) : Microsoft.FSharp.Cor
 method Fuaran.Core.Idl.Artifact.identityOfJson(Fuaran.Core.JVal) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Idl.Artifact+Identity, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.DecodeError>>
 method Fuaran.Core.Idl.Artifact.json(Fuaran.Core.Idl.Idl) : Fuaran.Core.JVal
 method Fuaran.Core.Idl.Artifact.jsonWith(Fuaran.Core.Idl.Artifact+Identity, Fuaran.Core.Idl.Idl) : Fuaran.Core.JVal
-method Fuaran.Core.Idl.Artifact.ofJson(Fuaran.Core.JVal) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Idl.Idl, System.String>
-method Fuaran.Core.Idl.Artifact.ofJsonDetailed(Fuaran.Core.JVal) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Idl.Idl, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.DecodeError>>
-method Fuaran.Core.Idl.Artifact.parse(System.String) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Idl.Idl, System.String>
-method Fuaran.Core.Idl.Artifact.parseDetailed(System.String) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Idl.Idl, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.DecodeError>>
+method Fuaran.Core.Idl.Artifact.ofJson(Fuaran.Core.JVal) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Idl.CheckedIdl, System.String>
+method Fuaran.Core.Idl.Artifact.ofJsonDetailed(Fuaran.Core.JVal) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Idl.CheckedIdl, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.DecodeError>>
+method Fuaran.Core.Idl.Artifact.parse(System.String) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Idl.CheckedIdl, System.String>
+method Fuaran.Core.Idl.Artifact.parseDetailed(System.String) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Idl.CheckedIdl, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.DecodeError>>
 method Fuaran.Core.Idl.Artifact.render(Fuaran.Core.Idl.Idl) : System.String
 method Fuaran.Core.Idl.Artifact.renderJson(Fuaran.Core.JVal) : System.String
 method Fuaran.Core.Idl.Artifact.renderWith(Fuaran.Core.Idl.Artifact+Identity, Fuaran.Core.Idl.Idl) : System.String
@@ -181,10 +181,11 @@ method Fuaran.Core.Idl.Contract.methodName(System.String, System.String) : Syste
 method Fuaran.Core.Idl.Contract.writes(Fuaran.Core.Idl.IdlMethod) : System.Boolean
 method Fuaran.Core.Idl.ContractFaultModule.describe(Fuaran.Core.Idl.ContractFault) : System.String
 method Fuaran.Core.Idl.ContractFaultModule.name(Fuaran.Core.Idl.ContractFault) : System.String
-method Fuaran.Core.Idl.ContractProjection.capabilities(Fuaran.Core.Placement, Fuaran.Core.Idl.Idl) : Microsoft.FSharp.Core.FSharpResult`2<Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Capability>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Idl.VocabularyFault>>
-method Fuaran.Core.Idl.ContractProjection.capabilityOf(Fuaran.Core.Idl.Idl, Fuaran.Core.Placement, Fuaran.Core.Idl.IdlContract, Fuaran.Core.Idl.IdlMethod) : Fuaran.Core.Capability
+method Fuaran.Core.Idl.ContractProjection.capabilities(Fuaran.Core.Placement, Fuaran.Core.Idl.CheckedIdl) : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Capability>
+method Fuaran.Core.Idl.ContractProjection.capabilityOf(Fuaran.Core.Idl.CheckedIdl, Fuaran.Core.Placement, Fuaran.Core.Idl.IdlContract, Fuaran.Core.Idl.IdlMethod) : Fuaran.Core.Capability
 method Fuaran.Core.Idl.ContractProjection.spaceOf(Fuaran.Core.Idl.Idl, Fuaran.Core.Idl.IdlType, Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.Idl.ArgumentConstraint>) : Fuaran.Core.ValueSpace
 method Fuaran.Core.Idl.ContractProjection.typeText(Fuaran.Core.Idl.IdlType) : Microsoft.FSharp.Core.FSharpOption`1<System.String>
+method Fuaran.Core.Idl.Declare.check(Fuaran.Core.Idl.Idl) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Idl.CheckedIdl, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Idl.VocabularyFault>>
 method Fuaran.Core.Idl.Declare.enumAnnotate(Microsoft.FSharp.Collections.FSharpList`1<System.Tuple`2<System.String, Fuaran.Core.Idl.Annotations>>, Fuaran.Core.Idl.IdlEnum) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Idl.IdlEnum, Microsoft.FSharp.Collections.FSharpList`1<System.String>>
 method Fuaran.Core.Idl.Declare.enumOf(System.String, Microsoft.FSharp.Collections.FSharpList`1<System.String>) : Fuaran.Core.Idl.IdlEnum
 method Fuaran.Core.Idl.Declare.enumWireErrors(Fuaran.Core.Idl.Idl) : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Idl.VocabularyFault>
@@ -215,7 +216,7 @@ method Fuaran.Core.Idl.IdlEnum.WireOf(System.String) : System.String
 method Fuaran.Core.Idl.IdlUnion.CaseByWireTag(System.String) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.Idl.IdlUnionCase>
 method Fuaran.Core.Idl.IdlUnion.KeyedCase(System.String) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.Idl.KeyedCase>
 method Fuaran.Core.Idl.IdlUnion.WireTagOf(System.String) : System.String
-method Fuaran.Core.Idl.ProposalModule.applyDelta(Fuaran.Core.Idl.Idl, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Idl.ProposalDelta>) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Idl.Idl, System.String>
+method Fuaran.Core.Idl.ProposalModule.applyDelta(Fuaran.Core.Idl.CheckedIdl, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Idl.ProposalDelta>) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Idl.CheckedIdl, System.String>
 method Fuaran.Core.Idl.ProposalModule.ofJson(Fuaran.Core.JVal) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Idl.Proposal, System.String>
 method Fuaran.Core.Idl.ProposalModule.ofJsonDetailed(Fuaran.Core.JVal) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Idl.Proposal, Fuaran.Core.DecodeError>
 method Fuaran.Core.Idl.ProposalModule.parse(System.String) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Idl.Proposal, System.String>
@@ -258,6 +259,7 @@ property Fuaran.Core.Idl.Artifact.codec : Fuaran.Core.Codec`1<Fuaran.Core.Idl.Id
 property Fuaran.Core.Idl.Artifact.omitted : Microsoft.FSharp.Collections.FSharpList`1<System.Tuple`2<System.String, System.String>> { get }
 property Fuaran.Core.Idl.Artifact.schema : Fuaran.Core.JVal { get }
 property Fuaran.Core.Idl.Artifact.unnamed : Fuaran.Core.Idl.Artifact+Identity { get }
+property Fuaran.Core.Idl.CheckedIdl.Idl : Fuaran.Core.Idl.Idl { get }
 property Fuaran.Core.Idl.HardenPolicy.Undeclared : Fuaran.Core.Idl.HardenPolicy { get } (static)
 property Fuaran.Core.Idl.HostedFormatModule.all : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Idl.HostedFormat> { get }
 property Fuaran.Core.Idl.HostedFormatModule.known : Microsoft.FSharp.Collections.FSharpList`1<System.String> { get }
@@ -401,6 +403,7 @@ type Fuaran.Core.Idl.ArgumentConstraint+LengthBetween (type)
 type Fuaran.Core.Idl.ArgumentConstraint+Tags (type)
 type Fuaran.Core.Idl.Artifact (module)
 type Fuaran.Core.Idl.Artifact+Identity (record)
+type Fuaran.Core.Idl.CheckedIdl (record)
 type Fuaran.Core.Idl.ClosureSig (record)
 type Fuaran.Core.Idl.Contract (module)
 type Fuaran.Core.Idl.ContractFault (union)

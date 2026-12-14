@@ -192,7 +192,7 @@ let tests =
                         match
                             Gen.typescriptModuleDerived
                                 DeriveIdl.derivations
-                                DeriveIdl.deriveIdl
+                                (checkedOf DeriveIdl.deriveIdl)
                                 (DeriveIdl.deriveIdl.Kinds |> List.map _.Tag)
                         with
                         | Ok s -> s
@@ -325,8 +325,8 @@ console.log('keyed\u0001' + keyedChildren(__a).map((n) => n.id).join(','));
 
                     match Artifact.parse text with
                     | Ok back ->
-                        Expect.isTrue (recoveryOf back).Keyed "the marker survives the round trip"
-                        Expect.equal (Artifact.render back) text "byte-stable"
+                        Expect.isTrue (recoveryOf back.Idl).Keyed "the marker survives the round trip"
+                        Expect.equal (Artifact.render back.Idl) text "byte-stable"
                     | Error e -> failtestf "the artifact did not read back: %s" e)
 
                 testCase "the classifier grades a marking host-surface-only, under its own row" (fun _ ->

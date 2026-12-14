@@ -63,7 +63,7 @@ let private tooltipDelta =
 let private postIdl =
     match
         Proposal.applyDelta
-            Mini.miniIdl
+            (checkedOf Mini.miniIdl)
             [ AddField(
                   OwnerKind "Badge",
                   { Name = "tooltip"
@@ -93,7 +93,7 @@ let private encodeWith idl v =
     | Ok w -> w
     | Error e -> failwithf "fixture setup encode: %s" e
 
-let private candidateWire = encodeWith postIdl (badgeValue true)
+let private candidateWire = encodeWith postIdl.Idl (badgeValue true)
 let private plainBadgeWire = encodeWith Mini.miniIdl (badgeValue false)
 
 let private parseOrFail (text: string) =
@@ -103,7 +103,7 @@ let private parseOrFail (text: string) =
 
 let private spike (p: Proposal) =
     ProposalSpike.run
-        { Base = Mini.miniIdl
+        { Base = (checkedOf Mini.miniIdl)
           Proposal = p
           Corpus = [ "plain-badge", plainBadgeWire ]
           FuzzSeed = 20260821
@@ -272,7 +272,7 @@ let tests =
                     let before = Artifact.render Mini.miniIdl
 
                     Proposal.applyDelta
-                        Mini.miniIdl
+                        (checkedOf Mini.miniIdl)
                         [ AddField(
                               OwnerKind "Badge",
                               { Name = "x"
@@ -293,7 +293,7 @@ let tests =
                 testCase "a collision is refused rather than overwritten" (fun _ ->
                     match
                         Proposal.applyDelta
-                            Mini.miniIdl
+                            (checkedOf Mini.miniIdl)
                             [ AddField(
                                   OwnerKind "Badge",
                                   { Name = "label"
@@ -311,7 +311,7 @@ let tests =
                 testCase "an unknown owner is refused" (fun _ ->
                     match
                         Proposal.applyDelta
-                            Mini.miniIdl
+                            (checkedOf Mini.miniIdl)
                             [ AddField(
                                   OwnerKind "NoSuchKind",
                                   { Name = "x"
@@ -329,7 +329,7 @@ let tests =
                 testCase "adding a kind that already exists is refused" (fun _ ->
                     match
                         Proposal.applyDelta
-                            Mini.miniIdl
+                            (checkedOf Mini.miniIdl)
                             [ AddKind
                                   { Tag = "Badge"
                                     Category = "Display"
@@ -375,7 +375,7 @@ let tests =
 
                     let r =
                         ProposalSpike.run
-                            { Base = Mini.miniIdl
+                            { Base = (checkedOf Mini.miniIdl)
                               Proposal = p
                               Corpus = []
                               FuzzSeed = 20260821
@@ -423,7 +423,7 @@ let tests =
                     withCommandInputs (completeJson tooltipDelta candidateWire) (fun path ->
                         let expected =
                             ProposalSpike.run
-                                { Base = Mini.miniIdl
+                                { Base = (checkedOf Mini.miniIdl)
                                   Proposal = parseOrFail (completeJson tooltipDelta candidateWire)
                                   Corpus = [ "plain-badge.json", plainBadgeWire ]
                                   FuzzSeed = commandSeed
@@ -619,9 +619,9 @@ let admissionTests =
               | [ AddField(_, f) ] -> Expect.equal f.Annotations.Doc (Some "A hover hint.") "the doc is read"
               | other -> failtestf "one field addition: %A" other
 
-              match Proposal.applyDelta Mini.miniIdl p.Delta with
+              match Proposal.applyDelta (checkedOf Mini.miniIdl) p.Delta with
               | Ok idl ->
-                  let badge = idl.Kinds |> List.find (fun k -> k.Tag = "Badge")
+                  let badge = idl.Idl.Kinds |> List.find (fun k -> k.Tag = "Badge")
                   let tooltip = badge.Fields |> List.find (fun f -> f.Name = "tooltip")
 
                   Expect.equal

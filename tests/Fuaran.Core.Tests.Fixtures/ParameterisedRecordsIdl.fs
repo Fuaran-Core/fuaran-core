@@ -179,7 +179,7 @@ let generatedFile = "tests/Fuaran.Core.Tests/ParameterisedRecordsGenerated.fs"
 
 /// The module text the generator emits for `idl`, with the collecting decoders requested.
 let generate () : Result<string, CodegenError> =
-    Gen.fsharpModuleDerived GenSupport.Empty [ Derivation.SpecDecoders ] moduleName idl kindTags
+    Gen.fsharpModuleDerived GenSupport.Empty [ Derivation.SpecDecoders ] moduleName (checkedOf idl) kindTags
 
 // ---------------------------------------------------------------------------
 // The second wire configuration the three-host differential runs (the document and score
@@ -218,7 +218,7 @@ let flatGeneratedFile =
 
 /// The plain structural module the generator emits for [[flat]].
 let generateFlat () : Result<string, CodegenError> =
-    Gen.fsharpModule flatModuleName flat kindTags
+    Gen.fsharpModule flatModuleName (checkedOf flat) kindTags
 
 // ---------------------------------------------------------------------------
 // The derived members and the codec-only module over a parameterised record. `derived` is `idl` and
@@ -312,7 +312,12 @@ let derivedGeneratedFile =
 
 /// The module text the generator emits for [[derived]], with [[derivations]] requested.
 let generateDerived () : Result<string, CodegenError> =
-    Gen.fsharpModuleDerived GenSupport.Empty derivations derivedModuleName derived (derived.Kinds |> List.map _.Tag)
+    Gen.fsharpModuleDerived
+        GenSupport.Empty
+        derivations
+        derivedModuleName
+        (checkedOf derived)
+        (derived.Kinds |> List.map _.Tag)
 
 /// The codec-only request: every generic record that has a JSON value of its own and the unions
 /// holding one as roots (an inline record is no root, and `Panel` reaches a node, which a codec-only
@@ -346,7 +351,7 @@ let codecGeneratedFile =
 
 /// The codec-only module text the generator emits for [[codecRequest]].
 let generateCodec () : Result<string, CodegenError> =
-    Gen.fsharpCodecModule GenSupport.Empty codecRequest codecModuleName derived
+    Gen.fsharpCodecModule GenSupport.Empty codecRequest codecModuleName (checkedOf derived)
 
 // ---------------------------------------------------------------------------
 // The F* proof model over a parameterised record. Two generated models are committed and checked by
@@ -538,5 +543,5 @@ let generateDefaulted () : Result<string, CodegenError> =
         GenSupport.Empty
         [ Derivation.SpecDecoders; Derivation.DefaultRecords ]
         defaultedModuleName
-        defaulted
+        (checkedOf defaulted)
         (defaulted.Kinds |> List.map _.Tag)

@@ -52,21 +52,13 @@ let private miniIdl = Fuaran.Core.Tests.MiniIdl.miniIdl
 let private kinds =
     [ "Heading"; "Badge"; "Button"; "Metric"; "Box"; "Markdown"; "Tabs" ]
 
-/// `miniIdl` with `TextSource.Literal` marked deprecated, its free-prose message
-/// carrying the CRLF. Annotation prose reaches BOTH backends' comments verbatim,
-/// which makes one fixture serve the F# and TypeScript legs alike.
-let private annotatedIdl: Idl =
+/// `miniIdl` with `TextSource.Literal` carrying `annotations`, whose free prose carries the CRLF.
+let private annotatedWith (annotations: Annotations) : Idl =
     let annotate (c: IdlUnionCase) =
         if c.Tag <> "Literal" then
             c
         else
-            { c with
-                Annotations =
-                    { Annotations.Empty with
-                        Deprecated =
-                            Some
-                                { Replacement = None
-                                  Message = Some crProbe } } }
+            { c with Annotations = annotations }
 
     { miniIdl with
         Unions =
@@ -77,6 +69,23 @@ let private annotatedIdl: Idl =
                 else
                     { u with
                         Cases = u.Cases |> List.map annotate }) }
+
+/// The case documented: a doc block is the prose the F# types carry, and the declaration check admits a
+/// line break in it.
+let private annotatedIdl: Idl =
+    annotatedWith
+        { Annotations.Empty with
+            Doc = Some crProbe }
+
+/// The case deprecated with the CRLF in its message: the one prose the TypeScript module carries, on one
+/// comment line, so the declaration check refuses a line break in it and no entry is handed it.
+let private deprecatedIdl: Idl =
+    annotatedWith
+        { Annotations.Empty with
+            Deprecated =
+                Some
+                    { Replacement = None
+                      Message = Some crProbe } }
 
 /// Declared support carrying the CRLF on both of its verbatim channels — a doc
 /// block attached to a declaration, and a splice appended to the type group.
@@ -122,30 +131,36 @@ let tests =
 
           test "fsharpTypes: authored prose carrying a CR emits an LF artefact" {
               // Phase 195 — the type emitter's channel carries its refusal now.
-              match Gen.fsharpTypes annotatedIdl with
+              match Gen.fsharpTypes (checkedOf annotatedIdl) with
               | Error e -> failtestf "the type emitter rejected the spike vocabulary: %A" e
               | Ok emitted -> expectLfComment "the emitted F# type declarations" emitted
           }
 
           test "fsharpModuleWith: declared support carrying a CR emits an LF artefact" {
-              match Gen.fsharpModuleWith crSupport "Phase129.Probe" miniIdl kinds with
+              match Gen.fsharpModuleWith crSupport "Phase129.Probe" (checkedOf miniIdl) kinds with
               | Error e -> failtestf "codegen rejected the spike vocabulary: %A" e
               | Ok emitted -> expectLfOnly "the emitted F# module" emitted
           }
 
-          test "typescriptModule: authored prose carrying a CR emits an LF artefact" {
-              match Gen.typescriptModule annotatedIdl kinds with
-              | Error e -> failtestf "the TypeScript backend rejected the spike vocabulary: %A" e
-              | Ok emitted -> expectLfComment "the emitted TypeScript module" emitted
+          // Phase 877 — the TypeScript module carries authored prose only on a one-line comment, and the
+          // declaration check refuses a line break there, so no vocabulary carrying one reaches it.
+          test "typescriptModule: authored prose carrying a CR is refused by the declaration check" {
+              Expect.exists
+                  (checkFaults deprecatedIdl)
+                  (fun f -> f.Contains "the annotation's deprecation message carries a line break")
+                  "the check refuses the deprecation message by name"
           }
 
-          // The three above go red on ANY checkout with the normalisation removed (measured).
+          // The two above go red on ANY checkout with the normalisation removed (measured).
           // This one cannot: with no authored CR to carry, an LF checkout emits LF whether the
           // generator normalises or not. It is a regression pin for the template-baking half —
           // the case that only bites on a generator built from a CRLF working copy — and it is
           // recorded here as such rather than counted as certification.
           test "an unannotated emission carries no carriage return either" {
-              match Gen.fsharpModule "Phase129.Plain" miniIdl kinds, Gen.typescriptModule miniIdl kinds with
+              match
+                  Gen.fsharpModule "Phase129.Plain" (checkedOf miniIdl) kinds,
+                  Gen.typescriptModule (checkedOf miniIdl) kinds
+              with
               | Ok fs, Ok ts ->
                   Expect.isFalse (fs.Contains "\r") "the emitted F# module carries no carriage return"
                   Expect.isFalse (ts.Contains "\r") "the emitted TypeScript module carries no carriage return"

@@ -59,7 +59,7 @@ let private baseIdl: Idl =
 let private kinds = [ "Note" ]
 
 let private emitFs (idl: Idl) =
-    Gen.fsharpModule "Refusal.Probe" idl kinds
+    Gen.fsharpModule "Refusal.Probe" (checkedOf idl) kinds
 
 /// The vocabulary is fine and the generator must say so — the control every
 /// refusal case below is measured against.
@@ -162,7 +162,7 @@ let tests =
                               Annotations = Annotations.Empty
                               Fields = [ f "kindSlot" TKind Required ] } ] }
 
-              match expectRefusal "a TKind slot in the type emitter" (Gen.fsharpTypes idl) with
+              match expectRefusal "a TKind slot in the type emitter" (Gen.fsharpTypes (checkedOf idl)) with
               | CodegenError.UnsupportedConstruct(construct, _, _) ->
                   Expect.stringContains construct "type emitter" "the refusal names the backend that met it"
               | other -> failtestf "expected UnsupportedConstruct, got %A" other)
@@ -176,14 +176,16 @@ let tests =
                               Annotations = Annotations.Empty
                               Fields = [ f "op" (TList TOp) Required ] } ] }
 
-              match expectRefusal "a TOp slot under a list" (Gen.typescriptModule idl kinds) with
+              match expectRefusal "a TOp slot under a list" (Gen.typescriptModule (checkedOf idl) kinds) with
               | CodegenError.UnsupportedConstruct(construct, _, _) ->
                   Expect.stringContains construct "TypeScript" "the refusal names the backend that met it"
               | other -> failtestf "expected UnsupportedConstruct, got %A" other)
 
           // ── the two IDL defects that used to crash the generator ─────────
 
-          testCase "a HostOnly field that is not a TFn is refused as data" (fun _ ->
+          // Phase 877 — a vocabulary the declaration check refuses reaches no entry, so the refusal a
+          // backend gave it is now the check's, at the member's path.
+          testCase "a HostOnly field that is not a TFn is refused by the declaration check" (fun _ ->
               // A HostOnly slot is wire-absent by declaration, so its placeholder is the only
               // thing that can put a value back; one that declares none is under-determined.
               let idl =
@@ -194,18 +196,16 @@ let tests =
                               Annotations = Annotations.Empty
                               Fields = [ f "label" TStr Required; f "motion" TStr HostOnly ] } ] }
 
-              match expectRefusal "a HostOnly non-TFn field" (emitFs idl) with
-              | CodegenError.UnsupportedConstruct(construct, _, alternative) ->
-                  Expect.stringContains construct "motion" "the refusal names the offending field"
-                  Expect.stringContains construct "HostOnly" "and what is wrong with it"
-                  Expect.stringContains alternative "TFn" "and the declaration that would fix it"
-              | other -> failtestf "expected UnsupportedConstruct, got %A" other)
+              Expect.equal
+                  (checkFaults idl)
+                  [ "$[\"kinds\"][0][\"fields\"][1][\"optionality\"]: kind 'Note', field 'motion': a HostOnly field must be a TFn (it carries the host type and the placeholder), not TStr" ]
+                  "the check names the field, what is wrong with it and the declaration that would fix it")
 
           // Phase 747 (DECISIONS.md D307) — the TypeScript entries emitted a module, declarations and a
-          // value for the field the F# entries refuse. Every entry of both hosts now gives the one
-          // refusal, in one sentence, wherever the member is declared: a kind's, the node envelope's,
-          // a record's and a union case's.
-          testCase "a HostOnly field that is not a TFn is refused by every F# and TypeScript entry alike" (fun _ ->
+          // value for the field the F# entries refuse. Phase 877 — no entry is handed it: the declaration
+          // check refuses it, in one sentence, wherever the member is declared: a kind's, the node
+          // envelope's, a record's and a union case's.
+          testCase "a HostOnly field that is not a TFn is refused by the check wherever it is declared" (fun _ ->
               let hostOnly = f "motion" TStr HostOnly
 
               let note fields =
@@ -244,33 +244,15 @@ let tests =
                                 Discrimination = UnionDiscrimination.Tagged } ] } ]
 
               for where, idl in positions do
-                  let value =
-                      match Sample.trySampleNodes idl kinds 747 1 with
-                      | Ok [ v ] -> v
-                      | other -> failtestf "%s: the sampler drew %A" where other
+                  match checkFaults idl with
+                  | [ fault ] ->
+                      Expect.stringContains
+                          fault
+                          "field 'motion': a HostOnly field must be a TFn (it carries the host type and the placeholder), not TStr"
+                          (where + ": one fault, in one sentence")
+                  | faults -> failtestf "%s: expected one fault, got %A" where faults)
 
-                  let entries =
-                      [ "fsharpModule", emitFs idl
-                        "fsharpModuleDerived", Gen.fsharpModuleDerived GenSupport.Empty [] "Refusal.Probe" idl kinds
-                        "fsharpValue", Gen.fsharpValue idl TNode value
-                        "typescriptModule", Gen.typescriptModule idl kinds
-                        "typescriptModuleDerived", Gen.typescriptModuleDerived [] idl kinds
-                        "typescriptDeclarations", Gen.typescriptDeclarations idl kinds
-                        "typescriptDeclarationsDerived", Gen.typescriptDeclarationsDerived [] idl kinds
-                        "typescriptValue", Gen.typescriptValue idl TNode value ]
-
-                  let refusals =
-                      entries
-                      |> List.map (fun (entry, r) ->
-                          CodegenError.describe (expectRefusal (sprintf "%s, %s" where entry) r))
-                      |> List.distinct
-
-                  Expect.equal
-                      refusals
-                      [ "the generator cannot emit the HostOnly field 'motion', whose declared type is TStr rather than a TFn (GP5: the refusal names the construct and thereby the set that IS supported) — declare a HostOnly slot as a TFn — it is what carries both the host type and the decoder's placeholder" ]
-                      (where + ": one refusal, in one sentence, from every entry"))
-
-          testCase "a declared transparent union case of the wrong arity is refused as data" (fun _ ->
+          testCase "a declared transparent union case of the wrong arity is refused by the declaration check" (fun _ ->
               // A transparent case is on the wire BARE, so its single field IS the encoding;
               // a two-field case has no unambiguous bare form.
               let idl =
@@ -295,17 +277,11 @@ let tests =
                           { HardenPolicy.Undeclared with
                               TransparentUnions = [ "Src", "Pair" ] } }
 
-              match expectRefusal "a two-field transparent case" (emitFs idl) with
-              | CodegenError.UnsupportedConstruct(construct, _, alternative) ->
-                  Expect.stringContains construct "Src.Pair" "the refusal names the case"
-                  Expect.stringContains alternative "exactly one field" "and what a transparent case must carry"
-              | other -> failtestf "expected UnsupportedConstruct, got %A" other
-
-              // The same declaration, met by the other two backends that used to throw on it.
-              match expectRefusal "a two-field transparent case (TypeScript)" (Gen.typescriptModule idl kinds) with
-              | CodegenError.UnsupportedConstruct(construct, _, _) ->
-                  Expect.stringContains construct "Src.Pair" "the TS backend refuses it by name too"
-              | other -> failtestf "expected UnsupportedConstruct, got %A" other)
+              // Phase 877 — the backends that refused it by name are handed no vocabulary the check refuses.
+              Expect.equal
+                  (checkFaults idl)
+                  [ "$[\"harden\"][\"transparentUnions\"][0]: harden policy: transparent case 'Src.Pair' must carry exactly one field — it is on the wire BARE" ]
+                  "the check names the case and what a transparent case must carry")
 
           // ── the rendering, which is where a refusal becomes readable ─────
 
@@ -334,7 +310,7 @@ let tests =
 // ---------------------------------------------------------------------------
 
 let private withSupport (sup: GenSupport) (idl: Idl) =
-    Gen.fsharpModuleWith sup "Refusal.Probe" idl kinds
+    Gen.fsharpModuleWith sup "Refusal.Probe" (checkedOf idl) kinds
 
 let private unionIdl: Idl =
     { baseIdl with
@@ -456,7 +432,7 @@ let scaffoldRefusalTests =
         "Phase 384 — the scaffold emits a refusal, not a failwith"
         [ testCase "a hosted value is decoded ahead of the construction; the source holds no failwith" (fun _ ->
               let src =
-                  expectEmits "a stamped note" (Gen.fsharpValue stampedIdl TNode (stamped -3))
+                  expectEmits "a stamped note" (Gen.fsharpValue (checkedOf stampedIdl) TNode (stamped -3))
 
               Expect.isFalse (src.Contains "failwith") "no failwith in the emitted source"
               Expect.stringContains src "Fuaran.Core.DecodeCode.OutOfRange" "the generated decoders' refusal"
@@ -464,18 +440,18 @@ let scaffoldRefusalTests =
 
               // Nothing hosted: still a Result, so the expression's type does not depend on the value.
               Expect.equal
-                  (Gen.fsharpValue stampedIdl TStr (VStr "x"))
+                  (Gen.fsharpValue (checkedOf stampedIdl) TStr (VStr "x"))
                   (Ok "(Ok(\"x\") : Result<_, Fuaran.Core.DecodeError>)")
                   "Ok of the literal")
 
           testCase "compiled, the scaffold answers Error for the value its codec refuses and Ok otherwise" (fun _ ->
               let decls =
-                  match Gen.fsharpModule "Stamped" stampedIdl kinds with
+                  match Gen.fsharpModule "Stamped" (checkedOf stampedIdl) kinds with
                   | Ok m -> m.Replace("module Stamped\n", "")
                   | Error e -> failtestf "F# codegen: %s" (CodegenError.describe e)
 
               let scaffold (n: int) =
-                  expectEmits "a stamped note" (Gen.fsharpValue stampedIdl TNode (stamped n))
+                  expectEmits "a stamped note" (Gen.fsharpValue (checkedOf stampedIdl) TNode (stamped n))
 
               let report (name: string) (n: int) =
                   "match "
@@ -689,7 +665,7 @@ let private broadIdl: Idl =
                       f "dur" TDuration Optional
                       f "m" (TMap TInt) Optional
                       f "s" (TSet TInt) Optional
-                      f "km" (TKeyedMap(TStr, TInt)) Optional
+                      f "km" (TKeyedMap(TInt, TInt)) Optional
                       f "tu" (TTuple [ TInt; TStr ]) Optional
                       f "kids" (TList TNode) Optional
                       f "j" TJson Optional
@@ -701,9 +677,10 @@ let private broadIdl: Idl =
 
 /// The module for every kind the vocabulary declares.
 let private emitAll (idl: Idl) =
-    Gen.fsharpModule "Refusal.Probe" idl (idl.Kinds |> List.map _.Tag)
+    Gen.fsharpModule "Refusal.Probe" (checkedOf idl) (idl.Kinds |> List.map _.Tag)
 
-let private schemaRefusal (what: string) (idl: Idl) : string = unsupported what (Gen.jsonSchema idl)
+let private schemaRefusal (what: string) (idl: Idl) : string =
+    unsupported what (Gen.jsonSchema (checkedOf idl))
 
 [<Tests>]
 let filedTwiceTests =
@@ -766,7 +743,7 @@ let filedTwiceTests =
                           @ [ kind749 "Holder" [ f "x" (TUnion("Pt", [ TInt ])) Optional ]
                               kind749 "Pt" [] ] }
 
-              expectEmits "a generic union beside a kind of its name" (Gen.jsonSchema generic)
+              expectEmits "a generic union beside a kind of its name" (Gen.jsonSchema (checkedOf generic))
               |> ignore)
 
           testCase "F#: a type named as the module's own Node, NodeKind or a kind's spec" (fun _ ->
@@ -780,7 +757,7 @@ let filedTwiceTests =
                   let refusal = CodegenError.describe (expectRefusal name (emitAll idl))
                   Expect.stringContains refusal (sprintf "a vocabulary type named '%s' in the F# module" name) "named"
                   Expect.stringContains refusal "rename the type" "with the TypeScript sentence"
-                  Expect.isError (Gen.fsharpTypes idl) "the types alone declare it twice too")
+                  Expect.isError (Gen.fsharpTypes (checkedOf idl)) "the types alone declare it twice too")
 
           testCase
               "F#: a type named as a type the module references, at its arity, is refused; at another it emits"
@@ -805,7 +782,8 @@ let filedTwiceTests =
                               name)
                           "named"
 
-                      expectEmits (name + ", the types alone") (Gen.fsharpTypes idl) |> ignore
+                      expectEmits (name + ", the types alone") (Gen.fsharpTypes (checkedOf idl))
+                      |> ignore
 
                   let result1 =
                       holding
@@ -822,9 +800,11 @@ let filedTwiceTests =
                         (Gen.fsharpModuleWith
                             ReferenceIdl.support.Support
                             "Ref"
-                            ReferenceIdl.refIdl
+                            (checkedOf ReferenceIdl.refIdl)
                             (ReferenceIdl.refIdl.Kinds |> List.map _.Tag))
-                    expectEmits "the broad vocabulary" (Gen.fsharpModule "Broad" broadIdl [ "Note"; "Broad" ]) ]
+                    expectEmits
+                        "the broad vocabulary"
+                        (Gen.fsharpModule "Broad" (checkedOf broadIdl) [ "Note"; "Broad" ]) ]
 
               let named = modules |> List.map namedTypes |> Set.unionMany
               let reserved = Set.ofList Fuaran.Core.Idl.Emit.FSharpTypes.referencedTypes
@@ -903,7 +883,7 @@ let filedTwiceTests =
 
                   let refusal =
                       CodegenError.describe (
-                          expectRefusal name (Gen.fsharpCodecModule GenSupport.Empty request "M" idl)
+                          expectRefusal name (Gen.fsharpCodecModule GenSupport.Empty request "M" (checkedOf idl))
                       )
 
                   Expect.stringContains
@@ -929,7 +909,7 @@ let filedTwiceTests =
                   CodegenError.describe (
                       expectRefusal
                           "KeyedWitness"
-                          (Gen.fsharpModuleDerived GenSupport.Empty DeriveIdl.derivations "M" idl tags)
+                          (Gen.fsharpModuleDerived GenSupport.Empty DeriveIdl.derivations "M" (checkedOf idl) tags)
                   )
 
               Expect.stringContains
@@ -937,5 +917,5 @@ let filedTwiceTests =
                   "a vocabulary type named 'KeyedWitness' in the F# module beside the type 'KeyedWitness' the derived module references"
                   "named"
 
-              expectEmits "the module without the derivation" (Gen.fsharpModule "M" idl tags)
+              expectEmits "the module without the derivation" (Gen.fsharpModule "M" (checkedOf idl) tags)
               |> ignore) ]

@@ -26,11 +26,11 @@ let private emitted (r: Result<string, CodegenError>) : string =
 let private tagsOf (idl: Idl) : string list = idl.Kinds |> List.map _.Tag
 
 let private modelOf (idl: Idl) : string =
-    emitted (FStarTarget.vocabularyModule "M" idl (tagsOf idl))
+    emitted (FStarTarget.vocabularyModule "M" (checkedOf idl) (tagsOf idl))
 
 /// The refusal the target gives the kind `tag` of `idl`.
 let private refusalOf (idl: Idl) (tag: string) : string =
-    match (FStarTarget.partition idl |> List.find (fun v -> v.Tag = tag)).Refusal with
+    match (FStarTarget.partition (checkedOf idl) |> List.find (fun v -> v.Tag = tag)).Refusal with
     | Some why -> why
     | None -> failtestf "the F* target models %s" tag
 
@@ -49,7 +49,7 @@ let model =
                     "flat", ParameterisedRecordsIdl.flat, 3
                     "derived", ParameterisedRecordsIdl.derived, 5
                     "derived, flat", ParameterisedRecordsIdl.derivedFlat, 5 ] do
-                  let verdicts = FStarTarget.partition idl
+                  let verdicts = FStarTarget.partition (checkedOf idl)
                   Expect.equal (List.length verdicts) kinds (sprintf "%s: its kinds" name)
 
                   for v in verdicts do
@@ -304,7 +304,9 @@ let model =
 
                   let refusedAs (label: string) (idl: Idl) (parts: string list) =
                       let why =
-                          match (FStarTarget.partition idl |> List.find (fun v -> v.Tag = "K")).Refusal with
+                          match
+                              (FStarTarget.partition (checkedOf idl) |> List.find (fun v -> v.Tag = "K")).Refusal
+                          with
                           | Some why -> why
                           | None -> failtestf "%s: the F* target models K" label
 
@@ -468,8 +470,8 @@ let model =
                         "the parameterised-record vocabulary", ParameterisedRecordsIdl.idl
                         "the layout vocabulary", LayoutIdl.layout ] do
                       let tags = tagsOf idl
-                      let model = emitted (FStarTarget.vocabularyModule "M" idl tags)
-                      let proofs = emitted (FStarTarget.proofsModule "P" "M" idl tags)
+                      let model = emitted (FStarTarget.vocabularyModule "M" (checkedOf idl) tags)
+                      let proofs = emitted (FStarTarget.proofsModule "P" "M" (checkedOf idl) tags)
 
                       for text in [ model; proofs ] do
                           let names = topLevel text
@@ -526,8 +528,8 @@ let model =
                   // asked for: admitted where the literal is a value of the argument, refused in the
                   // admissibility rule's own words where it is not. (The F# and TypeScript backends
                   // refuse the member at every instantiation: their record is generic.) The declaration
-                  // check refuses the second vocabulary itself, at the declaration, and the target asks
-                  // that check before it models anything (Phase 723), so it refuses in the check's words.
+                  // check refuses the second vocabulary itself, at the declaration, so the target is
+                  // never handed it (Phase 877).
                   let members = [ f "v" (TVar "T") (OmitDefault(VStr "")); f "w" TStr Required ]
 
                   let asRecord (arg: IdlType) =
@@ -550,14 +552,11 @@ let model =
                           (what + ": refused at its declaration at an integer")
 
                       Expect.isNone
-                          (FStarTarget.partition (declare TStr) |> List.find (fun v -> v.Tag = "K")).Refusal
+                          (FStarTarget.partition (checkedOf (declare TStr))
+                           |> List.find (fun v -> v.Tag = "K"))
+                              .Refusal
                           (sprintf "%s: modelled at a string, where the default is a value" what)
 
-                      Expect.stringContains
-                          (refusalOf (declare TInt) "K")
-                          ("a vocabulary the declaration check refuses ("
-                           + VocabularyFault.describe (Declare.errors (declare TInt)).Head)
-                          (sprintf "%s: refused at an integer, where it is not" what)
 
                   Expect.stringContains
                       (modelOf (asRecord TStr))
@@ -592,7 +591,9 @@ let model =
                   "by the record's name"
 
               Expect.isNone
-                  (FStarTarget.partition record' |> List.find (fun v -> v.Tag = "Plain")).Refusal
+                  (FStarTarget.partition (checkedOf record')
+                   |> List.find (fun v -> v.Tag = "Plain"))
+                      .Refusal
                   "a kind that does not reach it is modelled"
 
               // The union's same recursion: one analysis answers both.
@@ -612,8 +613,13 @@ let model =
               // Every backend resolves a vocabulary through the same reach, and the reach is finite:
               // the two codecs emit the growing declaration (each host recurses polymorphically).
               for what, idl in [ "record", record'; "union", union' ] do
-                  Expect.isOk (Gen.fsharpModule "Probe" idl [ "K" ]) (sprintf "the F# codec emits the growing %s" what)
-                  Expect.isOk (Gen.typescriptModule idl [ "K" ]) (sprintf "and the TypeScript codec (%s)" what)) ]
+                  Expect.isOk
+                      (Gen.fsharpModule "Probe" (checkedOf idl) [ "K" ])
+                      (sprintf "the F# codec emits the growing %s" what)
+
+                  Expect.isOk
+                      (Gen.typescriptModule (checkedOf idl) [ "K" ])
+                      (sprintf "and the TypeScript codec (%s)" what)) ]
 
 // ---------------------------------------------------------------------------
 // The decode vectors. The generated round trip speaks only of what the model's encoder writes; what
@@ -766,4 +772,4 @@ let omittedNumericDefaultTests =
                       (sprintf "declared default the opaque numeric model cannot spell: %s (at kind K.n)" shown)
                       "refused, naming the member"
 
-                  Expect.isOk (Gen.fsharpModule "M" idl [ "K" ]) "the F# module emits it") ]
+                  Expect.isOk (Gen.fsharpModule "M" (checkedOf idl) [ "K" ]) "the F# module emits it") ]

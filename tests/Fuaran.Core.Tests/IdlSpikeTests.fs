@@ -93,14 +93,14 @@ let private trustedWire =
 /// backend gained a refusal channel), so every call site unwraps. A refusal HERE is a codegen
 /// defect rather than an expectation: the vocabularies below declare nothing unrenderable.
 let private emitTsModule (idl: Idl) (tags: string list) : string =
-    match Gen.typescriptModule idl tags with
+    match Gen.typescriptModule (checkedOf idl) tags with
     | Ok src -> src
     | Error e -> failwithf "TypeScript codegen rejected the vocabulary: %A" e
 
 /// A node scaffolded as a TypeScript value literal against the spike vocabulary (Phase 252:
 /// the emitter takes the vocabulary and refuses a value that does not fit it).
 let private tsNodeValue (v: IdlValue) : string =
-    match Gen.typescriptValue miniIdl TNode v with
+    match Gen.typescriptValue (checkedOf miniIdl) TNode v with
     | Ok src -> src
     | Error e -> failwithf "the TypeScript value emitter refused a node: %s" (CodegenError.describe e)
 
@@ -178,7 +178,7 @@ let tests =
           testCase "type-generation leg emits F# source (incl. a generic Binding<'T>)" (fun _ ->
               // Phase 195 — the type emitter's channel carries its refusal now.
               let src =
-                  match Gen.fsharpTypes miniIdl with
+                  match Gen.fsharpTypes (checkedOf miniIdl) with
                   | Ok s -> s
                   | Error e -> failtestf "type-gen refused the vocabulary: %A" e
 
@@ -276,7 +276,7 @@ let tests =
 
           testCase "real code emission: the generator still reproduces the committed MiniGenerated.fs" (fun _ ->
               let generated =
-                  match Gen.fsharpModule "Fuaran.Core.Tests.MiniGenerated" miniIdl generatedKinds with
+                  match Gen.fsharpModule "Fuaran.Core.Tests.MiniGenerated" (checkedOf miniIdl) generatedKinds with
                   | Ok s -> s
                   | Error e -> failtestf "codegen rejected the spike vocabulary: %A" e
 
@@ -463,7 +463,7 @@ let tests =
           testCase "schema.json leg: the IDL emits a well-formed JSON Schema for every kind/union/enum" (fun _ ->
               // Phase 195 — the schema leg's channel carries its refusal now.
               let schema =
-                  match Gen.jsonSchema miniIdl with
+                  match Gen.jsonSchema (checkedOf miniIdl) with
                   | Ok s -> s
                   | Error e -> failtestf "the schema leg refused the vocabulary: %A" e
 
@@ -716,12 +716,12 @@ let tests =
                   // to compile (fsi exit != 0) or execute `PWNED()` (output diverges) — the
                   // escaped literal makes it inert data, so the wire == the trusted encoder.
                   let valueSrc =
-                      match Gen.fsharpValue miniIdl TNode hostileNode with
+                      match Gen.fsharpValue (checkedOf miniIdl) TNode hostileNode with
                       | Ok s -> s
                       | Error e -> failtestf "fsharpValue rejected the node: %s" (CodegenError.describe e)
 
                   let decls =
-                      match Gen.fsharpModule "Scaffold" miniIdl generatedKinds with
+                      match Gen.fsharpModule "Scaffold" (checkedOf miniIdl) generatedKinds with
                       | Ok m -> m.Replace("module Scaffold\n", "")
                       | Error e -> failtestf "codegen rejected the spike vocabulary: %A" e
 
@@ -814,7 +814,7 @@ let tests =
           testCase "scaffold rejects an unsupported value rather than mis-emitting" (fun _ ->
               // The syntax-tree-emission contract: error, never silently mangle. A value
               // whose shape doesn't match the IDL type is rejected.
-              match Gen.fsharpValue miniIdl TStr (VInt 7) with
+              match Gen.fsharpValue (checkedOf miniIdl) TStr (VInt 7) with
               | Error _ -> ()
               | Ok s -> failtestf "expected a rejection, got '%s'" s)
 
@@ -1073,13 +1073,13 @@ let secondVocabularyTests =
                       (sprintf "the interpreter refuses departs %A" d))
 
           testCase "the schema states the hosted slot's wire form and format" (fun _ ->
-              match Gen.jsonSchema SecondVocabulary.idl with
+              match Gen.jsonSchema (checkedOf SecondVocabulary.idl) with
               | Error e -> failtestf "schema: %s" (CodegenError.describe e)
               | Ok s -> Expect.stringContains s "\"format\":\"date\"" "the format is stated")
 
           testCase "the generated TypeScript host accepts and round-trips exactly what the interpreter does" (fun _ ->
               let tsModule =
-                  match Gen.typescriptModule SecondVocabulary.idl SecondVocabulary.tags with
+                  match Gen.typescriptModule (checkedOf SecondVocabulary.idl) SecondVocabulary.tags with
                   | Ok m -> m
                   | Error e -> failtestf "TS codegen: %s" (CodegenError.describe e)
 
@@ -1114,7 +1114,9 @@ let secondVocabularyTests =
               "the generated F# host agrees with it, compiles with wire equality, and scaffolds the authored trip"
               (fun _ ->
                   let decls =
-                      match Gen.fsharpModule "SecondVocabulary" SecondVocabulary.idl SecondVocabulary.tags with
+                      match
+                          Gen.fsharpModule "SecondVocabulary" (checkedOf SecondVocabulary.idl) SecondVocabulary.tags
+                      with
                       | Ok m -> m.Replace("module SecondVocabulary\n", "")
                       | Error e -> failtestf "F# codegen: %s" (CodegenError.describe e)
 
@@ -1124,7 +1126,7 @@ let secondVocabularyTests =
                       "the host-only spec takes wire equality"
 
                   let tripSrc =
-                      match Gen.fsharpValue SecondVocabulary.idl TNode SecondVocabulary.authoredTrip with
+                      match Gen.fsharpValue (checkedOf SecondVocabulary.idl) TNode SecondVocabulary.authoredTrip with
                       | Ok s -> s
                       | Error e -> failtestf "fsharpValue: %s" (CodegenError.describe e)
 
@@ -1191,7 +1193,9 @@ let secondVocabularyTests =
               "the TypeScript scaffold fills declared defaults, and the encoder writes the interpreter's bytes"
               (fun _ ->
                   let tripSrc =
-                      match Gen.typescriptValue SecondVocabulary.idl TNode SecondVocabulary.authoredTrip with
+                      match
+                          Gen.typescriptValue (checkedOf SecondVocabulary.idl) TNode SecondVocabulary.authoredTrip
+                      with
                       | Ok s -> s
                       | Error e -> failtestf "typescriptValue: %s" (CodegenError.describe e)
 
@@ -1200,7 +1204,7 @@ let secondVocabularyTests =
                   Expect.stringContains tripSrc "status: { $type: \"Unpacked\" }" "an omit-at-default union is present"
 
                   let tsModule =
-                      match Gen.typescriptModule SecondVocabulary.idl SecondVocabulary.tags with
+                      match Gen.typescriptModule (checkedOf SecondVocabulary.idl) SecondVocabulary.tags with
                       | Ok m -> m
                       | Error e -> failtestf "TS codegen: %s" (CodegenError.describe e)
 
@@ -1220,7 +1224,7 @@ let secondVocabularyTests =
                               Expect.equal (stdout.Trim()) expectedTrip "byte-identical to the interpreter"))
 
           testCase "the TypeScript declarations describe the decoder's shape" (fun _ ->
-              match Gen.typescriptDeclarations SecondVocabulary.idl SecondVocabulary.tags with
+              match Gen.typescriptDeclarations (checkedOf SecondVocabulary.idl) SecondVocabulary.tags with
               | Error e -> failtestf "declarations: %s" (CodegenError.describe e)
               | Ok d ->
                   for expected in
@@ -1241,7 +1245,7 @@ let secondVocabularyTests =
                   let trip departs =
                       VNode("t", "Trip", [ "title", VStr "x"; "departs", departs; "nights", VInt 1; "bags", VList [] ])
 
-                  match Gen.fsharpValue SecondVocabulary.idl TNode (trip (VJson(JStr "2026-02-30"))) with
+                  match Gen.fsharpValue (checkedOf SecondVocabulary.idl) TNode (trip (VJson(JStr "2026-02-30"))) with
                   | Error(CodegenError.UnsupportedConstruct _) -> ()
                   | other -> failtestf "expected a typed refusal, got %A" other
 
@@ -1259,7 +1263,10 @@ let secondVocabularyTests =
                                           Required ] ] }
 
                   match
-                      Gen.fsharpValue undeclared TNode (VNode("t", "Trip", [ "departs", VJson(JStr "2026-10-03") ]))
+                      Gen.fsharpValue
+                          (checkedOf undeclared)
+                          TNode
+                          (VNode("t", "Trip", [ "departs", VJson(JStr "2026-10-03") ]))
                   with
                   | Error(CodegenError.UnsupportedConstruct _) -> ()
                   | other -> failtestf "expected a typed refusal, got %A" other) ]

@@ -73,7 +73,7 @@ let private note (live: string) (tone: string) =
     VNode("n1", "Note", [ "live", VEnum live; "tone", VEnum tone ])
 
 let private emitted =
-    match Gen.fsharpModule "T" idl [ "Note" ] with
+    match Gen.fsharpModule "T" (checkedOf idl) [ "Note" ] with
     | Ok src -> src
     | Error e -> failwithf "codegen failed: %A" e
 
@@ -81,7 +81,7 @@ let private emitted =
 /// backend gained a refusal channel), so every call site unwraps. A refusal HERE is a codegen
 /// defect rather than an expectation: the vocabularies below declare nothing unrenderable.
 let private emitTsModule (idl: Idl) (tags: string list) : string =
-    match Gen.typescriptModule idl tags with
+    match Gen.typescriptModule (checkedOf idl) tags with
     | Ok src -> src
     | Error e -> failwithf "TypeScript codegen rejected the vocabulary: %A" e
 
@@ -227,7 +227,7 @@ let tests =
           testCase "schema: the enum array lists WIRE strings" (fun _ ->
               // Phase 195 — the schema leg's channel carries its refusal now.
               let schema =
-                  match Gen.jsonSchema idl with
+                  match Gen.jsonSchema (checkedOf idl) with
                   | Ok s -> s
                   | Error e -> failtestf "the schema leg refused the vocabulary: %A" e
 

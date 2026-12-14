@@ -44,7 +44,7 @@ let private js (s: string) : string =
 
 /// The module with the collecting decoders, which the harness below calls.
 let private moduleOf (idl: Idl) : string =
-    emitted (Gen.typescriptModuleDerived [ Derivation.SpecDecoders ] idl (tagsOf idl))
+    emitted (Gen.typescriptModuleDerived [ Derivation.SpecDecoders ] (checkedOf idl) (tagsOf idl))
 
 /// Two lines per document: the short-circuiting decoder's answer, then the collecting one's. An
 /// accepted document is its re-encoding; a refused one is each defect's code and path, the path
@@ -352,7 +352,7 @@ let agreementTests =
                       | Ok v ->
                           match v with
                           | VNode _
-                          | VNodeEnv _ -> emitted (Gen.typescriptValue LayoutIdl.layout TNode v)
+                          | VNodeEnv _ -> emitted (Gen.typescriptValue (checkedOf LayoutIdl.layout) TNode v)
                           | other -> failtestf "not a node: %A" other
                       | Error e -> failtestf "the interpreter refused %s: %s" doc (DecodeError.render e))
 
@@ -378,7 +378,12 @@ let agreementTests =
                       (leaf "p2")
 
               let text =
-                  emitted (Gen.typescriptModuleDerived [ Derivation.KeyedPositions ] withNodes (tagsOf withNodes))
+                  emitted (
+                      Gen.typescriptModuleDerived
+                          [ Derivation.KeyedPositions ]
+                          (checkedOf withNodes)
+                          (tagsOf withNodes)
+                  )
 
               let probe =
                   [ "const __n = decodeNode(" + js doc + ").value;"
@@ -403,7 +408,7 @@ let shapeTests =
         "Phase 722 the TypeScript host's shape for an inline declaration"
         [ testCase "the declaration file states the members where the wire holds them" (fun _ ->
               let text =
-                  emitted (Gen.typescriptDeclarations LayoutIdl.layout (tagsOf LayoutIdl.layout))
+                  emitted (Gen.typescriptDeclarations (checkedOf LayoutIdl.layout) (tagsOf LayoutIdl.layout))
 
               for line in
                   [ "export type Paging = { pageSize?: number; pageStateKey?: string };"
@@ -454,7 +459,9 @@ let shapeTests =
                   let files =
                       [ "generated.mjs", moduleOf idl
                         "generated.d.mts",
-                        emitted (Gen.typescriptDeclarationsDerived [ Derivation.SpecDecoders ] idl (tagsOf idl))
+                        emitted (
+                            Gen.typescriptDeclarationsDerived [ Derivation.SpecDecoders ] (checkedOf idl) (tagsOf idl)
+                        )
                         "consumer.mts", consumer ]
 
                   match IdlDeriveTests.tscCheck tsc files with
@@ -501,10 +508,10 @@ let shapeTests =
 
               for name, emission, pin in
                   [ "the module",
-                    Gen.typescriptModule LayoutIdl.flat tags,
+                    Gen.typescriptModule (checkedOf LayoutIdl.flat) tags,
                     "5feb26f1b16736e13ed66a7c6d2cde60214c3598d10c0a6a32061a44020eb821"
                     "the declarations",
-                    Gen.typescriptDeclarations LayoutIdl.flat tags,
+                    Gen.typescriptDeclarations (checkedOf LayoutIdl.flat) tags,
                     "c5362a7ef7eb0f490cf367bd23bcb15ca1b0631b9a8540199d952e980ad2c82c"
                     "the module with the collecting decoders",
                     Ok text,
@@ -517,7 +524,7 @@ let shapeTests =
                   """["Grid", new Set(["caption", "columns", "pageSize", "pageStateKey", "rowKey", "rowKeyField", "source", "staticRows"])]"""
 
               let constants (idl: Idl) =
-                  emitted (Gen.typescriptModuleDerived [ Derivation.VocabularyConstants ] idl (tagsOf idl))
+                  emitted (Gen.typescriptModuleDerived [ Derivation.VocabularyConstants ] (checkedOf idl) (tagsOf idl))
 
               Expect.stringContains
                   (constants LayoutIdl.layout)
@@ -534,7 +541,7 @@ let shapeTests =
                           GenSupport.Empty
                           [ Derivation.VocabularyConstants ]
                           "M"
-                          LayoutIdl.layout
+                          (checkedOf LayoutIdl.layout)
                           (tagsOf LayoutIdl.layout)
                   ))
                   """"Grid", set [ "columns"; "paging"; "identity"; "rows"; "caption" ]"""
@@ -555,7 +562,7 @@ let shapeTests =
                               GenSupport.Empty
                               [ Derivation.VocabularyConstants ]
                               "M"
-                              idl
+                              (checkedOf idl)
                               (tagsOf idl)
                       )
 
@@ -594,7 +601,9 @@ let shapeTests =
                       Expect.contains expected hostOnly "the fixture declares a host-only member in each position"
 
                   Expect.stringContains
-                      (emitted (Gen.typescriptModuleDerived [ Derivation.VocabularyConstants ] idl (tagsOf idl)))
+                      (emitted (
+                          Gen.typescriptModuleDerived [ Derivation.VocabularyConstants ] (checkedOf idl) (tagsOf idl)
+                      ))
                       (sprintf
                           "[\"Grid\", new Set([%s])]"
                           (expected |> List.map (sprintf "\"%s\"") |> String.concat ", "))
@@ -776,7 +785,8 @@ let derivedTests =
                   "regenerate with: FUARAN_REGEN=LayoutDerivedGenerated, running IdlLayoutTypeScriptTests")
 
           testCase "every slot, fold and projection answers what the F# derivation answers" (fun _ ->
-              let text = emitted (Gen.typescriptModuleDerived LayoutIdl.derivations idl tags)
+              let text =
+                  emitted (Gen.typescriptModuleDerived LayoutIdl.derivations (checkedOf idl) tags)
 
               let expected =
                   docs
@@ -831,7 +841,7 @@ let derivedTests =
 
           testCase "a holder's default record lays an inline member's defaults on the holder, at wire keys" (fun _ ->
               let text =
-                  emitted (Gen.typescriptModuleDerived [ Derivation.DefaultRecords ] idl tags)
+                  emitted (Gen.typescriptModuleDerived [ Derivation.DefaultRecords ] (checkedOf idl) tags)
 
               let expected = enc (D.NodeKind.Grid D.defaultGridSpec)
 
@@ -858,7 +868,7 @@ let derivedTests =
 
           testCase "the declaration file declares every derived member over the declaration's own type" (fun _ ->
               let text =
-                  emitted (Gen.typescriptDeclarationsDerived LayoutIdl.derivations idl tags)
+                  emitted (Gen.typescriptDeclarationsDerived LayoutIdl.derivations (checkedOf idl) tags)
 
               for line in
                   [ "export declare function slotsOfPaging(n: Node): Array<[string, Paging]>;"
@@ -872,12 +882,14 @@ let derivedTests =
           // derivation refuses it, in its words.
           testCase "a request the F# derivation refuses is refused here in the same words, and no other" (fun _ ->
               let fsharp (request: Derivation) =
-                  Gen.fsharpModuleDerived GenSupport.Empty [ request ] "M" idl tags
+                  Gen.fsharpModuleDerived GenSupport.Empty [ request ] "M" (checkedOf idl) tags
                   |> Result.map ignore
 
               let typescript (request: Derivation) =
-                  [ Gen.typescriptModuleDerived [ request ] idl tags |> Result.map ignore
-                    Gen.typescriptDeclarationsDerived [ request ] idl tags |> Result.map ignore ]
+                  [ Gen.typescriptModuleDerived [ request ] (checkedOf idl) tags
+                    |> Result.map ignore
+                    Gen.typescriptDeclarationsDerived [ request ] (checkedOf idl) tags
+                    |> Result.map ignore ]
 
               for request, reason in
                   [ Derivation.Fold "Paging", "a union derivation is generated over a union"
@@ -908,7 +920,7 @@ let derivedTests =
                     Derivation.Projections("Field", [ "on"; "value" ]) ]
 
               let text =
-                  emitted (Gen.typescriptModuleDerived requests LayoutIdl.flat (tagsOf LayoutIdl.flat))
+                  emitted (Gen.typescriptModuleDerived requests (checkedOf LayoutIdl.flat) (tagsOf LayoutIdl.flat))
 
               for helper in [ "heldMembers"; "valMembers"; "ePick" ] do
                   Expect.isFalse (text.Contains helper) (sprintf "the flat twin's derived module carries no %s" helper)) ]

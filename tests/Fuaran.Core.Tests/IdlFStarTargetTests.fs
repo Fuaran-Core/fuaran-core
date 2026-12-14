@@ -67,20 +67,25 @@ let private tinyIdl (fieldType: IdlType) (opt: Optionality) : Idl =
       Harden = HardenPolicy.Undeclared
       Contracts = [] }
 
-let private refusalOf (t: IdlType) =
-    match FStarTarget.vocabularyModule "M" (tinyIdl t Required) [ "Only" ] with
-    | Ok _ -> None
-    | Error e -> Some(CodegenError.describe e)
-
-/// Phase 723 — the refusal the target answers for a vocabulary the declaration check refuses: the
-/// check's first fault, in one sentence ([[FStarTarget.partition]] and every module entry alike).
+/// Phase 877 — the refusal a vocabulary the declaration check refuses meets: the check's own, its first
+/// fault in one sentence. No entry of the target is handed such a vocabulary.
 let private checkRefusal (idl: Idl) : string =
-    match Declare.errors idl with
-    | [] -> failtest "the declaration check admits the vocabulary, so the premise of this case moved"
-    | fault :: _ ->
-        sprintf
-            "the F* proof model cannot express a vocabulary the declaration check refuses (%s) (at the vocabulary)"
-            (VocabularyFault.describe fault)
+    match Declare.check idl with
+    | Ok _ -> failtest "the declaration check admits the vocabulary, so the premise of this case moved"
+    | Error faults -> sprintf "the declaration check refuses (%s)" (VocabularyFault.describe faults.Head)
+
+/// What a vocabulary meets on its way to a model of `tags`: the check's refusal where it refuses the
+/// vocabulary, else the target's own verdict.
+let private verdictOf (idl: Idl) (tags: string list) : string option =
+    match Declare.check idl with
+    | Error _ -> Some(checkRefusal idl)
+    | Ok vocabulary ->
+        match FStarTarget.vocabularyModule "M" vocabulary tags with
+        | Ok _ -> None
+        | Error e -> Some(CodegenError.describe e)
+
+let private refusalOf (t: IdlType) =
+    verdictOf (tinyIdl t Required) [ "Only" ]
 
 /// Phase 525 — a hosted slot with the given declared wire form and format (Phase 252).
 let private hostedAt (wire: IdlType option) (format: HostedFormat option) : IdlType =
@@ -99,7 +104,7 @@ let private hostedAt (wire: IdlType option) (format: HostedFormat option) : IdlT
 
 /// The proof script over a vocabulary, every expressible kind selected, or a failed test.
 let private proofsOver (idl: Idl) : string =
-    match FStarTarget.proofsModule "MP" "M" idl (selection idl) with
+    match FStarTarget.proofsModule "MP" "M" (checkedOf idl) (selection idl) with
     | Ok text -> text
     | Error e -> failtestf "the target refused the vocabulary: %s" (CodegenError.describe e)
 
@@ -373,7 +378,7 @@ let private defaultedFamilyIdl: Idl =
 
 /// The model text over a vocabulary, every expressible kind selected, or a failed test.
 let private modelOver (idl: Idl) : string =
-    match FStarTarget.vocabularyModule "M" idl (selection idl) with
+    match FStarTarget.vocabularyModule "M" (checkedOf idl) (selection idl) with
     | Ok text -> text
     | Error e -> failtestf "the target refused the vocabulary: %s" (CodegenError.describe e)
 
@@ -398,7 +403,7 @@ let idlFStarTargetTests =
           // An empty kind selection has no round trip to state: a refusal, never an exception.
           testCase "a proofs module over no kind is a NAMED refusal, not an exception"
           <| fun _ ->
-              match FStarTarget.proofsModule "MProofs" "M" MiniIdl.miniIdl [] with
+              match FStarTarget.proofsModule "MProofs" "M" (checkedOf MiniIdl.miniIdl) [] with
               | Error(CodegenError.UnmodellableInFStar(what, where)) ->
                   Expect.stringContains what "no kind" "the refusal names the empty selection"
                   Expect.equal where "the kind selection" "and where"
@@ -423,7 +428,7 @@ let idlFStarTargetTests =
               // The distinction the refusal set turns on: a closure is not *absent* from the
               // wire, it is a constant on it. Modelling it as `unit` is the statement that it
               // carries no information; refusing it would exclude nearly every kind.
-              match FStarTarget.vocabularyModule "M" (tinyIdl TClosure Required) [ "Only" ] with
+              match FStarTarget.vocabularyModule "M" (checkedOf (tinyIdl TClosure Required)) [ "Only" ] with
               | Error e -> failtestf "a wire-visible closure was refused: %s" (CodegenError.describe e)
               | Ok text ->
                   Expect.stringContains text "JStr \"<closure>\"" "the sentinel is what the model encodes"
@@ -434,12 +439,14 @@ let idlFStarTargetTests =
               match
                   FStarTarget.vocabularyModule
                       "M"
-                      (tinyIdl
-                          (TFn
-                              { FSharp = "int -> 'Msg"
-                                TypeScript = "never"
-                                Placeholder = "(fun _ -> ())" })
-                          HostOnly)
+                      (checkedOf (
+                          tinyIdl
+                              (TFn
+                                  { FSharp = "int -> 'Msg"
+                                    TypeScript = "never"
+                                    Placeholder = "(fun _ -> ())" })
+                              HostOnly
+                      ))
                       [ "Only" ]
               with
               | Error e -> failtestf "a host-only member was refused: %s" (CodegenError.describe e)
@@ -450,7 +457,7 @@ let idlFStarTargetTests =
 
           testCase "the refusal is typed, and its case is the shared CodegenError channel"
           <| fun _ ->
-              match FStarTarget.vocabularyModule "M" (tinyIdl TOp Required) [ "Only" ] with
+              match FStarTarget.vocabularyModule "M" (checkedOf (tinyIdl TOp Required)) [ "Only" ] with
               | Ok _ -> failtest "expected a refusal"
               | Error(CodegenError.UnmodellableInFStar _) -> ()
               | Error other -> failtestf "expected UnmodellableInFStar, got %A" other
@@ -473,13 +480,10 @@ let idlFStarTargetTests =
               // `TKind` / `TOp` slots live in its OP vocabulary, which the model — a model of
               // nodes — does not walk, so those two classes are reached by the hand-written
               // cases above. Each row below names the class and what reaches it; a class the
-              // backend gains without a row here is a refusal nothing exercises. Since Phase 723 the
-              // target asks the declaration check first (D293), so a class only an ill-formed IDL
-              // reaches is refused in the check's words, naming the fault: those rows name it.
-              let reached (idl: Idl) (tags: string list) =
-                  match FStarTarget.vocabularyModule "M" idl tags with
-                  | Ok _ -> None
-                  | Error e -> Some(CodegenError.describe e)
+              // backend gains without a row here is a refusal nothing exercises. Since Phase 877 no
+              // entry is handed a vocabulary the declaration check refuses, so a class only an
+              // ill-formed IDL reaches is the check's refusal, naming the fault: those rows name it.
+              let reached = verdictOf
 
               let onlyTag = [ "Only" ]
 
@@ -489,7 +493,7 @@ let idlFStarTargetTests =
                   [ "a numeric default the opaque model cannot spell",
                     "declared default the opaque numeric model cannot spell",
                     fun () ->
-                        FStarTarget.partition ReferenceIdl.refIdl
+                        FStarTarget.partition (checkedOf ReferenceIdl.refIdl)
                         |> List.tryFind (fun v -> v.Tag = "Measure")
                         |> Option.bind _.Refusal
                     "a tree-op slot", "tree-op slot", (fun () -> refusalOf TOp)
@@ -518,10 +522,9 @@ let idlFStarTargetTests =
                     "an undeclared union",
                     "declaration check refuses ($[\"kinds\"][0][\"fields\"][0][\"type\"]: kind 'Only', field 'member': names union 'Missing', which the vocabulary does not declare)",
                     fun () -> reached (tinyIdl (TUnion("Missing", [])) Required) onlyTag
-                    // Phase 732 — refused before the model is built, in the sentence every backend
-                    // entry refuses a misapplied union or record reference in.
+                    // Phase 732 — refused before the model is built; since Phase 877 by the check.
                     "a union arity mismatch",
-                    "a reference applying union 'Slot' to 2 type argument(s) where it declares 1",
+                    "applies union 'Slot' to 2 type argument(s); it declares 1",
                     fun () ->
                         tinyIdl (TUnion("Slot", [ TStr; TStr ])) Required
                         |> withUnion
@@ -620,14 +623,19 @@ let idlFStarTargetTests =
               // (Phase 252), so a value that is not a string at a `Wire = Some TStr` slot is refused
               // by both. Until Phase 525 the model carried every hosted slot as a verbatim `jval`,
               // and the round trip was proved over a decoder that accepts what both hosts refuse.
-              match FStarTarget.vocabularyModule "M" (tinyIdl (hostedAt (Some TStr) None) Required) [ "Only" ] with
+              match
+                  FStarTarget.vocabularyModule "M" (checkedOf (tinyIdl (hostedAt (Some TStr) None) Required)) [ "Only" ]
+              with
               | Error e -> failtestf "a declared-wire hosted slot was refused: %s" (CodegenError.describe e)
               | Ok text ->
                   Expect.stringContains text "member:(string)" "the member is the declared wire's value"
                   Expect.isFalse (text.Contains "member:(jval num flt)") "not a verbatim value the hosts never accept"
 
               match
-                  FStarTarget.vocabularyModule "M" (tinyIdl (hostedAt (Some(TList TStr)) None) Required) [ "Only" ]
+                  FStarTarget.vocabularyModule
+                      "M"
+                      (checkedOf (tinyIdl (hostedAt (Some(TList TStr)) None) Required))
+                      [ "Only" ]
               with
               | Error e -> failtestf "a declared list wire was refused: %s" (CodegenError.describe e)
               | Ok text -> Expect.stringContains text "member:(list (string))" "a declared list wire is a list"
@@ -636,7 +644,7 @@ let idlFStarTargetTests =
           <| fun _ ->
               // D109.5's known disagreement, unchanged: a hosted slot with no declared wire is the
               // host codec's business, carried as the `jval` the wire holds.
-              match FStarTarget.vocabularyModule "M" (tinyIdl (hostedAt None None) Required) [ "Only" ] with
+              match FStarTarget.vocabularyModule "M" (checkedOf (tinyIdl (hostedAt None None) Required)) [ "Only" ] with
               | Error e -> failtestf "an undeclared-wire hosted slot was refused: %s" (CodegenError.describe e)
               | Ok text -> Expect.stringContains text "member:(jval num flt)" "the undeclared wire is a verbatim value"
 
@@ -648,18 +656,16 @@ let idlFStarTargetTests =
                   Expect.stringContains why "format 'date'" "the refusal names the format"
                   Expect.stringContains why "kind Only.member" "and where it was reached"
 
-          // Phase 723 — the target asks the declaration check first, which refuses the declaration
-          // itself, so the model is never asked; the F# host refuses it in its own sentence.
-          testCase "Phase 525 — a declared wire NO host can read is refused as the declaration check refuses it"
+          // Phase 877 — the declaration check refuses the declaration itself, so neither the model nor
+          // a host is handed it.
+          testCase "Phase 525 — a declared wire NO host can read is refused by the declaration check"
           <| fun _ ->
               let unreadable = hostedAt (Some TJson) None
 
-              match refusalOf unreadable, Gen.fsharpModule "M" (tinyIdl unreadable Required) [ "Only" ] with
-              | None, _ -> failtest "the model admitted a hosted wire form every host refuses"
-              | Some _, Ok _ -> failtest "the F# host admitted it — the premise of this case moved"
-              | Some why, Error fs ->
-                  Expect.equal why (checkRefusal (tinyIdl unreadable Required)) "the declaration check's refusal"
-                  Expect.stringContains (CodegenError.describe fs) "declaring the wire form" "the F# host's"
+              Expect.equal
+                  (refusalOf unreadable)
+                  (Some(checkRefusal (tinyIdl unreadable Required)))
+                  "the declaration check's refusal"
 
           testCase "Phase 525 — a default literal is admitted by the model exactly when the F# backend admits it"
           <| fun _ ->
@@ -703,11 +709,14 @@ let idlFStarTargetTests =
                           { idl.Harden with
                               TransparentUnions = [ "Text", "Inline" ] } }
 
+              // Phase 877 — a default the declaration check refuses is admitted by neither: neither is
+              // handed it.
               let admitted (t: IdlType) (d: IdlValue) =
-                  let idl = vocabulary t d
-
-                  (FStarTarget.vocabularyModule "M" idl [ "Only" ] |> Result.isOk),
-                  (Gen.fsharpModule "M" idl [ "Only" ] |> Result.isOk)
+                  match Declare.check (vocabulary t d) with
+                  | Error _ -> false, false
+                  | Ok idl ->
+                      (FStarTarget.vocabularyModule "M" idl [ "Only" ] |> Result.isOk),
+                      (Gen.fsharpModule "M" idl [ "Only" ] |> Result.isOk)
 
               let rows: (string * IdlType * IdlValue * bool) list =
                   [ "an enum default by its HOST name (the wire spelling is `low`)", TEnum "Level", VEnum "Low", false
@@ -734,7 +743,7 @@ let idlFStarTargetTests =
           testCase "every kind of every certification vocabulary is either modelled or refused BY NAME"
           <| fun _ ->
               for g in generated do
-                  let verdicts = FStarTarget.partition g.Idl
+                  let verdicts = FStarTarget.partition (checkedOf g.Idl)
 
                   Expect.equal
                       (List.length verdicts)
@@ -754,7 +763,7 @@ let idlFStarTargetTests =
                   // be a generator that contradicts its own partition.
                   let expressible = verdicts |> List.filter _.Refusal.IsNone
 
-                  for tag in FStarTarget.proofKinds g.Idl do
+                  for tag in FStarTarget.proofKinds (checkedOf g.Idl) do
                       Expect.isTrue
                           (expressible |> List.exists (fun v -> v.Tag = tag))
                           (sprintf
@@ -774,7 +783,9 @@ let idlFStarTargetTests =
               // is modelled: a sample whose kinds started falling out of the proof vocabulary
               // would be a backend that had stopped covering the shape the reference one lacks.
               let refused (g: Generated) =
-                  FStarTarget.partition g.Idl |> List.filter _.Refusal.IsSome |> List.map _.Tag
+                  FStarTarget.partition (checkedOf g.Idl)
+                  |> List.filter _.Refusal.IsSome
+                  |> List.map _.Tag
 
               let byModule = generated |> List.map (fun g -> g.Module, g) |> Map.ofList
 
@@ -792,7 +803,7 @@ let idlFStarTargetTests =
               // reader who reaches for `proofKinds` meets the measurement rather than re-taking
               // it: over the reference vocabulary the rule keeps one kind of five.
               Expect.equal
-                  (FStarTarget.proofKinds ReferenceIdl.refIdl)
+                  (FStarTarget.proofKinds (checkedOf ReferenceIdl.refIdl))
                   [ "Group"; "Tally" ]
                   "`proofKinds`, the UI-scale cost control, would keep one reference kind — which is why the committed model does not use it"
 
@@ -838,7 +849,9 @@ let idlFStarTargetTests =
               // interpreter writes for a sampled node of that kind, in the interpreter's order.
               for g in generated do
                   let model =
-                      match FStarTarget.vocabularyModuleFrom g.Provenance g.Module g.Idl (selection g.Idl) with
+                      match
+                          FStarTarget.vocabularyModuleFrom g.Provenance g.Module (checkedOf g.Idl) (selection g.Idl)
+                      with
                       | Ok text -> lf text
                       | Error e -> failtestf "%s refused: %s" g.Module (CodegenError.describe e)
 
@@ -974,9 +987,8 @@ let idlFStarTargetTests =
           <| fun _ ->
               // The model's objects are literals read back by `find_field`, which returns the
               // FIRST entry under a key — so a member whose key the shape already carries would
-              // be a document the round trip cannot hold. `Declare.wireShapeErrors` refuses every
-              // such collision at declaration, and the target asks that check before it models
-              // anything (Phase 723), so each is refused in the check's own sentence.
+              // be a document the round trip cannot hold. The declaration check refuses every such
+              // collision, and no entry of the target is handed a vocabulary it refuses (Phase 877).
               let onlyKind (fieldName: string) (shape: WireShape) (nodeFields: IdlField list) =
                   let t = tinyIdl TStr Required
                   let k = t.Kinds.Head
@@ -988,11 +1000,7 @@ let idlFStarTargetTests =
                       NodeFields = nodeFields
                       Wire = shape }
 
-              let refusal (idl: Idl) =
-                  match FStarTarget.vocabularyModule "M" idl [ "Only" ] with
-                  | Ok _ -> None
-                  | Error(CodegenError.UnmodellableInFStar _ as e) -> Some(CodegenError.describe e)
-                  | Error e -> failtestf "refused through a different case: %s" (CodegenError.describe e)
+              let refusal (idl: Idl) = verdictOf idl [ "Only" ]
 
               let flat =
                   { WireShape.Default with
@@ -1049,12 +1057,11 @@ let idlFStarTargetTests =
                   (refusal (onlyKind "member" flat [ memberNamed "other" ]))
                   "and a flat vocabulary with distinct keys is modelled"
 
-          // Phase 723 (DECISIONS.md D293) — the target is handed an `Idl` value, not a declaration
-          // that was checked. A vocabulary the declaration check refuses has no document that reads
-          // canonically, so a model of it would state a round trip nobody has checked (or not type at
-          // all): each entry asks the check whole first and refuses naming its first fault, never
-          // emitting and never throwing. One row per shape that was modelled, or threw, before.
-          testCase "the target never models a vocabulary the declaration check refuses, and refuses it by name"
+          // Phase 723 (DECISIONS.md D293) — a vocabulary the declaration check refuses has no document
+          // that reads canonically, so a model of it would state a round trip nobody has checked (or not
+          // type at all). Phase 877 — every entry takes a `CheckedIdl`, so none is handed one: the check
+          // refuses each shape that was modelled, or threw, before.
+          testCase "the target is never handed a vocabulary the declaration check refuses"
           <| fun _ ->
               let field (name: string) (t: IdlType) (opt: Optionality) : IdlField =
                   { Name = name
@@ -1123,27 +1130,7 @@ let idlFStarTargetTests =
                         WireShape.Default ]
 
               for what, idl in cases do
-                  let expected = checkRefusal idl
-
-                  let answer (r: Result<string, CodegenError>) =
-                      match r with
-                      | Ok _ -> "(emitted)"
-                      | Error e -> CodegenError.describe e
-
-                  Expect.equal
-                      (FStarTarget.partition idl |> List.map (fun v -> v.Tag, v.Refusal))
-                      [ "K", Some expected ]
-                      (what + ": the kind is refused in the check's words")
-
-                  Expect.equal
-                      (answer (FStarTarget.vocabularyModule "M" idl [ "K" ]))
-                      expected
-                      (what + ": no model is emitted")
-
-                  Expect.equal
-                      (answer (FStarTarget.proofsModule "MProofs" "M" idl [ "K" ]))
-                      expected
-                      (what + ": no proof script is emitted")
+                  Expect.isError (Declare.check idl) (what + ": the check refuses it")
 
               // Behind the check, the model's own statement of a condition's absence answers a refusal
               // for a member that has none, never an exception.
@@ -1164,26 +1151,6 @@ let idlFStarTargetTests =
                   (Emit.FStarModel.absentValue "w" "m" (Some(Some "d")))
                   (Ok "d")
                   "one omitted at a default is at it"
-
-          testCase
-              "the refusal for a colliding key is the kind's own verdict in the partition, so the committed header would name it"
-          <| fun _ ->
-              let t = tinyIdl TStr Required
-              let k = t.Kinds.Head
-
-              let idl =
-                  { t with
-                      Kinds =
-                          [ { k with
-                                Fields = [ { k.Fields.Head with Name = "id" } ] } ]
-                      Wire =
-                          { WireShape.Default with
-                              NodeEnvelope = NodeEnvelopeShape.FlatKind } }
-
-              Expect.equal
-                  (FStarTarget.partition idl |> List.map (fun v -> v.Tag, v.Refusal.IsSome))
-                  [ "Only", true ]
-                  "the colliding kind is refused by name rather than emitted"
 
           // ---- the generation diff ------------------------------------------
 
@@ -1246,8 +1213,8 @@ let idlFStarTargetTests =
               // which is why the scripts are committed since Phase 173. The per-constructor lemma
               // shape that reaches UI scale is Phase 168's, pinned below.)
               match
-                  FStarTarget.vocabularyModule "M" (tinyIdl TStr Required) [ "Only" ],
-                  FStarTarget.proofsModule "MP" "M" (tinyIdl TStr Required) [ "Only" ]
+                  FStarTarget.vocabularyModule "M" (checkedOf (tinyIdl TStr Required)) [ "Only" ],
+                  FStarTarget.proofsModule "MP" "M" (checkedOf (tinyIdl TStr Required)) [ "Only" ]
               with
               | Error e, _
               | _, Error e -> failtestf "the target refused a one-scalar vocabulary: %s" (CodegenError.describe e)
@@ -1269,8 +1236,8 @@ let idlFStarTargetTests =
               let idl = tinyIdl TStr Required
 
               match
-                  FStarTarget.vocabularyModule "M" idl [ "Only" ],
-                  FStarTarget.vocabularyModuleFrom generated.Head.Provenance "M" idl [ "Only" ]
+                  FStarTarget.vocabularyModule "M" (checkedOf idl) [ "Only" ],
+                  FStarTarget.vocabularyModuleFrom generated.Head.Provenance "M" (checkedOf idl) [ "Only" ]
               with
               | Error e, _
               | _, Error e -> failtestf "the target refused a one-scalar vocabulary: %s" (CodegenError.describe e)
@@ -1613,7 +1580,7 @@ let idlFStarTargetTests =
               // reaches the record or union wrapper in a suffixed constructor: those two are held by
               // the assertions above alone.
               for g in generated do
-                  match FStarTarget.vocabularyModule g.Module g.Idl (selection g.Idl) with
+                  match FStarTarget.vocabularyModule g.Module (checkedOf g.Idl) (selection g.Idl) with
                   | Error e -> failtestf "%s: the target refused it: %s" g.Module (CodegenError.describe e)
                   | Ok text ->
                       let wrappers =
@@ -1796,11 +1763,11 @@ let beyondEnvelopeTests =
         [ testCase "an expressible kind is in proofKinds exactly when nothing lies beyond the envelope"
           <| fun _ ->
               for g in generated do
-                  let kinds = FStarTarget.proofKinds g.Idl |> Set.ofList
+                  let kinds = FStarTarget.proofKinds (checkedOf g.Idl) |> Set.ofList
 
                   for tag in selection g.Idl do
                       Expect.equal
-                          (List.isEmpty (FStarTarget.beyondEnvelope g.Idl tag))
+                          (List.isEmpty (FStarTarget.beyondEnvelope (checkedOf g.Idl) tag))
                           (kinds.Contains tag)
                           (sprintf "%s.%s" g.Module tag)
 
@@ -1821,17 +1788,17 @@ let beyondEnvelopeTests =
               for name, idl in
                   (generated |> List.map (fun g -> g.Module, g.Idl))
                   @ [ "inexpressible", inexpressible ] do
-                  let kinds = FStarTarget.proofKinds idl |> Set.ofList
+                  let kinds = FStarTarget.proofKinds (checkedOf idl) |> Set.ofList
                   let expressible = selection idl |> Set.ofList
 
                   for k in idl.Kinds do
                       Expect.equal
                           (kinds.Contains k.Tag)
                           (expressible.Contains k.Tag
-                           && List.isEmpty (FStarTarget.beyondEnvelope idl k.Tag))
+                           && List.isEmpty (FStarTarget.beyondEnvelope (checkedOf idl) k.Tag))
                           (sprintf "%s.%s" name k.Tag)
 
-              let probe = FStarTarget.proofKinds inexpressible
+              let probe = FStarTarget.proofKinds (checkedOf inexpressible)
               Expect.equal probe [ "Plain" ] "the probe reached both sides: the tree-op kind out, the plain kind in"
 
           testCase "the relation is not vacuous: a certification kind lies beyond the envelope"
@@ -1840,6 +1807,7 @@ let beyondEnvelopeTests =
               // kinds (the `selection` note above); the others must name what they would add.
               let beyond =
                   selection ReferenceIdl.refIdl
-                  |> List.filter (fun tag -> not (List.isEmpty (FStarTarget.beyondEnvelope ReferenceIdl.refIdl tag)))
+                  |> List.filter (fun tag ->
+                      not (List.isEmpty (FStarTarget.beyondEnvelope (checkedOf ReferenceIdl.refIdl) tag)))
 
               Expect.isNonEmpty beyond "at least one reference kind adds a declared type" ]

@@ -24,6 +24,16 @@ module VocabularyFault =
     let describe (f: VocabularyFault) : string =
         DecodePath.render f.At + ": " + f.Detail
 
+/// A vocabulary the declaration check admits (Phase 877, DECISIONS.md D310). [[Declare.check]] is its only
+/// constructor, so a value of this type is one the check has admitted: every generator entry takes one,
+/// and none takes an `Idl`. The representation is private; the vocabulary is read through `Idl`.
+type CheckedIdl =
+    private
+        { Admitted: Idl }
+
+    /// The vocabulary the check admitted, for reading.
+    member this.Idl = this.Admitted
+
 /// Declaration helpers for the IDL's hand-authored parts.
 [<RequireQualifiedAccess>]
 module Declare =
@@ -1972,3 +1982,11 @@ module Declare =
 
           for path, f in Contract.faults idl do
               fault path (ContractFault.describe f) ]
+
+    /// The declaration check as the one constructor of a [[CheckedIdl]] (Phase 877, DECISIONS.md D310): the
+    /// vocabulary, admitted, or every fault [[errors]] names. One analysis: `check` is `errors` read as a
+    /// verdict, so the two cannot disagree.
+    let check (idl: Idl) : Result<CheckedIdl, VocabularyFault list> =
+        match errors idl with
+        | [] -> Ok { Admitted = idl }
+        | faults -> Error faults

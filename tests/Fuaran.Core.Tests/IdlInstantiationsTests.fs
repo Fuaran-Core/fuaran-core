@@ -340,7 +340,9 @@ let tests =
                         "no value holds the larger instantiation"
 
                     Expect.stringContains
-                        (match within 20.0 "Gen.jsonSchema" (fun () -> described (Gen.jsonSchema unheld)) with
+                        (match
+                            within 20.0 "Gen.jsonSchema" (fun () -> described (Gen.jsonSchema (checkedOf unheld)))
+                         with
                          | Error why -> why
                          | Ok() -> "emitted")
                         (sentence "record" "G" "G<'T>" "G<list<'T>>")
@@ -401,14 +403,16 @@ let tests =
                     Expect.isEmpty (Declare.errors grows) "the declaration check admits it"
 
                     Expect.stringContains
-                        (match within 20.0 "Gen.jsonSchema" (fun () -> described (Gen.jsonSchema grows)) with
+                        (match
+                            within 20.0 "Gen.jsonSchema" (fun () -> described (Gen.jsonSchema (checkedOf grows)))
+                         with
                          | Error why -> why
                          | Ok() -> "emitted")
                         (sentence "record" "G" "G<'T>" "G<list<'T>>")
                         "the growth is met through the wire form, and said"
 
                     // The same holder over a declaration that does not grow is emitted, and names it.
-                    match Gen.jsonSchema (held [ f "v" (TVar "T") Optional ]) with
+                    match Gen.jsonSchema (checkedOf (held [ f "v" (TVar "T") Optional ])) with
                     | Ok text ->
                         Expect.stringContains text "\"G_int\":" "the instantiation in the wire form is defined"
                     | Error e -> failtestf "refused: %s" (CodegenError.describe e))
@@ -490,7 +494,7 @@ let tests =
 
                     Expect.equal
                         (within 30.0 "Artifact.parse" (fun () -> Artifact.parse (Artifact.render over)))
-                        (Ok(Artifact.canonicalise over))
+                        (Ok(checkedOf (Artifact.canonicalise over)))
                         "and its artifact reads back, at once"
 
                     let answers =
@@ -896,7 +900,7 @@ let tests =
 
                         Expect.equal
                             (within 20.0 "Artifact.parse" (fun () -> Artifact.parse (Artifact.render idl)))
-                            (Ok(Artifact.canonicalise idl))
+                            (Ok(checkedOf (Artifact.canonicalise idl)))
                             "the artifact reads back"
 
                         let answers =
@@ -963,7 +967,7 @@ let tests =
 
                         Expect.equal
                             (within 20.0 "Artifact.parse" (fun () -> Artifact.parse (Artifact.render fits)))
-                            (Ok(Artifact.canonicalise fits))
+                            (Ok(checkedOf (Artifact.canonicalise fits)))
                             "the artifact reads back"
 
                         match
@@ -1084,7 +1088,7 @@ let tests =
 
                         Expect.equal
                             (within 20.0 "Artifact.parse" (fun () -> Artifact.parse (Artifact.render branching)))
-                            (Ok(Artifact.canonicalise branching))
+                            (Ok(checkedOf (Artifact.canonicalise branching)))
                             "and its artifact reads back")
 
                     testCase
@@ -1146,7 +1150,7 @@ let tests =
 
                         Expect.equal
                             (within 20.0 "Artifact.parse" (fun () -> Artifact.parse (Artifact.render idl)))
-                            (Ok(Artifact.canonicalise idl))
+                            (Ok(checkedOf (Artifact.canonicalise idl)))
                             "the artifact reads back")
 
                     testCase
@@ -1213,7 +1217,7 @@ let tests =
 
                         Expect.equal
                             (within 10.0 "Artifact.parse" (fun () -> Artifact.parse (Artifact.render idl)))
-                            (Ok(Artifact.canonicalise idl))
+                            (Ok(checkedOf (Artifact.canonicalise idl)))
                             "the artifact reads back"
 
                         // Held at `D1<int>`, each declaration's own member is refused, once.
@@ -1298,7 +1302,7 @@ let tests =
                             let idl, faults, read, checking, loading = measure n
 
                             Expect.isEmpty faults "no fault: each default fits the one instantiation it has"
-                            Expect.equal read (Ok(Artifact.canonicalise idl)) "the artifact reads back"
+                            Expect.equal read (Ok(checkedOf (Artifact.canonicalise idl))) "the artifact reads back"
 
                             // A clock measures the machine, not the code: what is held is the growth of
                             // the work, as the bytes it allocates. Five times the declarations allocate
@@ -1365,7 +1369,7 @@ let tests =
                                                           Optional ] ] ]
                                 []
 
-                        match Gen.jsonSchema idl with
+                        match Gen.jsonSchema (checkedOf idl) with
                         | Ok text ->
                             for name in [ "U2_tuple2_str_str"; "U3_tuple2_tuple2_str_str_tuple2_str_str" ] do
                                 Expect.stringContains text ("\"" + name + "\":") (name + " is defined")
@@ -1373,7 +1377,7 @@ let tests =
                             Expect.isFalse (text.Contains "_T_T") "no definition is named for the parameter"
                         | Error e -> failtestf "refused: %s" (CodegenError.describe e)
 
-                        match FStarTarget.vocabularyModule "Probe" idl [ "K" ] with
+                        match FStarTarget.vocabularyModule "Probe" (checkedOf idl) [ "K" ] with
                         | Ok text -> Expect.stringContains text "and u_u3__tp2_tp2_str_str_tp2_str_str " "modelled"
                         | Error e -> failtestf "refused: %s" (CodegenError.describe e))
 
@@ -1402,11 +1406,13 @@ let tests =
                                 []
 
                         Expect.isOk
-                            (within 60.0 "Gen.jsonSchema" (fun () -> described (Gen.jsonSchema (chain 360))))
+                            (within 60.0 "Gen.jsonSchema" (fun () ->
+                                described (Gen.jsonSchema (checkedOf (chain 360)))))
                             "stated"
 
                         Expect.equal
-                            (within 60.0 "Gen.jsonSchema" (fun () -> described (Gen.jsonSchema (chain 361)))
+                            (within 60.0 "Gen.jsonSchema" (fun () ->
+                                described (Gen.jsonSchema (checkedOf (chain 361))))
                              |> Result.mapError (fun e -> e.Contains oversized))
                             (Error true)
                             "refused one declaration on")
@@ -1435,11 +1441,11 @@ let tests =
                         "one node past it: said"
 
                     Expect.isOk
-                        (within 60.0 "Gen.jsonSchema" (fun () -> described (Gen.jsonSchema at)))
+                        (within 60.0 "Gen.jsonSchema" (fun () -> described (Gen.jsonSchema (checkedOf at))))
                         "the schema states it"
 
                     Expect.equal
-                        (within 60.0 "Gen.jsonSchema" (fun () -> described (Gen.jsonSchema over))
+                        (within 60.0 "Gen.jsonSchema" (fun () -> described (Gen.jsonSchema (checkedOf over)))
                          |> Result.mapError (fun e -> e.Contains oversized))
                         (Error true)
                         "and refuses one node past it"
@@ -1511,11 +1517,13 @@ let tests =
                                           GenSupport.Empty
                                           [ Derivation.Fold "Tree" ]
                                           "Probe"
-                                          idl
+                                          (checkedOf idl)
                                           [ "K" ]
                                   )
                                   "TypeScript",
-                                  described (Gen.typescriptModuleDerived [ Derivation.Fold "Tree" ] idl [ "K" ]) ])
+                                  described (
+                                      Gen.typescriptModuleDerived [ Derivation.Fold "Tree" ] (checkedOf idl) [ "K" ]
+                                  ) ])
 
                         for host, answer in answers do
                             match answer with
@@ -1589,7 +1597,7 @@ let tests =
 
                             Expect.equal
                                 (within 20.0 (label + ": Artifact.parse") (fun () -> Artifact.parse text))
-                                (Ok(Artifact.canonicalise idl))
+                                (Ok(checkedOf (Artifact.canonicalise idl)))
                                 (label + ": the artifact reads back")
 
                         Expect.isError
@@ -1628,7 +1636,7 @@ let tests =
                             "a generic stated natively is emitted; each instantiation named is refused, in one sentence"
 
                         let partition =
-                            within 20.0 "FStarTarget.partition" (fun () -> FStarTarget.partition idl)
+                            within 20.0 "FStarTarget.partition" (fun () -> FStarTarget.partition (checkedOf idl))
 
                         Expect.equal
                             (partition |> List.map (fun v -> v.Tag, v.Refusal.IsSome))
@@ -1636,7 +1644,7 @@ let tests =
                             "only the kind that reaches the declaration is refused"
 
                         Expect.equal
-                            (within 20.0 "FStarTarget.proofKinds" (fun () -> FStarTarget.proofKinds idl))
+                            (within 20.0 "FStarTarget.proofKinds" (fun () -> FStarTarget.proofKinds (checkedOf idl)))
                             [ "Plain" ]
                             "and the other is modelled")
 
@@ -1759,11 +1767,12 @@ let tests =
 
                             Expect.isOk
                                 (within 120.0 (label + ": the F* model") (fun () ->
-                                    described (FStarTarget.vocabularyModule "Probe" idl [ "K" ])))
+                                    described (FStarTarget.vocabularyModule "Probe" (checkedOf idl) [ "K" ])))
                                 (label + ": modelled, one type per instantiation")
 
                             Expect.isOk
-                                (within 60.0 (label + ": the JSON schema") (fun () -> described (Gen.jsonSchema idl)))
+                                (within 60.0 (label + ": the JSON schema") (fun () ->
+                                    described (Gen.jsonSchema (checkedOf idl))))
                                 (label + ": one definition per instantiation"))
 
                 testCase "a fold through seventy records that declare no parameter" (fun _ ->
@@ -1796,12 +1805,17 @@ let tests =
 
                         Expect.isOk
                             (described (
-                                Gen.fsharpModuleDerived GenSupport.Empty [ Derivation.Fold "Tree" ] "Probe" idl [ "K" ]
+                                Gen.fsharpModuleDerived
+                                    GenSupport.Empty
+                                    [ Derivation.Fold "Tree" ]
+                                    "Probe"
+                                    (checkedOf idl)
+                                    [ "K" ]
                             ))
                             (sprintf "F#: a fold through %d records" n)
 
                         Expect.isOk
-                            (described (Gen.typescriptModuleDerived [ Derivation.Fold "Tree" ] idl [ "K" ]))
+                            (described (Gen.typescriptModuleDerived [ Derivation.Fold "Tree" ] (checkedOf idl) [ "K" ]))
                             (sprintf "TypeScript: a fold through %d records" n))
 
                 testCase "a fold is refused for the growth it would follow, and for no other" (fun _ ->
@@ -1826,9 +1840,15 @@ let tests =
                     let fold (idl: Idl) =
                         [ "F#",
                           described (
-                              Gen.fsharpModuleDerived GenSupport.Empty [ Derivation.Fold "Tree" ] "Probe" idl [ "K" ]
+                              Gen.fsharpModuleDerived
+                                  GenSupport.Empty
+                                  [ Derivation.Fold "Tree" ]
+                                  "Probe"
+                                  (checkedOf idl)
+                                  [ "K" ]
                           )
-                          "TypeScript", described (Gen.typescriptModuleDerived [ Derivation.Fold "Tree" ] idl [ "K" ]) ]
+                          "TypeScript",
+                          described (Gen.typescriptModuleDerived [ Derivation.Fold "Tree" ] (checkedOf idl) [ "K" ]) ]
 
                     for host, answer in fold (through TList) do
                         match answer with
@@ -1897,11 +1917,13 @@ let tests =
                                       GenSupport.Empty
                                       [ Derivation.Fold "Tree" ]
                                       "Probe"
-                                      idl
+                                      (checkedOf idl)
                                       [ "K" ]
                               )
                               "TypeScript",
-                              described (Gen.typescriptModuleDerived [ Derivation.Fold "Tree" ] idl [ "K" ]) ]
+                              described (
+                                  Gen.typescriptModuleDerived [ Derivation.Fold "Tree" ] (checkedOf idl) [ "K" ]
+                              ) ]
 
                         for host, answer in fold (idl (TRecord("Lab", [ TUnion("Tree", []) ]))) do
                             match answer with
@@ -2151,7 +2173,7 @@ let perParameterTests =
 
               Expect.equal
                   (within 10.0 "Artifact.parse" (fun () -> Artifact.parse (Artifact.render twelve)))
-                  (Ok(Artifact.canonicalise twelve))
+                  (Ok(checkedOf (Artifact.canonicalise twelve)))
                   "its artifact reads back"
 
               // Past the count at `H`'s parameter (2^17, 2^21 and 2^41 types): judged in classes, where

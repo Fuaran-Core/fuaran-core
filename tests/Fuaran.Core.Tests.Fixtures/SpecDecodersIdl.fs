@@ -87,5 +87,5 @@ let generate () : Result<string, CodegenError> =
         ReferenceIdl.support.Support
         [ Derivation.SpecDecoders ]
         moduleName
-        idl
+        (checkedOf idl)
         (idl.Kinds |> List.map _.Tag)

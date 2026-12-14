@@ -351,7 +351,7 @@ module internal FStarVectors =
         : Result<string, CodegenError> =
         // The kinds the committed model declares: every kind the target can express.
         let modelledTags (vm: VectorModel) =
-            partition vm.Idl |> List.filter _.Refusal.IsNone |> List.map _.Tag
+            partition vm.Idl.Idl |> List.filter _.Refusal.IsNone |> List.map _.Tag
 
         // One accepted vector's two definitions, named `<b>_<v><i>` and `<b>_<e><i>`: the model value
         // of what the interpreter decodes the bytes to, and the `jval` the bytes parse to.
@@ -362,7 +362,7 @@ module internal FStarVectors =
             let modelled = Set.ofList (modelledTags vm)
             let where = sprintf "%s vector %d" vm.Model i
 
-            match Decode.decode vm.Idl wire, Json.parse wire with
+            match Decode.decode vm.Idl.Idl wire, Json.parse wire with
             | Error m, _ -> unmodellable ("a wire the interpreter refuses: " + m) where
             | _, Error m -> unmodellable ("a wire that does not parse: " + m) where
             | Ok v, _ when not (Set.isSubset (nodeTags v) modelled) ->
@@ -372,7 +372,7 @@ module internal FStarVectors =
                      + ")")
                     where
             | Ok v, Ok j ->
-                match valueTerm vm.Idl mdl q where SNode v, wireTerm vm.Idl mdl where SNode j with
+                match valueTerm vm.Idl.Idl mdl q where SNode v, wireTerm vm.Idl.Idl mdl where SNode j with
                 | Error e, _
                 | _, Error e -> Error e
                 | Ok vt, Ok jt ->
@@ -395,7 +395,7 @@ module internal FStarVectors =
             let b = vm.Prefix.ToLowerInvariant()
 
             // Phase 525 — the terms read the members of the model itself, not a re-resolution.
-            model vm.Idl (modelledTags vm)
+            model vm.Idl.Idl (modelledTags vm)
             |> Result.bind (fun mdl -> vm.Wires |> List.mapi (definitions vm mdl "v" "e") |> sequenceR)
             |> Result.map (fun defs ->
                 let facts =
@@ -425,7 +425,7 @@ module internal FStarVectors =
             let refused (i: int) (wire: string) =
                 let where = sprintf "%s refused vector %d" vm.Model i
 
-                match Decode.decode vm.Idl wire, Json.parse wire with
+                match Decode.decode vm.Idl.Idl wire, Json.parse wire with
                 | Ok _, _ -> unmodellable "a document the interpreter accepts, named as one it refuses" where
                 | _, Error m -> unmodellable ("a wire that does not parse: " + m) where
                 | Error _, Ok j when not (integral j) ->
@@ -434,7 +434,7 @@ module internal FStarVectors =
                     jsonTerm where j
                     |> Result.map (fun jt -> sprintf "let %s_dr%d : jval int string =\n  %s\n" b i jt)
 
-            model vm.Idl (modelledTags vm)
+            model vm.Idl.Idl (modelledTags vm)
             |> Result.bind (fun mdl ->
                 (vm.Wires |> List.mapi (definitions vm mdl "dv" "de"))
                 @ (dv.Refused |> List.mapi refused)
@@ -493,4 +493,4 @@ module internal FStarVectors =
                 |> String.concat "\n"
 
             header + "\n\n" + String.concat "\n" blocks
-            |> fstarStamp "F* vectors" (opened |> List.map _.Idl))
+            |> fstarStamp "F* vectors" (opened |> List.map _.Idl.Idl))

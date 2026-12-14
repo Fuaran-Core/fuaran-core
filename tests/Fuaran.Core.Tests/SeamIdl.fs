@@ -385,7 +385,7 @@ let private stemHandle (m: SeamModule) : string =
 
 /// The module text the generator emits for one seam.
 let generate (m: SeamModule) : Result<string, CodegenError> =
-    Gen.fsharpCodecModuleWith GenSupport.Empty m.Request m.InternalWriters m.ModuleName m.Idl
+    Gen.fsharpCodecModuleWith GenSupport.Empty m.Request m.InternalWriters m.ModuleName (checkedOf m.Idl)
 
 [<Tests>]
 let seamCodecTests =
@@ -427,7 +427,14 @@ let seamCodecTests =
               "the generator emits an internal writer for a root the option names, and refuses a name that is no root"
           <| fun _ ->
               let emitted (writers: string list) =
-                  match Gen.fsharpCodecModuleWith GenSupport.Empty query.Request writers query.ModuleName query.Idl with
+                  match
+                      Gen.fsharpCodecModuleWith
+                          GenSupport.Empty
+                          query.Request
+                          writers
+                          query.ModuleName
+                          (checkedOf query.Idl)
+                  with
                   | Ok s -> s
                   | Error e -> failtestf "codegen refused: %s" (CodegenError.describe e)
 
@@ -440,8 +447,8 @@ let seamCodecTests =
               Expect.stringContains allPublic "let encodeColumnPredicate " "no option: public"
 
               Expect.equal
-                  (Gen.fsharpCodecModuleWith GenSupport.Empty query.Request [] query.ModuleName query.Idl)
-                  (Gen.fsharpCodecModule GenSupport.Empty query.Request query.ModuleName query.Idl)
+                  (Gen.fsharpCodecModuleWith GenSupport.Empty query.Request [] query.ModuleName (checkedOf query.Idl))
+                  (Gen.fsharpCodecModule GenSupport.Empty query.Request query.ModuleName (checkedOf query.Idl))
                   "an empty option emits what the plain entry emits"
 
               match
@@ -450,7 +457,7 @@ let seamCodecTests =
                       query.Request
                       [ "SortDirection" ]
                       query.ModuleName
-                      query.Idl
+                      (checkedOf query.Idl)
               with
               | Error(CodegenError.UnsupportedConstruct(construct, _, _)) ->
                   Expect.stringContains construct "'SortDirection'" "the refusal names it"

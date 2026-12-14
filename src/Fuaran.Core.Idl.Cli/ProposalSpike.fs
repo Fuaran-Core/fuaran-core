@@ -63,7 +63,7 @@ type internal SpikeLeg =
 type internal SpikeInput =
     {
         /// The vocabulary as it stands.
-        Base: Idl
+        Base: CheckedIdl
         Proposal: Proposal
         /// Recorded wire documents, `name` → text. Typically a conformance corpus.
         Corpus: (string * string) list
@@ -153,7 +153,7 @@ module internal ProposalSpike =
     /// named in the detail and is not a failure, because that refusal is the target's declared
     /// boundary rather than a defect in the delta. The first backend that does not emit fails the
     /// leg, naming itself.
-    let private generateLeg (post: Idl) (tags: string list) : SpikeLeg =
+    let private generateLeg (post: CheckedIdl) (tags: string list) : SpikeLeg =
         let fstarAdmitted, fstarRefused =
             FStarTarget.partition post
             |> List.filter (fun v -> List.contains v.Tag tags)
@@ -331,18 +331,20 @@ module internal ProposalSpike =
               Legs = [ leg "apply" false e ]
               CostReport = "(not computed — the delta did not apply)"
               Green = false }
-        | Ok post ->
+        | Ok admitted ->
+            let post = admitted.Idl
+            let baseIdl = input.Base.Idl
             let tags = Proposal.touchedKinds post p.Delta
 
             let legs =
                 [ leg "apply" true (sprintf "%d delta op(s) applied to an in-memory copy" (List.length p.Delta))
-                  generateLeg post tags
-                  corpusLeg input.Base post input.Corpus
+                  generateLeg admitted tags
+                  corpusLeg baseIdl post input.Corpus
                   fuzzLeg post tags input.FuzzSeed input.FuzzVectors
-                  candidateLeg input.Base post p.Fixtures ]
+                  candidateLeg baseIdl post p.Fixtures ]
 
             let cost =
-                match Diff.ofArtifacts (Artifact.render input.Base, None) (Artifact.render post, None) with
+                match Diff.ofArtifacts (Artifact.render baseIdl, None) (Artifact.render post, None) with
                 | Ok verdict -> Diff.report "none declared (no manifest given)" [] verdict
                 | Error e -> "(cost report unavailable: " + e + ")"
 

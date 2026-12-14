@@ -94,7 +94,11 @@ let declarationTests =
         [ testCase "a generic record is a generic type, applied at each reference" (fun _ ->
               let lines =
                   typeLines (
-                      emitted (Gen.typescriptDeclarations ParameterisedRecordsIdl.idl ParameterisedRecordsIdl.kindTags)
+                      emitted (
+                          Gen.typescriptDeclarations
+                              (checkedOf ParameterisedRecordsIdl.idl)
+                              ParameterisedRecordsIdl.kindTags
+                      )
                   )
 
               for line in
@@ -136,8 +140,9 @@ let declarationTests =
                           let run (text: string) =
                               IdlDeriveTests.tscCheck
                                   tsc
-                                  [ "generated.mjs", emitted (Gen.typescriptModule idl (tagsOf idl))
-                                    "generated.d.mts", emitted (Gen.typescriptDeclarations idl (tagsOf idl))
+                                  [ "generated.mjs", emitted (Gen.typescriptModule (checkedOf idl) (tagsOf idl))
+                                    "generated.d.mts",
+                                    emitted (Gen.typescriptDeclarations (checkedOf idl) (tagsOf idl))
                                     "consumer.mts", consumer text ]
 
                           match run typedConsumer with
@@ -164,8 +169,8 @@ let declarationTests =
                   match
                       IdlDeriveTests.tscCheck
                           tsc
-                          [ "generated.mjs", emitted (Gen.typescriptModule idl (tagsOf idl))
-                            "generated.d.mts", emitted (Gen.typescriptDeclarations idl (tagsOf idl))
+                          [ "generated.mjs", emitted (Gen.typescriptModule (checkedOf idl) (tagsOf idl))
+                            "generated.d.mts", emitted (Gen.typescriptDeclarations (checkedOf idl) (tagsOf idl))
                             "consumer.mts",
                             [ "import { type Tagged, type Kid, type Panel, type Tree, type Node } from './generated.mjs';"
                               // A union held at a record's argument, and a generic record holding a node.
@@ -350,7 +355,10 @@ let heldByItselfTests =
         [ testCase "the holder states the record's members at the argument, and the record keeps its own type" (fun _ ->
               for what, idl, declared, _ in HeldByItself.shapes do
                   Expect.isEmpty (Declare.errors idl) (what + ": well-formed")
-                  let lines = typeLines (emitted (Gen.typescriptDeclarations idl (tagsOf idl)))
+
+                  let lines =
+                      typeLines (emitted (Gen.typescriptDeclarations (checkedOf idl) (tagsOf idl)))
+
                   Expect.contains lines declared (what + ": the holder")
 
                   Expect.isTrue
@@ -372,8 +380,9 @@ let heldByItselfTests =
                           match
                               IdlDeriveTests.tscCheck
                                   tsc
-                                  [ "generated.mjs", emitted (Gen.typescriptModule idl (tagsOf idl))
-                                    "generated.d.mts", emitted (Gen.typescriptDeclarations idl (tagsOf idl))
+                                  [ "generated.mjs", emitted (Gen.typescriptModule (checkedOf idl) (tagsOf idl))
+                                    "generated.d.mts",
+                                    emitted (Gen.typescriptDeclarations (checkedOf idl) (tagsOf idl))
                                     "consumer.mts", String.concat "\n" consumer ]
                           with
                           | None -> skiptest "node not on PATH"
@@ -516,7 +525,7 @@ let derivedTests =
         "Phase 732 — the TypeScript derived members over a parameterised record"
         [ testCase "every slot, fold, projection and keyed walk answers what the F# derivation answers" (fun _ ->
               let text =
-                  emitted (Gen.typescriptModuleDerived ParameterisedRecordsIdl.derivations idl tags)
+                  emitted (Gen.typescriptModuleDerived ParameterisedRecordsIdl.derivations (checkedOf idl) tags)
 
               let expected = docs |> List.map (node >> fsharpAnswers >> String.concat " | ")
               Expect.equal (List.length docs) 6 "the three pinned documents and the three of the further kinds"
@@ -562,7 +571,7 @@ let derivedTests =
 
           testCase "a generic record's default record is its members' defaults, restored and omitted" (fun _ ->
               let text =
-                  emitted (Gen.typescriptModuleDerived [ Derivation.DefaultRecords ] idl tags)
+                  emitted (Gen.typescriptModuleDerived [ Derivation.DefaultRecords ] (checkedOf idl) tags)
 
               let atDefault = ParameterisedRecordsIdl.derivedCorpus[1]
 
@@ -587,7 +596,7 @@ let derivedTests =
 
           testCase "the vocabulary constants name an inline generic record's members as the holder's keys" (fun _ ->
               let text =
-                  emitted (Gen.typescriptModuleDerived [ Derivation.VocabularyConstants ] idl tags)
+                  emitted (Gen.typescriptModuleDerived [ Derivation.VocabularyConstants ] (checkedOf idl) tags)
 
               let probe =
                   "for (const k of ['Slider', 'Grid', 'Frame']) console.log(k + ' ' + [...kindFieldNames.get(k)].join(','));"
@@ -610,7 +619,7 @@ let derivedTests =
               "the collecting decoders read a generic record, and answer the F# module's defects in its order"
               (fun _ ->
                   let text =
-                      emitted (Gen.typescriptModuleDerived [ Derivation.SpecDecoders ] idl tags)
+                      emitted (Gen.typescriptModuleDerived [ Derivation.SpecDecoders ] (checkedOf idl) tags)
 
                   let expected =
                       match D.decodeNodeAll manyDefects with
@@ -644,7 +653,7 @@ let derivedTests =
 
           testCase "the declaration file declares every derived member over the generic type" (fun _ ->
               let text =
-                  emitted (Gen.typescriptDeclarationsDerived ParameterisedRecordsIdl.derivations idl tags)
+                  emitted (Gen.typescriptDeclarationsDerived ParameterisedRecordsIdl.derivations (checkedOf idl) tags)
 
               for line in
                   [ // A generic record's instantiations differ field by field: the F# host's `obj`.
@@ -700,10 +709,18 @@ let derivedTests =
                           IdlDeriveTests.tscCheck
                               tsc
                               [ "generated.mjs",
-                                emitted (Gen.typescriptModuleDerived ParameterisedRecordsIdl.derivations idl tags)
+                                emitted (
+                                    Gen.typescriptModuleDerived
+                                        ParameterisedRecordsIdl.derivations
+                                        (checkedOf idl)
+                                        tags
+                                )
                                 "generated.d.mts",
                                 emitted (
-                                    Gen.typescriptDeclarationsDerived ParameterisedRecordsIdl.derivations idl tags
+                                    Gen.typescriptDeclarationsDerived
+                                        ParameterisedRecordsIdl.derivations
+                                        (checkedOf idl)
+                                        tags
                                 )
                                 "consumer.mts", consumer ]
                       with
@@ -769,16 +786,16 @@ let private vocabulary (kinds: IdlKind list) : Idl =
 let private entries (requests: Derivation list) (idl: Idl) : (string * Result<string, CodegenError>) list =
     let tags = tagsOf idl
 
-    [ "typescriptModule", Gen.typescriptModule idl tags
-      "typescriptDeclarations", Gen.typescriptDeclarations idl tags
-      "typescriptModuleDerived", Gen.typescriptModuleDerived requests idl tags
-      "typescriptDeclarationsDerived", Gen.typescriptDeclarationsDerived requests idl tags ]
+    [ "typescriptModule", Gen.typescriptModule (checkedOf idl) tags
+      "typescriptDeclarations", Gen.typescriptDeclarations (checkedOf idl) tags
+      "typescriptModuleDerived", Gen.typescriptModuleDerived requests (checkedOf idl) tags
+      "typescriptDeclarationsDerived", Gen.typescriptDeclarationsDerived requests (checkedOf idl) tags ]
 
 /// What a request is refused with by the two derived entries, which must be the F# derivation's
 /// refusal of the same request, word for word; the two plain entries emit.
 let private refusedAsFSharp (requests: Derivation list) (idl: Idl) (construct: string) : unit =
     let fsharp =
-        Gen.fsharpModuleDerived GenSupport.Empty requests "Probe" idl (tagsOf idl)
+        Gen.fsharpModuleDerived GenSupport.Empty requests "Probe" (checkedOf idl) (tagsOf idl)
 
     match fsharp with
     | Error(CodegenError.UnsupportedConstruct(what, _, _)) -> Expect.equal what construct "the F# derivation's refusal"
@@ -802,7 +819,7 @@ let printerAndRefusalTests =
 
               Expect.equal
                   (Gen.typescriptValue
-                      idl
+                      (checkedOf idl)
                       (TRecord("Entry", [ TStr; TEnum "Direction" ]))
                       (VRecord [ "key", VStr "name"; "value", VEnum "desc" ]))
                   (Ok "{ key: \"name\", value: \"desc\" }")
@@ -812,7 +829,7 @@ let printerAndRefusalTests =
               // `bigint` on this host, which no reading of the declared variable could say.
               Expect.equal
                   (Gen.typescriptValue
-                      idl
+                      (checkedOf idl)
                       (TRecord("Labelled", [ TInt64 ]))
                       (VRecord [ "label", VStr "w"; "value", VStr "9007199254740993" ]))
                   (Ok "{ label: \"w\", value: 9007199254740993n }")
@@ -820,7 +837,7 @@ let printerAndRefusalTests =
 
               Expect.equal
                   (Gen.typescriptValue
-                      idl
+                      (checkedOf idl)
                       (TRecord("Labelled", [ TRecord("Ranged", [ TInt ]) ]))
                       (VRecord [ "label", VStr "w"; "value", VRecord [ "low", VInt 2; "high", VInt 4 ] ]))
                   (Ok "{ label: \"w\", value: { low: 2, high: 4 } }")
@@ -829,7 +846,7 @@ let printerAndRefusalTests =
               // An inline generic record's members are the holder's own, at the holder's argument.
               Expect.equal
                   (Gen.typescriptValue
-                      idl
+                      (checkedOf idl)
                       (TUnion("Binding", [ TInt64 ]))
                       (VUnion("Local", [ "payload", VRecord [ "initial", VStr "7"; "stateKey", VStr "k" ] ])))
                   (Ok "{ $type: \"Local\", ...{ initial: 7n, stateKey: \"k\" } }")
@@ -838,7 +855,7 @@ let printerAndRefusalTests =
               // The value does not fit the argument: refused, not printed at the declared variable.
               Expect.isError
                   (Gen.typescriptValue
-                      idl
+                      (checkedOf idl)
                       (TRecord("Labelled", [ TInt ]))
                       (VRecord [ "label", VStr "w"; "value", VStr "x" ]))
                   "a string where the argument is an integer")
@@ -860,7 +877,7 @@ let printerAndRefusalTests =
                               [ record "Pinned" [ "T" ] [ f "label" TStr Required; f "value" (TVar "T") Required ] ] }
 
                   Expect.isEmpty (Declare.errors idl) "the declaration is admitted"
-                  let text = emitted (Gen.typescriptModule idl [ "K" ])
+                  let text = emitted (Gen.typescriptModule (checkedOf idl) [ "K" ])
 
                   Expect.stringContains
                       text
@@ -896,32 +913,18 @@ let printerAndRefusalTests =
                             """{"id":"k","kind":{"$type":"K","pin":{"label":"a","value":"6"}}}""" ]
                           "restored as a bigint, omitted again at the default, and written away from it")
 
-          testCase "a reference no binding can be made for is refused by every entry, by the record's name" (fun _ ->
-              // The declaration check refuses the vocabulary; a backend handed it unchecked has no
-              // generic function or type to apply, and names the reference.
-              let misapplied =
-                  { vocabulary [ kind "Holder" [ f "shape" (TRecord("Box", [])) Required ] ] with
-                      Records = [ record "Box" [ "T" ] [ f "held" (TVar "T") Required ] ] }
+          // Phase 877 — the declaration check refuses the vocabulary, and no entry is handed one it refuses.
+          testCase
+              "a reference no binding can be made for is refused by the declaration check, by the record's name"
+              (fun _ ->
+                  let misapplied =
+                      { vocabulary [ kind "Holder" [ f "shape" (TRecord("Box", [])) Required ] ] with
+                          Records = [ record "Box" [ "T" ] [ f "held" (TVar "T") Required ] ] }
 
-              Expect.isNonEmpty (Declare.errors misapplied) "the declaration is refused"
-
-              let sentence =
-                  "a reference applying record 'Box' to 0 type argument(s) where it declares 1"
-
-              for entry, answer in entries [ Derivation.VocabularyConstants ] misapplied do
-                  match answer with
-                  | Ok _ -> failtestf "%s emitted for a reference no binding can be made for" entry
-                  | Error e ->
-                      Expect.stringContains (CodegenError.describe e) sentence (entry + " names the reference")
-
-              match Gen.typescriptValue misapplied TStr (VStr "x") with
-              | Ok _ -> failtest "typescriptValue printed over a reference no binding can be made for"
-              | Error e -> Expect.stringContains (CodegenError.describe e) sentence "typescriptValue names it too"
-
-              // The sentence is the F# entries' own.
-              match Gen.fsharpModule "Probe" misapplied [ "Holder" ] with
-              | Ok _ -> failtest "the F# module emitted for the same reference"
-              | Error e -> Expect.stringContains (CodegenError.describe e) sentence "the F# backend's sentence")
+                  Expect.exists
+                      (checkFaults misapplied)
+                      (fun f -> f.Contains "applies record 'Box' to 0 type argument(s); it declares 1")
+                      "the check names the reference")
 
           testCase "an omit-at-default member at a type parameter is refused, for a union and a record alike" (fun _ ->
               // The default's host value is the argument's (a number, a `bigint`, bytes), known only at
@@ -951,11 +954,18 @@ let printerAndRefusalTests =
                   let refusal: Result<string, CodegenError> =
                       Error(CodegenError.UnsupportedDefault(TVar "T", VInt 0))
 
-                  Expect.equal (Gen.typescriptModule idl [ "K" ]) refusal (what + ": the codec has no literal to test")
-                  Expect.equal (Gen.fsharpModule "Probe" idl [ "K" ]) refusal (what + ": as the F# module has none")
+                  Expect.equal
+                      (Gen.typescriptModule (checkedOf idl) [ "K" ])
+                      refusal
+                      (what + ": the codec has no literal to test")
+
+                  Expect.equal
+                      (Gen.fsharpModule "Probe" (checkedOf idl) [ "K" ])
+                      refusal
+                      (what + ": as the F# module has none")
 
                   // A default moves no type: the declaration file states the member as present.
-                  Expect.isOk (Gen.typescriptDeclarations idl [ "K" ]) (what + ": the declarations emit"))
+                  Expect.isOk (Gen.typescriptDeclarations (checkedOf idl) [ "K" ]) (what + ": the declarations emit"))
 
           testCase
               "a node held through a generic record's argument is refused by the keyed walk, as a union's is"
@@ -995,7 +1005,7 @@ let printerAndRefusalTests =
 
                   match
                       IdlDeriveTests.runTsModule
-                          (emitted (Gen.typescriptModule idl [ "K"; "Leaf" ]))
+                          (emitted (Gen.typescriptModule (checkedOf idl) [ "K"; "Leaf" ]))
                           ("console.log(encodeNode(decodeNode(" + js doc + ").value));")
                   with
                   | None -> skiptest "node not on PATH — the executed TypeScript agreement is skipped"
@@ -1065,7 +1075,7 @@ let printerAndRefusalTests =
 
               match
                   IdlDeriveTests.runTsModule
-                      (emitted (Gen.typescriptModule idl [ "K" ]))
+                      (emitted (Gen.typescriptModule (checkedOf idl) [ "K" ]))
                       ("console.log(encodeNode(decodeNode(" + js doc + ").value));")
               with
               | None -> skiptest "node not on PATH — the executed TypeScript agreement is skipped"
@@ -1082,7 +1092,7 @@ let printerAndRefusalTests =
                   for entry, answer in entries requests idl do
                       Expect.isOk answer (sprintf "%s: %s emits" name entry)
 
-                  Expect.isOk (Gen.typescriptValue idl TStr (VStr "x")) (name + ": typescriptValue prints")) ]
+                  Expect.isOk (Gen.typescriptValue (checkedOf idl) TStr (VStr "x")) (name + ": typescriptValue prints")) ]
 
 // ---------------------------------------------------------------------------
 // Phase 747 (DECISIONS.md D307) — a record default is restored as the value the encoder's omit test
@@ -1138,11 +1148,11 @@ let recordDefaultTests =
         [ for name, idl, t, literal in RecordDefaults.vocabularies do
               testCase (sprintf "%s: the decoder restores the printer's literal, completed" name) (fun _ ->
                   Expect.isEmpty (Declare.errors idl) "the declaration is admitted"
-                  let printed = emitted (Gen.typescriptValue idl t literal)
+                  let printed = emitted (Gen.typescriptValue (checkedOf idl) t literal)
                   Expect.isFalse (printed.Contains "{  }") "the printer completes the literal"
 
                   Expect.stringContains
-                      (emitted (Gen.typescriptModule idl [ "K" ]))
+                      (emitted (Gen.typescriptModule (checkedOf idl) [ "K" ]))
                       (", " + printed + ") }")
                       "the decoder's default is the printer's literal")
 
@@ -1171,7 +1181,9 @@ let recordDefaultTests =
                           |> List.map (fun d -> "console.log(encodeNode(decodeNode(" + js d + ").value));")
                           |> String.concat "\n"
 
-                      match IdlDeriveTests.runTsModule (emitted (Gen.typescriptModule idl [ "K" ])) harness with
+                      match
+                          IdlDeriveTests.runTsModule (emitted (Gen.typescriptModule (checkedOf idl) [ "K" ])) harness
+                      with
                       | None -> skiptest "node not on PATH — the executed TypeScript agreement is skipped"
                       | Some lines ->
                           Expect.isFalse

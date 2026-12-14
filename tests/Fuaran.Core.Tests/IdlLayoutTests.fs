@@ -69,7 +69,7 @@ let private kindTags (idl: Idl) : string list = idl.Kinds |> List.map _.Tag
 
 /// The F* model of every kind of `idl`.
 let private fstarModel (idl: Idl) : string =
-    (emitted (FStarTarget.vocabularyModule "LayoutModel" idl (kindTags idl))).Replace("\r\n", "\n")
+    (emitted (FStarTarget.vocabularyModule "LayoutModel" (checkedOf idl) (kindTags idl))).Replace("\r\n", "\n")
 
 /// `layout` with one declaration replaced.
 let private withUnion (name: string) (f: IdlUnion -> IdlUnion) : Idl =
@@ -201,7 +201,7 @@ let declarationTests =
 
               match Artifact.parse text with
               | Error m -> failtestf "the artifact did not read back: %s" m
-              | Ok back -> Expect.equal (Artifact.render back) text "the artifact round-trips"
+              | Ok back -> Expect.equal (Artifact.render back.Idl) text "the artifact round-trips"
 
               let flatText = Artifact.render LayoutIdl.flat
               Expect.isFalse (flatText.Contains "\"inline\"") "no inline record, no key"
@@ -587,7 +587,7 @@ let backendTests =
                   "regenerate with: FUARAN_REGEN=LayoutGenerated, running IdlLayoutTests")
 
           testCase "the JSON schema states the inline members on the holding object" (fun _ ->
-              let schema = emitted (Gen.jsonSchema LayoutIdl.layout)
+              let schema = emitted (Gen.jsonSchema (checkedOf LayoutIdl.layout))
 
               match parse schema with
               | JObj root ->
@@ -644,16 +644,17 @@ let backendTests =
               let tags = LayoutIdl.layout.Kinds |> List.map _.Tag
 
               for name, r in
-                  [ "module", Gen.typescriptModule LayoutIdl.layout tags
-                    "derived module", Gen.typescriptModuleDerived [] LayoutIdl.layout tags
-                    "declarations", Gen.typescriptDeclarations LayoutIdl.layout tags
-                    "derived declarations", Gen.typescriptDeclarationsDerived [] LayoutIdl.layout tags
-                    "value", Gen.typescriptValue LayoutIdl.layout TNode gridValue ] do
+                  [ "module", Gen.typescriptModule (checkedOf LayoutIdl.layout) tags
+                    "derived module", Gen.typescriptModuleDerived [] (checkedOf LayoutIdl.layout) tags
+                    "declarations", Gen.typescriptDeclarations (checkedOf LayoutIdl.layout) tags
+                    "derived declarations", Gen.typescriptDeclarationsDerived [] (checkedOf LayoutIdl.layout) tags
+                    "value", Gen.typescriptValue (checkedOf LayoutIdl.layout) TNode gridValue ] do
                   Expect.isOk r name
 
               // The value row reaches the inline declarations: a grid's literal lays the record's
               // member and the case's member on the holder, and names neither grouping field.
-              let literal = emitted (Gen.typescriptValue LayoutIdl.layout TNode gridValue)
+              let literal =
+                  emitted (Gen.typescriptValue (checkedOf LayoutIdl.layout) TNode gridValue)
 
               for laid in [ "pageSize: 3"; "rowKeyField: \"id\""; "staticRows: {" ] do
                   Expect.stringContains literal laid "a member of an inline declaration, on the holder"
@@ -661,205 +662,143 @@ let backendTests =
               for grouping in [ "paging:"; "identity:"; " rows: {" ] do
                   Expect.isFalse (literal.Contains grouping) (grouping + " is no key of the holder"))
 
-          // Phase 722 — every backend asks ONE question of a vocabulary before it lays an inline
-          // declaration out: the declaration check's own verdict on the layout. Each is handed an
-          // `Idl` value, not a declaration that was checked, so each refuses a layout the check
-          // refuses, in the check's words; a vocabulary that reaches no inline declaration is asked
-          // nothing.
-          testCase
-              "the F#, TypeScript and F* entries ask the same of a vocabulary before laying a declaration out"
-              (fun _ ->
-                  let contractSchemas (idl: Idl) : Result<string, CodegenError> =
-                      Gen.contractArgumentSchemas idl |> Result.map (fun _ -> "")
+          // Phase 722 — every backend asked ONE question of a vocabulary before it laid an inline
+          // declaration out: the declaration check's own verdict on the layout. Phase 877 — every entry
+          // takes a `CheckedIdl`, so a layout the check refuses reaches none of them.
+          testCase "the F#, TypeScript and F* entries emit a layout the check admits, and are handed no other" (fun _ ->
+              let contractSchemas (idl: Idl) : Result<string, CodegenError> =
+                  Gen.contractArgumentSchemas (checkedOf idl) |> Result.map (fun _ -> "")
 
-                  let entries (idl: Idl) : (string * Result<string, CodegenError>) list =
-                      let tags = kindTags idl
+              let entries (idl: Idl) : (string * Result<string, CodegenError>) list =
+                  let tags = kindTags idl
 
-                      [ "fsharpTypes", Gen.fsharpTypes idl
-                        "fsharpModule", Gen.fsharpModule "M" idl tags
-                        "fsharpModuleDerived", Gen.fsharpModuleDerived GenSupport.Empty [] "M" idl tags
-                        "jsonSchema", Gen.jsonSchema idl
-                        "contractArgumentSchemas", contractSchemas idl
-                        "typescriptModule", Gen.typescriptModule idl tags
-                        "typescriptModuleDerived", Gen.typescriptModuleDerived [] idl tags
-                        "typescriptDeclarations", Gen.typescriptDeclarations idl tags
-                        "typescriptDeclarationsDerived", Gen.typescriptDeclarationsDerived [] idl tags
-                        "FStarTarget.vocabularyModule", FStarTarget.vocabularyModule "M" idl tags
-                        "FStarTarget.proofsModule", FStarTarget.proofsModule "MProofs" "M" idl tags ]
+                  [ "fsharpTypes", Gen.fsharpTypes (checkedOf idl)
+                    "fsharpModule", Gen.fsharpModule "M" (checkedOf idl) tags
+                    "fsharpModuleDerived", Gen.fsharpModuleDerived GenSupport.Empty [] "M" (checkedOf idl) tags
+                    "jsonSchema", Gen.jsonSchema (checkedOf idl)
+                    "contractArgumentSchemas", contractSchemas idl
+                    "typescriptModule", Gen.typescriptModule (checkedOf idl) tags
+                    "typescriptModuleDerived", Gen.typescriptModuleDerived [] (checkedOf idl) tags
+                    "typescriptDeclarations", Gen.typescriptDeclarations (checkedOf idl) tags
+                    "typescriptDeclarationsDerived", Gen.typescriptDeclarationsDerived [] (checkedOf idl) tags
+                    "FStarTarget.vocabularyModule", FStarTarget.vocabularyModule "M" (checkedOf idl) tags
+                    "FStarTarget.proofsModule", FStarTarget.proofsModule "MProofs" "M" (checkedOf idl) tags ]
 
-                  let construct (r: Result<string, CodegenError>) : string option =
-                      match r with
-                      | Ok _ -> None
-                      | Error(CodegenError.UnsupportedConstruct(what, _, _))
-                      | Error(CodegenError.UnmodellableInFStar(what, _)) -> Some what
-                      | Error e -> Some(sprintf "%A" e)
+              let construct (r: Result<string, CodegenError>) : string option =
+                  match r with
+                  | Ok _ -> None
+                  | Error(CodegenError.UnsupportedConstruct(what, _, _))
+                  | Error(CodegenError.UnmodellableInFStar(what, _)) -> Some what
+                  | Error e -> Some(sprintf "%A" e)
 
-                  // A layout the check admits: every entry emits.
-                  for name, r in entries LayoutIdl.layout do
-                      Expect.isNone (construct r) (name + " emits the layout vocabulary")
+              // A layout the check admits: every entry emits.
+              for name, r in entries LayoutIdl.layout do
+                  Expect.isNone (construct r) (name + " emits the layout vocabulary")
 
-                  // A layout the check refuses, one of each rule Phase 722 added and an alias spelt as a key
-                  // its object already carries (Phase 723), which is a layout fault and no inline
-                  // declaration's: every entry refuses, naming the check's first fault, as a layout the
-                  // check refuses. The F* target asks the check WHOLE (Phase 723), so it names the first
-                  // fault of the vocabulary, not of its layout alone.
-                  let aliasedId =
-                      let flat = enveloped NodeEnvelopeShape.FlatKind "pageSize" "rowKeyField"
+              // A layout the check refuses: one of each rule Phase 722 added, an alias spelt as a key
+              // its object already carries (Phase 723), a reach that was not walked, a codec-only
+              // module's vocabulary and a plain member spelled twice. The check refuses each, naming
+              // its layout fault, so no entry is handed it.
+              let aliasedId =
+                  let flat = enveloped NodeEnvelopeShape.FlatKind "pageSize" "rowKeyField"
 
-                      { flat with
-                          Kinds =
-                              flat.Kinds
-                              |> List.map (fun k ->
-                                  if k.Tag = "Grid" then
-                                      { k with
-                                          Fields =
-                                              k.Fields
-                                              |> List.map (fun f ->
-                                                  if f.Name = "caption" then
-                                                      { f with Aliases = [ "id" ] }
-                                                  else
-                                                      f) }
-                                  else
-                                      k) }
+                  { flat with
+                      Kinds =
+                          flat.Kinds
+                          |> List.map (fun k ->
+                              if k.Tag = "Grid" then
+                                  { k with
+                                      Fields =
+                                          k.Fields
+                                          |> List.map (fun f ->
+                                              if f.Name = "caption" then
+                                                  { f with Aliases = [ "id" ] }
+                                              else
+                                                  f) }
+                              else
+                                  k) }
 
-                  Expect.equal
-                      (Declare.layoutErrors aliasedId |> List.map _.Detail)
-                      [ "kind 'Grid', field 'caption': the alias 'id' is a key its object already carries (the node id), so a document holding that key would read it as this member" ]
-                      "the alias is the layout's one fault"
+              Expect.equal
+                  (Declare.layoutErrors aliasedId |> List.map _.Detail)
+                  [ "kind 'Grid', field 'caption': the alias 'id' is a key its object already carries (the node id), so a document holding that key would read it as this member" ]
+                  "the alias is the layout's one fault"
 
-                  for label, idl in
-                      [ "a case declaring another case's key", overlapping Optional
-                        "a laid-out member spelled as the node id",
-                        enveloped NodeEnvelopeShape.FlatKind "id" "rowKeyField"
-                        "an alias spelt as the node id, beside inline declarations", aliasedId ] do
-                      let fault =
-                          match Declare.layoutErrors idl with
-                          | f :: _ -> f.Detail
-                          | [] -> failtestf "%s: the declaration check admits it" label
 
-                      let whole = VocabularyFault.describe (Declare.errors idl).Head
 
-                      for name, r in entries idl do
-                          Expect.equal
-                              (construct r)
-                              (Some(
-                                  if name.StartsWith "FStarTarget" then
-                                      "a vocabulary the declaration check refuses (" + whole + ")"
-                                  else
-                                      "a layout the declaration check refuses (" + fault + ")"
-                              ))
-                              (sprintf "%s: %s answers the check's fault" label name)
+              // A vocabulary whose wire reach is not walked (a declaration that reaches itself at a
+              // larger argument, which the F# and TypeScript backends state natively).
+              let growing =
+                  let idl = overlapping Optional
 
-                  // The whole refusal is true of the fault it carries: an alias fault is no inline
-                  // declaration's, so nothing in its message calls it one.
-                  for name, r in entries aliasedId do
-                      match r with
-                      | Error e ->
-                          Expect.isFalse
-                              ((CodegenError.describe e).Contains "inline declaration")
-                              (sprintf
-                                  "%s: an alias fault's message does not call the alias an inline declaration"
-                                  name)
-                      | Ok _ -> failtestf "%s emits a vocabulary the declaration check refuses" name
+                  let field (name: string) (t: IdlType) : IdlField =
+                      { Name = name
+                        Type = t
+                        Opt = Optional
+                        Aliases = []
+                        Keyed = false
+                        Presence = None
+                        Annotations = Annotations.Empty }
 
-                  // A vocabulary whose wire reach is not walked (a declaration that reaches itself at a
-                  // larger argument, which these two backends state natively) is asked the same
-                  // question: the reach only ever said whether there was a layout to ask about.
-                  let growing =
-                      let idl = overlapping Optional
+                  { idl with
+                      Records =
+                          idl.Records
+                          @ [ { Name = "Grow"
+                                Params = [ "T" ]
+                                Fields = [ field "next" (TRecord("Grow", [ TList(TVar "T") ])) ]
+                                Annotations = Annotations.Empty
+                                Inline = false } ]
+                      Kinds =
+                          idl.Kinds
+                          |> List.mapi (fun i k ->
+                              if i = 0 then
+                                  { k with
+                                      Fields = k.Fields @ [ field "grown" (TRecord("Grow", [ TInt ])) ] }
+                              else
+                                  k) }
 
-                      let field (name: string) (t: IdlType) : IdlField =
-                          { Name = name
-                            Type = t
-                            Opt = Optional
-                            Aliases = []
-                            Keyed = false
-                            Presence = None
-                            Annotations = Annotations.Empty }
 
-                      { idl with
-                          Records =
-                              idl.Records
-                              @ [ { Name = "Grow"
-                                    Params = [ "T" ]
-                                    Fields = [ field "next" (TRecord("Grow", [ TList(TVar "T") ])) ]
-                                    Annotations = Annotations.Empty
-                                    Inline = false } ]
-                          Kinds =
-                              idl.Kinds
-                              |> List.mapi (fun i k ->
-                                  if i = 0 then
-                                      { k with
-                                          Fields = k.Fields @ [ field "grown" (TRecord("Grow", [ TInt ])) ] }
-                                  else
-                                      k) }
+              // The codec-only module, over the vocabulary its request is declared against.
+              let codec (idl: Idl) =
+                  Gen.fsharpCodecModule
+                      GenSupport.Empty
+                      LayoutIdl.codecRequest
+                      LayoutIdl.codecModuleName
+                      (checkedOf idl)
 
-                  let growingFault =
-                      match Declare.layoutErrors growing with
-                      | f :: _ -> f.Detail
-                      | [] -> failtest "the declaration check admits the growing vocabulary's layout"
+              Expect.isNone (construct (codec LayoutIdl.derived)) "the codec-only module emits the derived vocabulary"
 
-                  let growingTags = growing.Kinds |> List.map _.Tag
+              let refusedDerived =
+                  { LayoutIdl.derived with
+                      Unions =
+                          LayoutIdl.derived.Unions
+                          |> List.map (fun u ->
+                              match (overlapping Optional).Unions |> List.tryFind (fun o -> o.Name = u.Name) with
+                              | Some o when u.Name = "RowIdentity" -> o
+                              | _ -> u) }
 
-                  for name, r in
-                      [ "fsharpModule", Gen.fsharpModule "M" growing growingTags
-                        "typescriptModule", Gen.typescriptModule growing growingTags ] do
-                      Expect.equal
-                          (construct r)
-                          (Some("a layout the declaration check refuses (" + growingFault + ")"))
-                          (sprintf "a reach that was not walked: %s answers the check's fault" name)
 
-                  // The codec-only module, over the vocabulary its request is declared against.
-                  let codec (idl: Idl) =
-                      Gen.fsharpCodecModule GenSupport.Empty LayoutIdl.codecRequest LayoutIdl.codecModuleName idl
+              let twice =
+                  { LayoutIdl.flat with
+                      Kinds =
+                          LayoutIdl.flat.Kinds
+                          |> List.map (fun k ->
+                              if k.Tag = "Form" then
+                                  { k with Fields = k.Fields @ k.Fields }
+                              else
+                                  k) }
 
-                  Expect.isNone
-                      (construct (codec LayoutIdl.derived))
-                      "the codec-only module emits the derived vocabulary"
-
-                  let refusedDerived =
-                      { LayoutIdl.derived with
-                          Unions =
-                              LayoutIdl.derived.Unions
-                              |> List.map (fun u ->
-                                  match (overlapping Optional).Unions |> List.tryFind (fun o -> o.Name = u.Name) with
-                                  | Some o when u.Name = "RowIdentity" -> o
-                                  | _ -> u) }
-
-                  Expect.stringContains
-                      (defaultArg (construct (codec refusedDerived)) "")
-                      "is the key of case 'RowKeyField'"
-                      "and refuses a layout the check refuses"
-
-                  // A vocabulary that reaches no inline declaration is asked nothing: the flat twin with a
-                  // layout fault of its own (a plain member spelled twice) is not refused in these words.
-                  // The F* target asks the check whole whatever it reaches (Phase 723), so it is.
-                  let twice =
-                      { LayoutIdl.flat with
-                          Kinds =
-                              LayoutIdl.flat.Kinds
-                              |> List.map (fun k ->
-                                  if k.Tag = "Form" then
-                                      { k with Fields = k.Fields @ k.Fields }
-                                  else
-                                      k) }
-
-                  Expect.isNonEmpty (Declare.layoutErrors twice) "the check has a fault to report"
-
-                  for name, r in entries twice do
-                      if name.StartsWith "FStarTarget" then
-                          Expect.equal
-                              (construct r)
-                              (Some(
-                                  "a vocabulary the declaration check refuses ("
-                                  + VocabularyFault.describe (Declare.errors twice).Head
-                                  + ")"
-                              ))
-                              (name + " asks the check whole")
-                      else
-                          Expect.isFalse
-                              ((defaultArg (construct r) "").Contains "the declaration check refuses")
-                              (name + " asks nothing of a vocabulary that lays no declaration out"))
+              for label, idl in
+                  [ "a case declaring another case's key", overlapping Optional
+                    "a laid-out member spelled as the node id", enveloped NodeEnvelopeShape.FlatKind "id" "rowKeyField"
+                    "an alias spelt as the node id, beside inline declarations", aliasedId
+                    "a reach that was not walked", growing
+                    "the codec-only module's vocabulary", refusedDerived
+                    "a plain member spelled twice", twice ] do
+                  match Declare.layoutErrors idl, Declare.check idl with
+                  | fault :: _, Error faults ->
+                      Expect.contains (faults |> List.map _.Detail) fault.Detail (label + ": the check names it")
+                  | [], _ -> failtestf "%s: the layout check admits it" label
+                  | _, Ok _ -> failtestf "%s: the declaration check admits it" label)
 
           // Phase 722 (DECISIONS.md D283, D284) — the F* target lays an inline record out on its holder
           // and models a presence-keyed union: its holder has one constructor per choice of case, told
@@ -867,7 +806,7 @@ let backendTests =
           testCase
               "the F* target models every kind, a constructor per choice of a presence-keyed union's case"
               (fun _ ->
-                  for v in FStarTarget.partition LayoutIdl.layout do
+                  for v in FStarTarget.partition (checkedOf LayoutIdl.layout) do
                       Expect.isNone v.Refusal (v.Tag + " is modelled")
 
                   let model = fstarModel LayoutIdl.layout
@@ -925,7 +864,7 @@ let backendTests =
                       FStarTarget.proofsModule
                           "LayoutProofs"
                           "LayoutModel"
-                          LayoutIdl.layout
+                          (checkedOf LayoutIdl.layout)
                           (kindTags LayoutIdl.layout)
                   )
 
@@ -943,16 +882,12 @@ let backendTests =
                   "let pk_vkind__Grid__NoRowIdentity__Source__identity (#num #flt: eqtype) (x: vkind num flt)"
                   "one lemma per constructor and union states the reading off the encoded object")
 
-          // Phase 722 (D285.6) — `Declare.errors` refuses this union now. The target still refuses it
-          // when handed a value no declaration check has seen (the vocabulary here is built in memory
-          // and never passes through the artifact reader): it asks the check itself before it lays an
-          // inline declaration out (D284.7), and answers in the check's words.
+          // Phase 722 (D285.6) — the declaration check refuses this union. Phase 877 — a vocabulary built
+          // in memory reaches the target only through the check, as one read from a document does.
           testCase
-              "the F* target refuses a case that declares another case's key, as the declaration check does"
+              "a case that declares another case's key is refused by the declaration check, so no model has it"
               (fun _ ->
                   let overlapping = overlapping Optional
-
-                  Expect.isNonEmpty (Declare.errors overlapping) "the declaration check refuses it"
 
                   // A value of the case that carries the member writes both keys, and the reading refuses
                   // two cases left: the round trip is false of it, so no model of the union has it.
@@ -973,23 +908,13 @@ let backendTests =
                       | Ok _ -> failtest "the interpreter read back a document carrying both keys"
                       | Error e -> Expect.equal (shape e) ("OutOfRange", at [ "kind"; "rowKeyField" ]) "refused"
 
-                  match (FStarTarget.partition overlapping |> List.find (fun v -> v.Tag = "Grid")).Refusal with
-                  | None -> failtest "the F* target modelled a union whose round trip is false"
-                  | Some why ->
-                      Expect.stringContains
-                          why
-                          "union 'RowIdentity', case 'RowKey': the member 'rowKeyField' is the key of case 'RowKeyField'"
-                          "both cases and the key are named"
-
-                      Expect.stringContains why "the declaration check refuses" "and the refusal is the declaration's"
-
-                  for emit in
-                      [ FStarTarget.vocabularyModule "M" overlapping [ "Grid" ]
-                        FStarTarget.proofsModule "MProofs" "M" overlapping [ "Grid" ] ] do
-                      Expect.stringContains
-                          (refusalOf emit)
-                          "is the key of case 'RowKeyField'"
-                          "no module is emitted for it")
+                  // Phase 877 — the target is handed no vocabulary the check refuses.
+                  Expect.exists
+                      (checkFaults overlapping)
+                      (fun f ->
+                          f.Contains
+                              "union 'RowIdentity', case 'RowKey': the member 'rowKeyField' is the key of case 'RowKeyField'")
+                      "both cases and the key are named")
 
           testCase "the F* target refuses a synthesised value the opaque numeric model cannot spell, by name" (fun _ ->
               let numbered =
@@ -1013,7 +938,11 @@ let backendTests =
 
               Expect.isEmpty (Declare.errors numbered) "well-formed"
 
-              match (FStarTarget.partition numbered |> List.find (fun v -> v.Tag = "Grid")).Refusal with
+              match
+                  (FStarTarget.partition (checkedOf numbered)
+                   |> List.find (fun v -> v.Tag = "Grid"))
+                      .Refusal
+              with
               | None -> failtest "the F* target spelled a number its carriers cannot"
               | Some why ->
                   Expect.stringContains
@@ -1101,11 +1030,13 @@ let backendTests =
               (fun _ ->
                   Expect.isEmpty (Declare.errors LayoutIdl.holders) "well-formed"
 
-                  for v in FStarTarget.partition LayoutIdl.holders do
+                  for v in FStarTarget.partition (checkedOf LayoutIdl.holders) do
                       Expect.isNone v.Refusal (v.Tag + " is modelled")
 
                   let model =
-                      (emitted (FStarTarget.vocabularyModule "M" LayoutIdl.holders (kindTags LayoutIdl.holders)))
+                      (emitted (
+                          FStarTarget.vocabularyModule "M" (checkedOf LayoutIdl.holders) (kindTags LayoutIdl.holders)
+                      ))
                           .Replace("\r\n", "\n")
 
                   // The four-case union's reading: `p` is synthesised by TWO cases, so `P` is left only
@@ -1157,9 +1088,9 @@ let backendTests =
               for name, emit in
                   [ "model", (fun idl -> FStarTarget.vocabularyModule "LayoutModel" idl [ "Form" ])
                     "proofs", (fun idl -> FStarTarget.proofsModule "LayoutModelProofs" "LayoutModel" idl [ "Form" ]) ] do
-                  let layout = body (emitted (emit LayoutIdl.layout))
+                  let layout = body (emitted (emit (checkedOf LayoutIdl.layout)))
                   Expect.isGreaterThan (List.length layout) 50 (name + ": a module was emitted")
-                  Expect.equal layout (body (emitted (emit LayoutIdl.flat))) name)
+                  Expect.equal layout (body (emitted (emit (checkedOf LayoutIdl.flat)))) name)
 
           // The holder of the inline RECORD is `Grid`. With its two presence-keyed unions it is six
           // constructors against the flat twin's one, so the two are not comparable; less those unions
@@ -1198,18 +1129,18 @@ let backendTests =
               for name, emit in
                   [ "model", (fun idl -> FStarTarget.vocabularyModule "LayoutModel" idl [ "Grid" ])
                     "proofs", (fun idl -> FStarTarget.proofsModule "LayoutModelProofs" "LayoutModel" idl [ "Grid" ]) ] do
-                  let laid = body (emitted (emit holder))
+                  let laid = body (emitted (emit (checkedOf holder)))
                   Expect.isGreaterThan (List.length laid) 50 (name + ": a module was emitted")
 
                   Expect.isTrue
                       (laid |> List.exists (fun l -> l.Contains "pageSize"))
                       (name + ": the inline record's member is stated on the holder")
 
-                  Expect.equal laid (body (emitted (emit twin))) name
+                  Expect.equal laid (body (emitted (emit (checkedOf twin)))) name
 
                   Expect.notEqual
                       laid
-                      (body (emitted (emit required)))
+                      (body (emitted (emit (checkedOf required))))
                       (name + ": a member's presence rule is part of the model"))
 
           // D285.5 — the one refusal an inline declaration keeps in the codec-only module is the
@@ -1220,7 +1151,7 @@ let backendTests =
                       { LayoutIdl.codecRequest with
                           Roots = [ root ] }
 
-                  match Gen.fsharpCodecModule GenSupport.Empty request "M" LayoutIdl.derived with
+                  match Gen.fsharpCodecModule GenSupport.Empty request "M" (checkedOf LayoutIdl.derived) with
                   | Error(CodegenError.UnsupportedConstruct(what, why, _)) ->
                       Expect.stringContains what "a codec-only root" "what"
                       Expect.stringContains what named "the root is named"
@@ -1404,7 +1335,7 @@ let codecOnlyTests =
                     HostTypes = Map.ofList [ "Field", "H.Field"; "StaticTable", "H.StaticTable"; "Feed", "H.Feed" ] }
 
               let text =
-                  emitted (Gen.fsharpCodecModule GenSupport.Empty request "M" LayoutIdl.flat)
+                  emitted (Gen.fsharpCodecModule GenSupport.Empty request "M" (checkedOf LayoutIdl.flat))
 
               for helper in [ "dPick"; "dSynth"; "encMembers"; "decMembers" ] do
                   Expect.isFalse

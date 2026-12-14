@@ -25,7 +25,7 @@ open Fuaran.Core
 open Fuaran.Core.Idl
 
 let private schemaOf (idl: Idl) : string =
-    match Gen.jsonSchema idl with
+    match Gen.jsonSchema (checkedOf idl) with
     | Ok s -> s
     | Error e -> failtestf "the schema leg refused the vocabulary: %s" (CodegenError.describe e)
 

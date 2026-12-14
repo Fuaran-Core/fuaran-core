@@ -19,7 +19,7 @@ let private ok (r: Result<'T, CodegenError>) : 'T =
     | Error e -> failtestf "refused: %s" (CodegenError.describe e)
 
 let private schemaOf (method: string) : JVal =
-    match Json.parse (Gen.methodArgumentsSchema ContractsIdl.idl method |> ok) with
+    match Json.parse (Gen.methodArgumentsSchema (checkedOf ContractsIdl.idl) method |> ok) with
     | Ok v -> v
     | Error e -> failtestf "the schema of %s is not JSON: %s" method e
 
@@ -78,26 +78,30 @@ let private backends: (string * Idl * (Idl -> Result<string, string>)) list =
           Derivation.VocabularyConstants
           Derivation.SpecDecoders ]
 
-    [ "the JSON Schema", full, (fun v -> Gen.jsonSchema v |> described)
-      "the F# types", full, (fun v -> Gen.fsharpTypes v |> described)
-      "the F# module", full, (fun v -> Gen.fsharpModule "M" v (tagsOf v) |> described)
+    [ "the JSON Schema", full, (fun v -> Gen.jsonSchema (checkedOf v) |> described)
+      "the F# types", full, (fun v -> Gen.fsharpTypes (checkedOf v) |> described)
+      "the F# module", full, (fun v -> Gen.fsharpModule "M" (checkedOf v) (tagsOf v) |> described)
       "the F# module with derivations",
       full,
       (fun v ->
-          Gen.fsharpModuleDerived GenSupport.Empty derivations "M" v (tagsOf v)
+          Gen.fsharpModuleDerived GenSupport.Empty derivations "M" (checkedOf v) (tagsOf v)
           |> described)
       "the TypeScript module with derivations",
       full,
-      (fun v -> Gen.typescriptModuleDerived derivations v (tagsOf v) |> described)
+      (fun v -> Gen.typescriptModuleDerived derivations (checkedOf v) (tagsOf v) |> described)
       "the TypeScript declarations with derivations",
       full,
-      (fun v -> Gen.typescriptDeclarationsDerived derivations v (tagsOf v) |> described)
-      "the F# codec-only module", full, (fun v -> Gen.fsharpCodecModule GenSupport.Empty codecOnly "M" v |> described)
-      "the TypeScript module", full, (fun v -> Gen.typescriptModule v (tagsOf v) |> described)
-      "the TypeScript declarations", full, (fun v -> Gen.typescriptDeclarations v (tagsOf v) |> described)
-      "the F* model", full, (fun v -> FStarTarget.vocabularyModule "M" v (tagsOf v) |> described)
-      "the F* theorems", full, (fun v -> FStarTarget.proofsModule "P" "M" v (tagsOf v) |> described)
-      "the F* partition", full, (fun v -> Ok(sprintf "%A" (FStarTarget.partition v))) ]
+      (fun v ->
+          Gen.typescriptDeclarationsDerived derivations (checkedOf v) (tagsOf v)
+          |> described)
+      "the F# codec-only module",
+      full,
+      (fun v -> Gen.fsharpCodecModule GenSupport.Empty codecOnly "M" (checkedOf v) |> described)
+      "the TypeScript module", full, (fun v -> Gen.typescriptModule (checkedOf v) (tagsOf v) |> described)
+      "the TypeScript declarations", full, (fun v -> Gen.typescriptDeclarations (checkedOf v) (tagsOf v) |> described)
+      "the F* model", full, (fun v -> FStarTarget.vocabularyModule "M" (checkedOf v) (tagsOf v) |> described)
+      "the F* theorems", full, (fun v -> FStarTarget.proofsModule "P" "M" (checkedOf v) (tagsOf v) |> described)
+      "the F* partition", full, (fun v -> Ok(sprintf "%A" (FStarTarget.partition (checkedOf v)))) ]
 
 [<Tests>]
 let emitTests =
@@ -144,7 +148,7 @@ let emitTests =
               Expect.isNone (at [ "$defs" ] (schemaOf "orders.export")) "nor has a method of no argument")
 
           testCase "LAW: every reference in every method's schema resolves in that schema" (fun _ ->
-              let all = Gen.contractArgumentSchemas ContractsIdl.idl |> ok
+              let all = Gen.contractArgumentSchemas (checkedOf ContractsIdl.idl) |> ok
 
               Expect.equal
                   (all |> List.map fst)
@@ -182,7 +186,7 @@ let emitTests =
                               [ { ContractsIdl.arg "id" TStr with
                                     Constraint = Some(ArgumentConstraint.LengthBetween(5, 9)) } ] })
 
-              match Json.parse (Gen.methodArgumentsSchema bounded "orders.get" |> ok) with
+              match Json.parse (Gen.methodArgumentsSchema (checkedOf bounded) "orders.get" |> ok) with
               | Ok s ->
                   Expect.equal
                       (at [ "properties"; "id" ] s)
@@ -191,8 +195,12 @@ let emitTests =
               | Error e -> failtestf "not JSON: %s" e)
 
           testCase "a method the vocabulary does not declare is refused, and no contract is no schema" (fun _ ->
-              Expect.isError (Gen.methodArgumentsSchema ContractsIdl.idl "orders.nope") "an unknown method"
-              Expect.equal (Gen.contractArgumentSchemas (ContractsIdl.withContracts []) |> ok) [] "no contract")
+              Expect.isError (Gen.methodArgumentsSchema (checkedOf ContractsIdl.idl) "orders.nope") "an unknown method"
+
+              Expect.equal
+                  (Gen.contractArgumentSchemas (checkedOf (ContractsIdl.withContracts [])) |> ok)
+                  []
+                  "no contract")
 
           testList
               "a contract moves nothing a backend generates from a vocabulary but the line that names the vocabulary"
@@ -231,7 +239,8 @@ let emitTests =
                             "the hash of what was emitted is the same") ]
 
           testCase "a contract's types are a vocabulary: a kind of each method's arguments and of each result" (fun _ ->
-              let vocabulary, kinds = FStarTarget.contractTypes ContractsIdl.idl "orders" |> ok
+              let vocabulary, kinds =
+                  FStarTarget.contractTypes (checkedOf ContractsIdl.idl) "orders" |> ok
 
               Expect.equal
                   kinds
@@ -248,10 +257,10 @@ let emitTests =
                     "ExportResult" ]
                   "in declared order; a method that answers nothing has no result kind"
 
-              Expect.isEmpty (Declare.errors vocabulary) "the vocabulary is well-formed"
-              Expect.isEmpty vocabulary.Contracts "and declares no contract"
+              Expect.isEmpty (Declare.errors vocabulary.Idl) "the vocabulary is well-formed"
+              Expect.isEmpty vocabulary.Idl.Contracts "and declares no contract"
 
-              let list = vocabulary.Kinds |> List.find (fun k -> k.Tag = "ListArguments")
+              let list = vocabulary.Idl.Kinds |> List.find (fun k -> k.Tag = "ListArguments")
 
               Expect.equal
                   (list.Fields |> List.map (fun f -> f.Name, f.Type, f.Opt))
@@ -260,7 +269,7 @@ let emitTests =
                     "status", TEnum "Status", Optional ]
                   "the members are the arguments as declared"
 
-              let result = vocabulary.Kinds |> List.find (fun k -> k.Tag = "ListResult")
+              let result = vocabulary.Idl.Kinds |> List.find (fun k -> k.Tag = "ListResult")
 
               Expect.equal
                   (result.Fields |> List.map (fun f -> f.Name, f.Type, f.Opt))
@@ -268,7 +277,7 @@ let emitTests =
                   "the result kind holds the answer")
 
           testCase "a contract the vocabulary does not declare, and a kind name already taken, are refused" (fun _ ->
-              Expect.isError (FStarTarget.contractTypes ContractsIdl.idl "nope") "an unknown contract"
+              Expect.isError (FStarTarget.contractTypes (checkedOf ContractsIdl.idl) "nope") "an unknown contract"
 
               let taken =
                   { ContractsIdl.idl with
@@ -280,11 +289,13 @@ let emitTests =
                                 Annotations = Annotations.Empty
                                 Inline = false } ] }
 
-              Expect.isError (FStarTarget.contractTypes taken "orders") "a declared name is not minted twice")
+              Expect.isError
+                  (FStarTarget.contractTypes (checkedOf taken) "orders")
+                  "a declared name is not minted twice")
 
           testCase "the committed F* model of the contract fixture models every kind but the one it names" (fun _ ->
               let modelled =
-                  FStarTarget.partition FStarModels.contractVocabulary
+                  FStarTarget.partition (checkedOf FStarModels.contractVocabulary)
                   |> List.filter _.Refusal.IsNone
                   |> List.map _.Tag
 
@@ -382,7 +393,7 @@ let vectorTests =
           testCase "a valid vector is admitted by the artifact reader and earns no refusal" (fun _ ->
               for v in vectors "valid" do
                   match Artifact.parseDetailed (revisionOf v) with
-                  | Ok idl -> Expect.isEmpty (Contract.faults idl) (text "name" v)
+                  | Ok idl -> Expect.isEmpty (Contract.faults idl.Idl) (text "name" v)
                   | Error errors -> failtestf "%s: refused: %A" (text "name" v) (errors |> List.map _.Message))
 
           testCase "a refusal vector is refused by the artifact reader, by the names it expects" (fun _ ->
@@ -404,10 +415,7 @@ let vectorTests =
                   let capabilities =
                       match Artifact.parseDetailed fixture with
                       | Error errors -> failtestf "the fixture revision is refused: %A" (errors |> List.map _.Message)
-                      | Ok idl ->
-                          match ContractProjection.capabilities Server idl with
-                          | Ok cs -> cs
-                          | Error faults -> failtestf "the fixture revision did not project: %A" faults
+                      | Ok idl -> ContractProjection.capabilities Server idl
 
                   for v in vectors "projection" do
                       let method = text "method" v

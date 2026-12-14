@@ -71,7 +71,7 @@ let artifact =
                   let idl = recordIdl [ field "x" t Required ]
 
                   match Artifact.parse (Artifact.render idl) with
-                  | Ok back -> Expect.equal back.Records idl.Records "the record reads back unchanged"
+                  | Ok back -> Expect.equal back.Idl.Records idl.Records "the record reads back unchanged"
                   | Error e -> failtestf "refused: %s" e)
 
           testCase "a date and time without an offset is refused by name, with its reason, at its $type" (fun _ ->
@@ -186,7 +186,7 @@ let canonicalSpellings =
                       | _ -> None
 
                   let pattern =
-                      match Gen.jsonSchema (recordIdl [ field "x" t Required ]) with
+                      match Gen.jsonSchema (checkedOf (recordIdl [ field "x" t Required ])) with
                       | Ok text ->
                           match Json.parse text |> Result.toOption |> Option.bind find with
                           | Some p -> p
@@ -395,7 +395,7 @@ let differ =
 
 /// The TypeScript host's answer for each document, as a JSON line: `{"ok": bytes}` or `{"code", "path"}`.
 let private tsAnswers (docs: string list) : string list option =
-    match Gen.typescriptModule ReferenceIdl.refIdl (ReferenceIdl.refIdl.Kinds |> List.map _.Tag) with
+    match Gen.typescriptModule (checkedOf ReferenceIdl.refIdl) (ReferenceIdl.refIdl.Kinds |> List.map _.Tag) with
     | Error e -> failtestf "TypeScript codegen refused: %s" (CodegenError.describe e)
     | Ok src ->
         let harness =

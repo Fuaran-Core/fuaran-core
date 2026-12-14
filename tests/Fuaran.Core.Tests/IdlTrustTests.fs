@@ -178,8 +178,9 @@ let tests =
                     match
                         Trust.scaffoldFSharp
                             noTrust
-                            { refIdl with
-                                Harden = HardenPolicy.Undeclared }
+                            (checkedOf
+                                { refIdl with
+                                    Harden = HardenPolicy.Undeclared })
                             "wirehash-abc"
                             "agent:test"
                             v
@@ -228,12 +229,12 @@ let tests =
                     match Artifact.parse pre179 with
                     | Ok back ->
                         Expect.equal
-                            back.Harden
+                            back.Idl.Harden
                             HardenPolicy.Undeclared
                             "an absent block reads back as Undeclared (Phase 180's inversion)"
 
                         Expect.notEqual
-                            back.Harden
+                            back.Idl.Harden
                             refIdl.Harden
                             "and emphatically not as the declaring vocabulary's own policy"
                     | Error e -> failtestf "the reference artifact did not parse: %s" e)
@@ -250,7 +251,7 @@ let tests =
 
                     match Artifact.parse pre179 with
                     | Ok back ->
-                        match Trust.checkHardenPolicy back noTrust with
+                        match Trust.checkHardenPolicy back.Idl noTrust with
                         | Error(CodegenError.UndeclaredHardenToken(named, _)) ->
                             Expect.equal named "GatedKind" "the first undeclared member in declaration order"
                         | Error other -> failtestf "refused, but with the wrong case: %A" other
@@ -267,7 +268,7 @@ let tests =
                         "the fixture must actually declare its tokens, or this measures nothing"
 
                     match Artifact.parse (Artifact.render refIdl) with
-                    | Ok back -> Expect.equal back.Harden refIdl.Harden "the declaration survives the round trip"
+                    | Ok back -> Expect.equal back.Idl.Harden refIdl.Harden "the declaration survives the round trip"
                     | Error e -> failtestf "the reference artifact did not parse: %s" e) ] ]
 
 // ---------------------------------------------------------------------------

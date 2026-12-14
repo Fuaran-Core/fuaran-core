@@ -130,7 +130,7 @@ let private refusedAs (r: Result<string, CodegenError>) : string =
     | Ok _ -> failtest "expected a refusal, got a module"
 
 let private derive (ds: Derivation list) (idl: Idl) =
-    Gen.fsharpModuleDerived GenSupport.Empty ds "Probe" idl (tags idl)
+    Gen.fsharpModuleDerived GenSupport.Empty ds "Probe" (checkedOf idl) (tags idl)
 
 /// The derivations vocabulary with a handler whose signature takes the message — contravariant.
 let private contravariantIdl =
@@ -168,8 +168,11 @@ let tests =
               "opt-in"
               [ testCase "requesting nothing emits fsharpModuleWith byte for byte, on every vocabulary here" (fun _ ->
                     for name, sup, idl in vocabularies () do
-                        let plain = Gen.fsharpModuleWith sup ("M." + name) idl (tags idl)
-                        let derived = Gen.fsharpModuleDerived sup [] ("M." + name) idl (tags idl)
+                        let plain = Gen.fsharpModuleWith sup ("M." + name) (checkedOf idl) (tags idl)
+
+                        let derived =
+                            Gen.fsharpModuleDerived sup [] ("M." + name) (checkedOf idl) (tags idl)
+
                         Expect.equal derived plain (sprintf "%s: an empty request changed the emission" name))
 
                 testCase "the committed DeriveGenerated.fs is what the generator emits (byte for byte)" (fun _ ->
@@ -190,7 +193,11 @@ let tests =
 
                 testCase "a derived member is appended, never interleaved: the plain module is a prefix" (fun _ ->
                     let plain =
-                        Gen.fsharpModuleWith GenSupport.Empty "M" DeriveIdl.deriveIdl (tags DeriveIdl.deriveIdl)
+                        Gen.fsharpModuleWith
+                            GenSupport.Empty
+                            "M"
+                            (checkedOf DeriveIdl.deriveIdl)
+                            (tags DeriveIdl.deriveIdl)
 
                     let derived =
                         derive [ Derivation.VocabularyConstants; Derivation.DefaultRecords ] DeriveIdl.deriveIdl
@@ -524,7 +531,7 @@ let lineMap (lines: string list) : Map<string, string> =
     |> Map.ofList
 
 let private tsDerive (ds: Derivation list) (idl: Idl) =
-    Gen.typescriptModuleDerived ds idl (tags idl)
+    Gen.typescriptModuleDerived ds (checkedOf idl) (tags idl)
 
 /// A union value's case name.
 let private caseName<'T> (v: 'T) =
@@ -675,7 +682,7 @@ let typescriptTests =
         "Phase 380 - structural derivations in the TypeScript host"
         [ testCase "requesting nothing emits typescriptModule byte for byte, on every vocabulary here" (fun _ ->
               for name, _, idl in vocabularies () do
-                  Expect.equal (tsDerive [] idl) (Gen.typescriptModule idl (tags idl)) name)
+                  Expect.equal (tsDerive [] idl) (Gen.typescriptModule (checkedOf idl) (tags idl)) name)
 
           testCase "a derived member is appended, never interleaved: the plain module is a prefix" (fun _ ->
               let cases =
@@ -683,7 +690,7 @@ let typescriptTests =
                   @ [ "derive (every request)", DeriveIdl.derivations, DeriveIdl.deriveIdl ]
 
               for name, ds, idl in cases do
-                  match Gen.typescriptModule idl (tags idl), tsDerive ds idl with
+                  match Gen.typescriptModule (checkedOf idl) (tags idl), tsDerive ds idl with
                   | Ok plain, Ok derived ->
                       // Below the stamp (Phase 505): the emission hash moves with the appended members.
                       let plain, derived = Snapshots.unstamped plain, Snapshots.unstamped derived
@@ -765,7 +772,7 @@ let typescriptTests =
 // ---------------------------------------------------------------------------
 
 let private tsDeclare (ds: Derivation list) (idl: Idl) =
-    Gen.typescriptDeclarationsDerived ds idl (tags idl)
+    Gen.typescriptDeclarationsDerived ds (checkedOf idl) (tags idl)
 
 /// Every name the module's `export { … }` statements name, as a consumer imports it (`U$ as U`
 /// is `U`), in order.
@@ -963,7 +970,7 @@ let declarationTests =
         "Phase 381 - the TypeScript declarations type the derived members"
         [ testCase "requesting nothing emits typescriptDeclarations byte for byte, on every vocabulary here" (fun _ ->
               for name, idl in declarationVocabularies () do
-                  Expect.equal (tsDeclare [] idl) (Gen.typescriptDeclarations idl (tags idl)) name)
+                  Expect.equal (tsDeclare [] idl) (Gen.typescriptDeclarations (checkedOf idl) (tags idl)) name)
 
           testCase
               "the derived module and its declarations name exactly the same members, for every admitted request"
@@ -1024,7 +1031,7 @@ let declarationTests =
 
           testCase "the declarations are the plain declarations plus a header note and appended members" (fun _ ->
               match
-                  Gen.typescriptDeclarations DeriveIdl.deriveIdl (tags DeriveIdl.deriveIdl),
+                  Gen.typescriptDeclarations (checkedOf DeriveIdl.deriveIdl) (tags DeriveIdl.deriveIdl),
                   tsDeclare DeriveIdl.derivations DeriveIdl.deriveIdl
               with
               | Ok plain, Ok derived ->
@@ -1083,7 +1090,9 @@ let declarationTests =
                               Expect.equal code 0 (sprintf "tsc accepts the typed consumer: %s" out)
 
                               // The falsifier: the plain declarations (Phase 380's state) fail the same consumer.
-                              match Gen.typescriptDeclarations DeriveIdl.deriveIdl (tags DeriveIdl.deriveIdl) with
+                              match
+                                  Gen.typescriptDeclarations (checkedOf DeriveIdl.deriveIdl) (tags DeriveIdl.deriveIdl)
+                              with
                               | Ok plain ->
                                   match run plain with
                                   | Some(code, _) ->
@@ -1225,7 +1234,7 @@ module internal Projected =
     let tags = [ "Gate"; "Leaf" ]
 
     let derive (sup: GenSupport) (ds: Derivation list) (idl: Idl) =
-        Gen.fsharpModuleDerived sup ds "Projected" idl tags
+        Gen.fsharpModuleDerived sup ds "Projected" (checkedOf idl) tags
 
     let refusal (r: Result<string, CodegenError>) : string * string =
         match r with
@@ -1353,7 +1362,11 @@ let projectedKindTests =
               // A wire holding a node directly: even the plain module's witness cannot say which
               // member of the record holds it.
               Expect.equal
-                  (fst (Projected.refusal (Gen.fsharpModuleWith undeclared "Projected" Projected.idl Projected.tags)))
+                  (fst (
+                      Projected.refusal (
+                          Gen.fsharpModuleWith undeclared "Projected" (checkedOf Projected.idl) Projected.tags
+                      )
+                  ))
                   "the node witness's children of the projected kind 'Gate'"
                   "the witness, in the plain module"
 
@@ -1366,7 +1379,7 @@ let projectedKindTests =
               let keyedOnly = without [ "body" ]
 
               Expect.isOk
-                  (Gen.fsharpModuleWith undeclared "Projected" keyedOnly Projected.tags)
+                  (Gen.fsharpModuleWith undeclared "Projected" (checkedOf keyedOnly) Projected.tags)
                   "no direct node on the wire: the witness reads nothing of the record"
 
               Expect.equal
@@ -1394,7 +1407,9 @@ let projectedKindTests =
                       (Some(Projected.recordFields @ [ Projected.req "owner" (TRecord("Owner", [])) ]))
 
               Expect.equal
-                  (fst (Projected.refusal (Gen.fsharpModuleWith sup "Projected" Projected.idl Projected.tags)))
+                  (fst (
+                      Projected.refusal (Gen.fsharpModuleWith sup "Projected" (checkedOf Projected.idl) Projected.tags)
+                  ))
                   "the projected record field 'Gate.owner' at the undeclared type 'Owner'"
                   "the field and the type, by name")
 
@@ -1854,7 +1869,7 @@ let typescriptAdmission =
 
               Expect.stringContains construct "projected kind 'Gate'" "the F# path refuses over the projection"
 
-              match Gen.typescriptModuleDerived request Projected.idl Projected.tags with
+              match Gen.typescriptModuleDerived request (checkedOf Projected.idl) Projected.tags with
               | Ok text -> Expect.stringContains text "keyedChildren" "the TypeScript backend admits it"
               | Error e -> failtestf "the TypeScript backend refused: %s" (CodegenError.describe e))
 
@@ -1865,7 +1880,9 @@ let typescriptAdmission =
                     [ Derivation.StructuralAccess ]
                     [ Derivation.DefaultRecords ] ] do
                   let fs = Projected.derive GenSupport.Empty request Projected.idl
-                  let ts = Gen.typescriptModuleDerived request Projected.idl Projected.tags
+
+                  let ts =
+                      Gen.typescriptModuleDerived request (checkedOf Projected.idl) Projected.tags
 
                   match fs, ts with
                   | Ok _, Ok _ -> ()
@@ -1937,7 +1954,7 @@ module private NullChecked =
                 GenSupport.Empty
                 [ Derivation.KeyedPositions; Derivation.SlotsOf "Binding" ]
                 "NullChecked"
-                idl
+                (checkedOf idl)
                 [ "Text"; "Leaf" ]
         )
 
@@ -2094,7 +2111,7 @@ module private Overrides =
                     GenSupport.Empty
                     [ Derivation.StructuralAccess; Derivation.SpecDecoders ]
                     name
-                    idl
+                    (checkedOf idl)
                     (idl.Kinds |> List.map _.Tag)
             )
             .Replace("box \"<closure>\"", "(\"<closure>\" :> obj)")
@@ -2238,10 +2255,10 @@ module TypeAnnotated =
             Enums = base'.Enums |> List.map (fun e -> { e with Annotations = enumAnnotations }) }
 
     let fsharp (idl: Idl) =
-        Projected.emitted (Gen.fsharpModuleWith GenSupport.Empty "TypeAnnotated" idl (tags idl))
+        Projected.emitted (Gen.fsharpModuleWith GenSupport.Empty "TypeAnnotated" (checkedOf idl) (tags idl))
 
     let typescript (idl: Idl) =
-        Projected.emitted (Gen.typescriptDeclarations idl (tags idl))
+        Projected.emitted (Gen.typescriptDeclarations (checkedOf idl) (tags idl))
 
     let lines (s: string) =
         s.Replace("\r\n", "\n").Split('\n') |> Array.toList
@@ -2284,11 +2301,11 @@ let typeAnnotationTests =
               | Ok back ->
                   Expect.equal
                       back
-                      (Artifact.canonicalise TypeAnnotated.idl)
+                      (checkedOf (Artifact.canonicalise TypeAnnotated.idl))
                       "the read-back vocabulary is the declared one"
 
-                  let union = back.Unions |> List.find (fun u -> u.Name = "Rule")
-                  let record = back.Records |> List.find (fun r -> r.Name = "Owner")
+                  let union = back.Idl.Unions |> List.find (fun u -> u.Name = "Rule")
+                  let record = back.Idl.Records |> List.find (fun r -> r.Name = "Owner")
                   Expect.equal union.Annotations.Doc (Some TypeAnnotated.unionDoc) "the union's doc"
 
                   Expect.equal
@@ -2296,8 +2313,8 @@ let typeAnnotationTests =
                       (Some TypeAnnotated.recordDoc)
                       "the record's doc, line break kept"
 
-                  Expect.equal back.Enums.Head.Annotations TypeAnnotated.enumAnnotations "the enum's whole set"
-                  Expect.equal back.Enums.Head.CaseAnnotations [] "no case annotation was implied")
+                  Expect.equal back.Idl.Enums.Head.Annotations TypeAnnotated.enumAnnotations "the enum's whole set"
+                  Expect.equal back.Idl.Enums.Head.CaseAnnotations [] "no case annotation was implied")
 
           testCase "an unannotated type writes no annotations member; each annotated type writes exactly one" (fun _ ->
               Expect.equal
@@ -2446,7 +2463,9 @@ module private OptionalNode =
           Contracts = [] }
 
     let emitted (ds: Derivation list) =
-        Projected.emitted (Gen.fsharpModuleDerived GenSupport.Empty ds "OptionalNode" idl [ "Box"; "Tip"; "Leaf" ])
+        Projected.emitted (
+            Gen.fsharpModuleDerived GenSupport.Empty ds "OptionalNode" (checkedOf idl) [ "Box"; "Tip"; "Leaf" ]
+        )
 
     let probe =
         String.concat
@@ -3124,7 +3143,7 @@ let collectingHookTests =
                           GenSupport.Empty
                           [ Derivation.SpecDecoders ]
                           "M"
-                          (named name)
+                          (checkedOf (named name))
                           [ "Note"; "Holder" ]
                   with
                   | Error(CodegenError.UnsupportedConstruct(what, _, _)) ->
@@ -3146,7 +3165,12 @@ let collectingHookTests =
                                   [ NullChecked.field "r" (TRecord("CollectingBinding", [])) Required ] ] }
 
               match
-                  Gen.fsharpModuleDerived GenSupport.Empty [ Derivation.SpecDecoders ] "M" seam [ "Text"; "Holder" ]
+                  Gen.fsharpModuleDerived
+                      GenSupport.Empty
+                      [ Derivation.SpecDecoders ]
+                      "M"
+                      (checkedOf seam)
+                      [ "Text"; "Holder" ]
               with
               | Error(CodegenError.UnsupportedConstruct(what, _, _)) ->
                   Expect.stringContains what "CollectingBinding" "the seam's clash is named"
@@ -3268,7 +3292,14 @@ let instantiationWitnessTests =
 
           testCase "a vocabulary type the witness would name twice is refused at generation" (fun _ ->
               let refused (idl: Idl) (what: string) =
-                  match Gen.fsharpModuleDerived GenSupport.Empty [ Derivation.SpecDecoders ] "M" idl [ "Text" ] with
+                  match
+                      Gen.fsharpModuleDerived
+                          GenSupport.Empty
+                          [ Derivation.SpecDecoders ]
+                          "M"
+                          (checkedOf idl)
+                          [ "Text" ]
+                  with
                   | Error(CodegenError.UnsupportedConstruct(construct, _, _)) ->
                       Expect.stringContains construct what (what + ": the clash is named")
                   | other -> failtestf "%s: expected a refusal, got %A" what (other |> Result.map ignore)
@@ -3377,7 +3408,7 @@ module private KindTables =
         |> List.map Derivation.KindTable
 
     let deriveWith (ts: Map<string, KindTable>) (ds: Derivation list) =
-        Gen.fsharpModuleDerived (supportWith ts) ds "KindTabled" idl tags
+        Gen.fsharpModuleDerived (supportWith ts) ds "KindTabled" (checkedOf idl) tags
 
     /// One table replaced, the others as declared, every table requested.
     let withTable (name: string) (t: KindTable) =
@@ -3495,7 +3526,7 @@ let kindTableTests =
                       (KindTables.supportWith KindTables.tables)
                       [ Derivation.KindTable "kindClass" ]
                       "KindTabled"
-                      KindTables.idl
+                      (checkedOf KindTables.idl)
                       [ "Leaf" ]
 
               Expect.isOk leafOnly "the Gate row is declared and not emitted"
@@ -3506,7 +3537,7 @@ let kindTableTests =
                           (KindTables.supportWith (Map.ofList [ "kindClass", KindTable.Text [ "Leaf", "l" ] ]))
                           [ Derivation.KindTable "kindClass" ]
                           "KindTabled"
-                          KindTables.idl
+                          (checkedOf KindTables.idl)
                           KindTables.tags
                   )
 
@@ -3517,8 +3548,8 @@ let kindTableTests =
               let request = [ Derivation.KindTable "kindClass" ]
 
               for result in
-                  [ Gen.typescriptModuleDerived request KindTables.idl KindTables.tags
-                    Gen.typescriptDeclarationsDerived request KindTables.idl KindTables.tags ] do
+                  [ Gen.typescriptModuleDerived request (checkedOf KindTables.idl) KindTables.tags
+                    Gen.typescriptDeclarationsDerived request (checkedOf KindTables.idl) KindTables.tags ] do
                   Expect.equal (KindTables.construct result) "the kind table `kindClass`" "refused by name")
 
           testCase

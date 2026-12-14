@@ -500,7 +500,7 @@ module EmittedEncStr =
               Harden = HardenPolicy.Undeclared
               Contracts = [] }
 
-        match Gen.typescriptModule idl [ "Note" ] with
+        match Gen.typescriptModule (checkedOf idl) [ "Note" ] with
         | Ok src -> src
         | Error e -> failtestf "TypeScript codegen refused a one-string vocabulary: %s" (CodegenError.describe e)
 

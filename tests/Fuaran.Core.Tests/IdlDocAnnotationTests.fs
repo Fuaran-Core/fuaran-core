@@ -157,7 +157,7 @@ let private undocumented: Idl =
 let private generatedModule = "Fuaran.Core.Tests.DocAnnotatedGenerated"
 
 let private emit (idl: Idl) =
-    match Gen.fsharpModule generatedModule idl [ "Note" ] with
+    match Gen.fsharpModule generatedModule (checkedOf idl) [ "Note" ] with
     | Ok s -> s
     | Error e -> failtestf "codegen rejected the vocabulary: %A" e
 
@@ -187,9 +187,12 @@ let tests =
               match Artifact.parse text with
               | Error e -> failtestf "the artifact did not read back: %s" e
               | Ok back ->
-                  Expect.equal back (Artifact.canonicalise docIdl) "the read-back vocabulary is the declared one"
+                  Expect.equal
+                      back
+                      (checkedOf (Artifact.canonicalise docIdl))
+                      "the read-back vocabulary is the declared one"
 
-                  let label = back.Kinds.Head.Fields.Head
+                  let label = back.Idl.Kinds.Head.Fields.Head
                   // Nothing on the way in or out strips, escapes or normalises the prose:
                   // markup, a rejected URL scheme, both line-break conventions and the
                   // control character are all still there.
@@ -199,7 +202,7 @@ let tests =
                       "the field's doc is byte-for-byte what was authored"
 
                   Expect.equal
-                      ((back.Enums.Head.AnnotationsOf "Loud").Doc)
+                      ((back.Idl.Enums.Head.AnnotationsOf "Loud").Doc)
                       (Some "<'T> is not a tag here: Option<'T> & friends.")
                       "a doc declared through Declare.enumAnnotate rides the enum case"
 
@@ -436,7 +439,7 @@ let private supportEverywhere (line: string) : GenSupport =
             |> Map.ofList }
 
 let private emitWith (sup: GenSupport) (idl: Idl) =
-    match Gen.fsharpModuleWith sup generatedModule idl [ "Note" ] with
+    match Gen.fsharpModuleWith sup generatedModule (checkedOf idl) [ "Note" ] with
     | Ok s -> s
     | Error e -> failtestf "codegen rejected the vocabulary: %A" e
 

@@ -123,7 +123,7 @@ let private authored =
     VNode("n1", "Note", [ "text", VStr "x"; "tone", VEnum "Loud" ])
 
 let private emitFs (idl: Idl) =
-    match Gen.fsharpModule "KindAnn.Generated" idl [ "Legacy"; "Note" ] with
+    match Gen.fsharpModule "KindAnn.Generated" (checkedOf idl) [ "Legacy"; "Note" ] with
     | Ok s -> s
     | Error e -> failtestf "codegen rejected the vocabulary: %A" e
 
@@ -131,7 +131,7 @@ let private emitFs (idl: Idl) =
 /// backend gained a refusal channel), so every call site unwraps. A refusal HERE is a codegen
 /// defect rather than an expectation: the vocabularies below declare nothing unrenderable.
 let private emitTsModule (idl: Idl) (tags: string list) : string =
-    match Gen.typescriptModule idl tags with
+    match Gen.typescriptModule (checkedOf idl) tags with
     | Ok src -> src
     | Error e -> failwithf "TypeScript codegen rejected the vocabulary: %A" e
 
@@ -200,7 +200,7 @@ let tests =
               match Artifact.parse text with
               | Error e -> failtestf "the annotated artifact did not read back: %s" e
               | Ok back ->
-                  let k = back.Kinds |> List.find (fun k -> k.Tag = "Legacy")
+                  let k = back.Idl.Kinds |> List.find (fun k -> k.Tag = "Legacy")
 
                   Expect.equal
                       k.Annotations.Deprecated
@@ -218,7 +218,7 @@ let tests =
               | Error e -> failtestf "did not read back: %s" e
               | Ok back ->
                   Expect.equal
-                      (back.Ops |> List.exactlyOne).Annotations.Since
+                      (back.Idl.Ops |> List.exactlyOne).Annotations.Since
                       (Some "0.18.0")
                       "the op's set round-trips")
 
@@ -239,7 +239,7 @@ let tests =
               match Artifact.parse text with
               | Error e -> failtestf "did not read back: %s" e
               | Ok back ->
-                  let e = back.Enums |> List.exactlyOne
+                  let e = back.Idl.Enums |> List.exactlyOne
 
                   Expect.equal
                       (e.AnnotationsOf "Quiet").Deprecated
@@ -257,7 +257,8 @@ let tests =
 
               match Artifact.parse (Artifact.render idl) with
               | Error e -> failtestf "did not read back: %s" e
-              | Ok back -> Expect.equal back (Artifact.canonicalise idl) "parse (render idl) = canonicalise idl")
+              | Ok back ->
+                  Expect.equal back (checkedOf (Artifact.canonicalise idl)) "parse (render idl) = canonicalise idl")
 
           testCase "an artifact naming a case the enum does not declare is REFUSED, not dropped" (fun _ ->
               let text =

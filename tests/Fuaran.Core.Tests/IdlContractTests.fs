@@ -39,9 +39,7 @@ let private refusedAs (name: string) (idl: Idl) =
             Expect.equal (List.head e.Path) (PathSegment.Key "contracts") "at a path under contracts"
 
 let private server (idl: Idl) : Capability list =
-    match ContractProjection.capabilities Server idl with
-    | Ok caps -> caps
-    | Error faults -> failtestf "the vocabulary did not project: %A" faults
+    ContractProjection.capabilities Server (checkedOf idl)
 
 let private capabilityNamed (id: string) : Capability =
     server idl |> List.find (fun c -> c.Id = id)
@@ -89,7 +87,8 @@ let model =
               Expect.stringContains text "\"contracts\": [" "the member is written"
 
               match Artifact.parseDetailed text with
-              | Ok back -> Expect.equal back (Artifact.canonicalise idl) "and reads back as the canonical vocabulary"
+              | Ok back ->
+                  Expect.equal back (checkedOf (Artifact.canonicalise idl)) "and reads back as the canonical vocabulary"
               | Error errors -> failtestf "refused: %A" errors
 
           testCase "the fixture vocabulary is well-formed"
@@ -103,7 +102,7 @@ let model =
               Expect.isFalse (text.Contains "contracts") "the member is omitted at its default"
 
               Expect.equal
-                  (Artifact.parse text |> Result.map _.Contracts)
+                  (Artifact.parse text |> Result.map _.Idl.Contracts)
                   (Ok [])
                   "and its absence reads as no contract"
 
@@ -258,12 +257,9 @@ let model =
               let get = orders.Methods |> List.find (fun m -> m.Id = "get")
 
               Expect.equal
-                  (ContractProjection.capabilityOf idl Server orders get)
-                  (ContractProjection.capabilities Server idl
-                   |> Result.map (List.find (fun c -> c.Id = "orders.get"))
-                   |> function
-                       | Ok c -> c
-                       | Error e -> failtestf "%A" e)
+                  (ContractProjection.capabilityOf (checkedOf idl) Server orders get)
+                  (ContractProjection.capabilities Server (checkedOf idl)
+                   |> List.find (fun c -> c.Id = "orders.get"))
                   "the method's own projection is its entry in the vocabulary's"
 
           testCase "a method at a version it serves is found, and at one it does not serve is refused by name"
@@ -537,12 +533,14 @@ let projection =
 
               Expect.isOk (dispatch "probe.ping") "a registered method dispatches"
 
-          testCase "a vocabulary that is not well-formed projects nothing"
+          // Phase 877 — the projection takes a `CheckedIdl`, so a vocabulary that is not well-formed has
+          // no value to hand it: the check answers its faults.
+          testCase "a vocabulary that is not well-formed has no checked value to project"
           <| fun () ->
-              match ContractProjection.capabilities Server (withMethod "get" (fun m -> { m with Authority = [] })) with
+              match Declare.check (withMethod "get" (fun m -> { m with Authority = [] })) with
               | Error faults ->
                   Expect.exists faults (fun f -> f.Detail.StartsWith "noAuthority: ") "its faults are answered"
-              | Ok caps -> failtestf "projected %d capabilities from a refused vocabulary" (List.length caps)
+              | Ok _ -> failtest "the check admitted a method that declares no authority"
 
           testCase "the function package takes no reference to the IDL"
           <| fun () ->

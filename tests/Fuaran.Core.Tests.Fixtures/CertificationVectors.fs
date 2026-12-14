@@ -236,7 +236,7 @@ let vectorModels () : VectorModel list =
         let one (w: string) : VectorModel =
             { Model = model
               Prefix = prefix
-              Idl = idl
+              Idl = (checkedOf idl)
               Wires = [ w ] }
 
         { one "" with
@@ -306,7 +306,7 @@ let holdersDecodeWires () : string list =
         { Read =
             { Model = "LayoutHoldersVocabulary"
               Prefix = "H"
-              Idl = LayoutIdl.holders
+              Idl = (checkedOf LayoutIdl.holders)
               Wires = [ w ] }
           Refused = [] }
 
@@ -336,19 +336,19 @@ let decodeVectors () : DecodeVectors list =
     [ { Read =
           { Model = "LayoutVocabulary"
             Prefix = "L"
-            Idl = LayoutIdl.layout
+            Idl = (checkedOf LayoutIdl.layout)
             Wires = LayoutIdl.corpus |> List.map (interpreterWrote LayoutIdl.layout) }
         Refused = LayoutIdl.refused }
       { Read =
           { Model = "LayoutHoldersVocabulary"
             Prefix = "H"
-            Idl = LayoutIdl.holders
+            Idl = (checkedOf LayoutIdl.holders)
             Wires = holdersDecodeWires () }
         Refused = LayoutIdl.holdersRefused }
       { Read =
           { Model = "ParameterisedVocabulary"
             Prefix = "P"
-            Idl = ParameterisedRecordsIdl.derived
+            Idl = (checkedOf ParameterisedRecordsIdl.derived)
             Wires =
               ParameterisedRecordsIdl.modelDocuments
               |> List.map (interpreterWrote ParameterisedRecordsIdl.derived) }
@@ -356,7 +356,7 @@ let decodeVectors () : DecodeVectors list =
       { Read =
           { Model = "ParameterisedFlatVocabulary"
             Prefix = "PF"
-            Idl = ParameterisedRecordsIdl.derivedFlat
+            Idl = (checkedOf ParameterisedRecordsIdl.derivedFlat)
             Wires = ParameterisedRecordsIdl.flatModelDocuments () }
         Refused = ParameterisedRecordsIdl.flatRefused |> List.map snd }
       // Phase 723 — the canonical-form law set's documents, as the law file carries them (aliased,
@@ -365,7 +365,7 @@ let decodeVectors () : DecodeVectors list =
       { Read =
           { Model = "CanonicalFormVocabulary"
             Prefix = "C"
-            Idl = CanonicalFormVectorExport.idl
+            Idl = (checkedOf CanonicalFormVectorExport.idl)
             Wires =
               CanonicalFormVectorExport.inputs
               |> List.map (fun (_, _, body) -> CanonicalFormVectorExport.document body) }
@@ -375,7 +375,7 @@ let decodeVectors () : DecodeVectors list =
       { Read =
           { Model = "CanonicalFormHostsVocabulary"
             Prefix = "CH"
-            Idl = CanonicalFormHostsIdl.proved
+            Idl = (checkedOf CanonicalFormHostsIdl.proved)
             Wires = CanonicalFormHostsIdl.provedDocuments }
         Refused = CanonicalFormHostsIdl.provedRefused |> List.map snd } ]
 
@@ -391,7 +391,7 @@ let canonicalFormModels () : VectorModel list =
             "CanonicalFormHostsVocabulary", "CH", CanonicalFormHostsIdl.proved, CanonicalFormHostsIdl.provedDocuments ] ->
           { Model = model
             Prefix = prefix
-            Idl = idl
+            Idl = (checkedOf idl)
             Wires = documents |> List.map (interpreterWrote idl) |> List.distinct } ]
 
 /// The facts module the generator writes for the certification set.

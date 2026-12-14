@@ -56,8 +56,8 @@ type VectorModel =
         /// The model module's abbreviation (capitalised, as F* requires); its lower-case
         /// form prefixes the bindings.
         Prefix: string
-        /// The vocabulary the model was generated from.
-        Idl: Idl
+        /// The vocabulary the model was generated from: Phase 877, the declaration check's [[CheckedIdl]].
+        Idl: CheckedIdl
         /// The interpreter's canonical bytes, one node per vector.
         Wires: string list
     }

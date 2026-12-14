@@ -397,10 +397,11 @@ module Trust =
     /// Harden then scaffold an authored node to F# source (the codegen boundary
     /// end to end): the emitted source constructs an inert-by-construction,
     /// sanitised tree, prefixed with the fuaran#321 provenance stamp. `wireHash` /
-    /// `actor` feed the stamp.
+    /// `actor` feed the stamp. Phase 877 — it takes the vocabulary the declaration check admitted
+    /// ([[CheckedIdl]]), as every generator entry does.
     let scaffoldFSharp
         (policy: Policy)
-        (idl: Idl)
+        (vocabulary: CheckedIdl)
         (wireHash: string)
         (actor: string)
         (v: IdlValue)
@@ -408,7 +409,7 @@ module Trust =
         // Phase 180 — the hardening step can now REFUSE, so the refusal is threaded
         // here rather than absorbed. `describe` is the adaptation, because this
         // function's error channel is prose and every other arm of it already is.
-        harden idl policy v
+        harden vocabulary.Idl policy v
         |> Result.mapError CodegenError.describe
-        |> Result.bind (Gen.fsharpValue idl TNode >> Result.mapError CodegenError.describe)
+        |> Result.bind (Gen.fsharpValue vocabulary TNode >> Result.mapError CodegenError.describe)
         |> Result.map (fun body -> Gen.provenanceHeader "//" wireHash actor + "\n" + body)

@@ -81,8 +81,15 @@ module ContractProjection =
     ///
     /// Everything else a method declares (its shape, read policy, authority, recording, audit kind,
     /// rate limit, versions and descriptions) stays in the contract: a capability does not carry
-    /// them, and a host that enforces them reads the contract.
-    let capabilityOf (idl: Idl) (placement: Placement) (contract: IdlContract) (m: IdlMethod) : Capability =
+    /// them, and a host that enforces them reads the contract. Phase 877 — it takes the vocabulary the
+    /// declaration check admitted ([[CheckedIdl]]).
+    let capabilityOf
+        (vocabulary: CheckedIdl)
+        (placement: Placement)
+        (contract: IdlContract)
+        (m: IdlMethod)
+        : Capability =
+        let idl = vocabulary.Idl
         let name = Contract.methodName contract.Name m.Id
 
         let hole (a: IdlArgument) : SigEntry =
@@ -102,13 +109,10 @@ module ContractProjection =
              | None -> Returns.Nothing)
 
     /// Every method of every contract as a capability at `placement`, contracts and methods in
-    /// declared order: one capability per method, with distinct ids. A vocabulary that is not
-    /// well-formed (`Declare.errors`) projects nothing and answers its faults.
-    let capabilities (placement: Placement) (idl: Idl) : Result<Capability list, VocabularyFault list> =
-        match Declare.errors idl with
-        | [] ->
-            Ok
-                [ for c in idl.Contracts do
-                      for m in c.Methods do
-                          capabilityOf idl placement c m ]
-        | faults -> Error faults
+    /// declared order: one capability per method, with distinct ids. Phase 877 — it takes the vocabulary
+    /// the declaration check admitted ([[CheckedIdl]]), so nothing is left to refuse: every refusal it
+    /// answered was the check's.
+    let capabilities (placement: Placement) (vocabulary: CheckedIdl) : Capability list =
+        [ for c in vocabulary.Idl.Contracts do
+              for m in c.Methods do
+                  capabilityOf vocabulary placement c m ]

@@ -321,7 +321,7 @@ let valueCarryingDefaults =
     testList
         "Phase 124 — value-carrying union defaults"
         [ testCase "the generated F# encoder tests the payload, not just the tag" (fun _ ->
-              match Gen.fsharpModule "Phase124.Generated" refIdl (refIdl.Kinds |> List.map _.Tag) with
+              match Gen.fsharpModule "Phase124.Generated" (checkedOf refIdl) (refIdl.Kinds |> List.map _.Tag) with
               | Error e -> failtestf "codegen rejected the reference vocabulary: %A" e
               | Ok src ->
                   // The omit test is a MATCH (Phase 691) against the full literal — a tag-only
@@ -342,7 +342,7 @@ let valueCarryingDefaults =
                   Expect.stringContains src "Value = Slot<_>.Fixed(0.0)" "the smart constructor fills the default")
 
           testCase "the generated TypeScript predicate and literal carry the payload" (fun _ ->
-              match Gen.typescriptModule refIdl (refIdl.Kinds |> List.map _.Tag) with
+              match Gen.typescriptModule (checkedOf refIdl) (refIdl.Kinds |> List.map _.Tag) with
               | Error e -> failtestf "TypeScript codegen rejected the reference vocabulary: %A" e
               | Ok src ->
                   Expect.stringContains
@@ -359,7 +359,7 @@ let valueCarryingDefaults =
           // `measure-1` carries a non-default payload and must keep it. Read against the F#
           // interpreter's own bytes, so a TS-only regression cannot hide behind a shared oracle.
           testCase "node round-trips both sides of the payload-carrying default" (fun _ ->
-              match Gen.typescriptModule refIdl (refIdl.Kinds |> List.map _.Tag) with
+              match Gen.typescriptModule (checkedOf refIdl) (refIdl.Kinds |> List.map _.Tag) with
               | Error e -> failtestf "TypeScript codegen rejected the reference vocabulary: %A" e
               | Ok tsModule ->
                   let cases = nodeCases |> List.filter (fun (n, _, _) -> n.StartsWith "measure-")
@@ -459,18 +459,18 @@ let valueCarryingDefaults =
               for where, idl in silentPaths do
                   let ok = fix idl
 
-                  match Gen.fsharpModule "Phase124.Control" ok (probeTags ok) with
+                  match Gen.fsharpModule "Phase124.Control" (checkedOf ok) (probeTags ok) with
                   | Ok _ -> ()
                   | Error e -> failtestf "control (F#, %s): the probe vocabulary does not generate at all: %A" where e
 
-                  match Gen.typescriptModule ok (probeTags ok) with
+                  match Gen.typescriptModule (checkedOf ok) (probeTags ok) with
                   | Ok _ -> ()
                   | Error e ->
                       failtestf "control (TypeScript, %s): the probe vocabulary does not generate at all: %A" where e)
 
           testCase "an unrenderable default refuses the F# module on every path" (fun _ ->
               for where, idl in silentPaths do
-                  Gen.fsharpModule "Phase124.Bad" idl (probeTags idl)
+                  Gen.fsharpModule "Phase124.Bad" (checkedOf idl) (probeTags idl)
                   |> isUnsupportedDefault ("F#, " + where))
 
           testCase "an unrenderable default refuses the TypeScript module on every path" (fun _ ->
@@ -480,7 +480,7 @@ let valueCarryingDefaults =
               // absent here only because the TS envelope is emitted from the same
               // `tsSpecPieceOf` the kind-spec path already covers.
               for where, idl in silentPaths do
-                  Gen.typescriptModule idl (probeTags idl)
+                  Gen.typescriptModule (checkedOf idl) (probeTags idl)
                   |> isUnsupportedDefault ("TypeScript, " + where))
 
           testCase "a PROJECTED kind's default is checked even though its constructor is not emitted" (fun _ ->
@@ -503,7 +503,7 @@ let valueCarryingDefaults =
                   { GenSupport.Empty with
                       KindProjections = Map.ofList [ "Probe", projection ] }
 
-              Gen.fsharpModuleWith support "Phase124.Projected" idl (probeTags idl)
+              Gen.fsharpModuleWith support "Phase124.Projected" (checkedOf idl) (probeTags idl)
               |> isUnsupportedDefault "F#, projected kind")
 
           testCase "the scaffold leg answers with the SAME typed case" (fun _ ->
@@ -513,7 +513,7 @@ let valueCarryingDefaults =
                   { probeIdl with
                       Kinds = [ oneKind [ badMapField ] ] }
 
-              match Gen.fsharpValue idl TNode (VNode("p", "Probe", [])) with
+              match Gen.fsharpValue (checkedOf idl) TNode (VNode("p", "Probe", [])) with
               | Ok _ -> failtest "the scaffold emitted source for a default it cannot render"
               | Error e ->
                   Expect.equal
@@ -540,8 +540,13 @@ let valueCarryingDefaults =
                               Discrimination = UnionDiscrimination.Tagged } ]
                       Kinds = [ oneKind [ field "held" (TUnion("Holder", [])) (OmitDefault(VUnion("Of", []))) ] ] }
 
-              Gen.fsharpModule "Phase124.Nullary" idl (probeTags idl)
-              |> isUnsupportedDefault "F#, a payload-carrying case spelled nullary") ]
+              // Phase 877 — the declaration check refuses it, so no backend is handed it.
+              Expect.exists
+                  (checkFaults idl)
+                  (fun f ->
+                      f.Contains
+                          "the omit-at-default value does not fit the field's type (required field 'n' is absent)")
+                  "the check refuses a payload-carrying case spelled nullary") ]
 
 // ---------------------------------------------------------------------------
 // The artifact round-trip law (task 1).
@@ -563,7 +568,8 @@ let artifactRoundTrip =
 
                   match Artifact.parse text with
                   | Error m -> failtestf "'%s': parse rejected its own rendering: %s" name m
-                  | Ok reparsed -> Expect.equal (Artifact.render reparsed) text (sprintf "'%s': bytes not stable" name))
+                  | Ok reparsed ->
+                      Expect.equal (Artifact.render reparsed.Idl) text (sprintf "'%s': bytes not stable" name))
 
           testCase "parse (render idl) = canonicalise idl, for every neutral vocabulary" (fun _ ->
               for name, idl in roundTripVocabularies do
@@ -572,7 +578,7 @@ let artifactRoundTrip =
                   | Ok reparsed ->
                       Expect.equal
                           reparsed
-                          (Artifact.canonicalise idl)
+                          (checkedOf (Artifact.canonicalise idl))
                           (sprintf "'%s': the artifact does not carry the whole vocabulary" name))
 
           testCase "the reparsed vocabulary encodes and decodes identically" (fun _ ->
@@ -583,12 +589,12 @@ let artifactRoundTrip =
               | Error m -> failtestf "parse rejected its own rendering: %s" m
               | Ok reparsed ->
                   for name, value, expected in nodeCases do
-                      match Encode.encode reparsed value with
+                      match Encode.encode reparsed.Idl value with
                       | Ok actual -> Expect.equal actual expected (sprintf "loaded vocabulary re-encodes '%s'" name)
                       | Error m -> failtestf "loaded vocabulary failed to encode '%s': %s" name m
 
                   for name, value, wire in opCases do
-                      match Encode.encodeOp reparsed value with
+                      match Encode.encodeOp reparsed.Idl value with
                       | Ok actual -> Expect.equal actual wire (sprintf "loaded vocabulary re-encodes op '%s'" name)
                       | Error m -> failtestf "loaded vocabulary failed to encode op '%s': %s" name m)
 
@@ -626,7 +632,10 @@ let artifactRoundTrip =
               match Artifact.parse (Artifact.render valueCoverageIdl) with
               | Error m -> failtestf "parse rejected the value-coverage vocabulary: %s" m
               | Ok reparsed ->
-                  Expect.equal reparsed valueCoverageIdl "a value case is lost or altered by the round trip")
+                  Expect.equal
+                      reparsed
+                      (checkedOf valueCoverageIdl)
+                      "a value case is lost or altered by the round trip")
 
           // The ordering contract as a statement about VALUES: two vocabularies the
           // artifact cannot tell apart canonicalise to the same thing and parse back
@@ -647,7 +656,8 @@ let artifactRoundTrip =
 
               match Artifact.parse (Artifact.render unsortedCoverageIdl) with
               | Error m -> failtestf "parse rejected the reshuffled rendering: %s" m
-              | Ok reparsed -> Expect.equal reparsed valueCoverageIdl "the reshuffled artifact reads back canonically")
+              | Ok reparsed ->
+                  Expect.equal reparsed (checkedOf valueCoverageIdl) "the reshuffled artifact reads back canonically")
 
           // Phase 116 stated its acceptance as a test rather than as a claim about bytes
           // nobody re-renders: a vocabulary carrying the tokens the engine used to
@@ -725,7 +735,7 @@ let artifactRoundTrip =
               | Ok reparsed ->
                   Expect.equal
                       reparsed
-                      (Artifact.canonicalise transparent)
+                      (checkedOf (Artifact.canonicalise transparent))
                       "the derived key round-trips without becoming a declared one")
 
           testCase "an artifact from another encoding version is refused by name" (fun _ ->
@@ -799,7 +809,11 @@ let declarationTriple =
           // the point of the claim, not an omission from it (DECISIONS.md D14).
           testCase "a vocabulary + support document loaded FROM BYTES regenerates the same module" (fun _ ->
               let emit (idl: Idl) (s: GenSupport) =
-                  Gen.fsharpModuleWith s "Fuaran.Core.Tests.ReferenceGenerated" idl (idl.Kinds |> List.map _.Tag)
+                  Gen.fsharpModuleWith
+                      s
+                      "Fuaran.Core.Tests.ReferenceGenerated"
+                      (checkedOf idl)
+                      (idl.Kinds |> List.map _.Tag)
 
               let fromMemory = emit refIdl support.Support
 
@@ -807,7 +821,7 @@ let declarationTriple =
                   match
                       Artifact.parse (Artifact.render refIdl), SupportArtifact.parse (SupportArtifact.render support)
                   with
-                  | Ok idl, Ok doc -> emit idl doc.Support
+                  | Ok idl, Ok doc -> emit idl.Idl doc.Support
                   | Error m, _ -> failtestf "the vocabulary did not load: %s" m
                   | _, Error m -> failtestf "the support document did not load: %s" m
 
@@ -1198,7 +1212,9 @@ let trustBoundary =
               | Error m -> failtestf "hostile markdown encode failed: %s" m)
 
           testCase "harden → scaffold emits inert, provenance-stamped source (no live gated node)" (fun _ ->
-              match Trust.scaffoldFSharp (trustPolicy []) refIdl "wirehash-abc" "agent:reference" embed1 with
+              match
+                  Trust.scaffoldFSharp (trustPolicy []) (checkedOf refIdl) "wirehash-abc" "agent:reference" embed1
+              with
               | Ok src ->
                   Expect.stringContains src "INERT" "carries the provenance trust-split invariant"
                   Expect.stringContains src "wirehash-abc" "carries the source wire hash"
@@ -1268,7 +1284,7 @@ let hostedSourceTrustBoundary =
                   "a hosted body is host source; validating it as data would be a different trust boundary, and D124 records this one")
 
           testCase "the plant reaches the generated F# module verbatim and live, never escaped" (fun _ ->
-              match Gen.fsharpModule "Phase387.Hosted" hostedPlantIdl (probeTags hostedPlantIdl) with
+              match Gen.fsharpModule "Phase387.Hosted" (checkedOf hostedPlantIdl) (probeTags hostedPlantIdl) with
               | Error e -> failtestf "codegen refused the hosted plant: %A" e
               | Ok src ->
                   Expect.stringContains
@@ -1284,25 +1300,20 @@ let hostedSourceTrustBoundary =
                       (plantIsLive src)
                       "the planted line is a live source line, exactly as its supplier wrote it")
 
-          testCase "the same text as IDL-authored prose reaches no source line" (fun _ ->
+          testCase "the same text as IDL-authored prose is refused before it reaches a module" (fun _ ->
               // The control half: D95's guarantee still holds for what the IDL authors. A category
-              // is spliced into a comment; built in code, it bypasses `Declare.errors`' single-line
-              // rule, so only the escaper stands between its line break and a live source line.
+              // is spliced into a comment. Phase 877 — built in code it no longer bypasses the check's
+              // single-line rule: no entry takes a vocabulary the check has not admitted.
               let idl =
                   { probeIdl with
                       Kinds =
                           [ { oneKind [ field "text" TStr Required ] with
                                 Category = "content\n" + plantedLine } ] }
 
-              match Gen.fsharpModule "Phase387.Control" idl (probeTags idl) with
-              | Error e -> failtestf "codegen refused the control vocabulary: %A" e
-              | Ok src ->
-                  Expect.stringContains
-                      src
-                      "planted387"
-                      "the category reached the module (else the control is vacuous)"
-
-                  Expect.isFalse (plantIsLive src) "IDL-authored text never becomes a live source line") ]
+              Expect.exists
+                  (checkFaults idl)
+                  (fun f -> f.Contains "the category carries a line break")
+                  "the check refuses the line break, so IDL-authored text never becomes a live source line") ]
 
 // ---------------------------------------------------------------------------
 // Phase 125 — the GENERATIVE property over declared defaults.
@@ -1499,6 +1510,8 @@ let declaredDefaultProperty =
               let mutable rendered = 0
               let mutable refused = 0
               let mutable unionPayloadsRendered = 0
+              let mutable checkRefused = 0
+              let mutable selfCarrying = 0
 
               // **This property admitted ONE named divergence when Phase 125 first ran it, and
               // admits none now.** A default whose case is a DECLARED TRANSPARENT union case was
@@ -1524,8 +1537,30 @@ let declaredDefaultProperty =
 
                   let planted = plantDefault idl fi value
                   let tags = probeTags planted
-                  let fs = Gen.fsharpModule "Phase125.Property" planted tags
-                  let ts = Gen.typescriptModule planted tags
+
+                  // A default holding a value that carries the defaulted member itself is not drawn: the
+                  // declaration check reads a member at its default by encoding the default, which
+                  // carries the member again, and it does not end.
+                  let rec carries (v: IdlValue) =
+                      match v with
+                      | VRecord members
+                      | VUnion(_, members) -> members |> List.exists (fun (n, m) -> n = field.Name || carries m)
+                      | VList items -> List.exists carries items
+                      | _ -> false
+
+                  // Phase 877 — a default the declaration check refuses reaches neither backend: the
+                  // agreement is over the vocabularies it admits.
+                  let verdicts =
+                      if carries value then
+                          None
+                      else
+                          match Declare.check planted with
+                          | Ok vocabulary ->
+                              Some(
+                                  Gen.fsharpModule "Phase125.Property" vocabulary tags,
+                                  Gen.typescriptModule vocabulary tags
+                              )
+                          | Error _ -> None
 
                   let where =
                       sprintf
@@ -1536,14 +1571,16 @@ let declaredDefaultProperty =
                           field.Type
                           value
 
-                  match fs, ts with
-                  | Ok _, Ok _ ->
+                  match verdicts with
+                  | None when carries value -> selfCarrying <- selfCarrying + 1
+                  | None -> checkRefused <- checkRefused + 1
+                  | Some(Ok _, Ok _) ->
                       rendered <- rendered + 1
 
                       match value with
                       | VUnion(_, _ :: _) -> unionPayloadsRendered <- unionPayloadsRendered + 1
                       | _ -> ()
-                  | Error fe, Error te ->
+                  | Some(Error fe, Error te) ->
                       refused <- refused + 1
 
                       // A refusal must be the NAMED one. An untyped failure is the class
@@ -1552,11 +1589,11 @@ let declaredDefaultProperty =
                       match fe, te with
                       | CodegenError.UnsupportedDefault _, CodegenError.UnsupportedDefault _ -> ()
                       | _ -> unnamed <- (where, sprintf "F#=%A TS=%A" fe te) :: unnamed
-                  | Ok _, Error te ->
+                  | Some(Ok _, Error te) ->
                       disagreements <-
                           (where, sprintf "F# rendered it; TypeScript refused with %A" te)
                           :: disagreements
-                  | Error fe, Ok _ ->
+                  | Some(Error fe, Ok _) ->
                       disagreements <-
                           (where, sprintf "TypeScript rendered it; F# refused with %A" fe)
                           :: disagreements
@@ -1580,6 +1617,7 @@ let declaredDefaultProperty =
               // separately, because THAT is the shape this phase's ask was about and the
               // one that would silently stop being drawn if the generator narrowed.
               Expect.isGreaterThan rendered 20 "the sample barely rendered any default, so agreement is near-vacuous"
+              Expect.isGreaterThan checkRefused 20 "the sample drew defaults the declaration check refuses"
 
               Expect.isGreaterThan
                   refused
@@ -1637,7 +1675,7 @@ let declaredDefaultProperty =
                   let planted = plantDefault idl i (VUnion(c.Tag, payload))
                   let tags = probeTags planted
 
-                  match Gen.fsharpModule "Phase125.Payload" planted tags with
+                  match Gen.fsharpModule "Phase125.Payload" (checkedOf planted) tags with
                   | Error e ->
                       failtestf
                           "the F# backend refused a payload-carrying union default (%s.%s) — Phase 124 renders these, so this is that rendering undone: %A"
@@ -1650,7 +1688,7 @@ let declaredDefaultProperty =
                           (unionName + "." + c.Tag + "(")
                           "the case is APPLIED to its payload, not emitted as a bare tag (a bare tag for a case that takes arguments is a function where a value belongs)"
 
-                  match Gen.typescriptModule planted tags with
+                  match Gen.typescriptModule (checkedOf planted) tags with
                   | Error e ->
                       failtestf
                           "the TypeScript backend refused a payload-carrying union default (%s.%s) that F# rendered: %A"
@@ -1703,7 +1741,9 @@ let declaredDefaultProperty =
                   let generate (v: Idl) =
                       let planted = plantDefault v i deflt
                       let tags = probeTags planted
-                      Gen.fsharpModule "Phase125.Transparent" planted tags, Gen.typescriptModule planted tags
+
+                      Gen.fsharpModule "Phase125.Transparent" (checkedOf planted) tags,
+                      Gen.typescriptModule (checkedOf planted) tags
 
                   // Transparent — both must refuse, and with the TYPED refusal.
                   match generate idl with
