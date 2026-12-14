@@ -760,7 +760,7 @@ module internal FStarModel =
     /// Phase 723 (DECISIONS.md D190, D256) — each member's aliases and presence condition, read from
     /// [[Decl.memberReading]] over `scope`, the whole field list of the owner (a sibling is looked up
     /// there when `fs` is one field of it). A member of an inline declaration declares neither: the
-    /// declaration check refuses one, and the target asks that check first ([[model]]).
+    /// declaration check refuses one, and every entry takes a vocabulary it admitted ([[model]]).
     and private fieldMembers
         (idl: Idl)
         (subst: Map<string, IdlType>)
@@ -876,7 +876,7 @@ module internal FStarModel =
     /// declares ANOTHER case's key as a member of its own has no model with the round trip: a value
     /// carrying that member writes both keys, the reading refuses two cases left (D220.3), and
     /// `dec (enc x) == Ok x` is false of that value. The declaration check refuses such a union, and
-    /// the target asks that check before it reaches here ([[model]]).
+    /// every entry takes a vocabulary it admitted ([[model]]).
     and private fieldVariants
         (idl: Idl)
         (subst: Map<string, IdlType>)
@@ -923,7 +923,7 @@ module internal FStarModel =
             let ofCase (case: IdlUnionCase) : Result<Pick list * Member list, CodegenError> =
                 // A case declaring another case's key as a member of its own has no round trip (a value
                 // carrying it writes both keys). `Declare.layoutErrors` refuses it (Phase 722, D285.6),
-                // and this target asks that check before it models anything, so none arrives here.
+                // and every entry takes a vocabulary it admitted, so none arrives here.
                 match keyed |> List.tryFind (fun k -> k.Case = case.Tag) with
                 | None ->
                     unmodellable
@@ -976,26 +976,14 @@ module internal FStarModel =
                               for picks', ms' in alts -> picks @ picks', ms @ ms' ]
                         t
 
-        // Phase 723 — a condition over a sibling the constructor does not hold as a member of its own
-        // has no refinement to state, so it is refused by name. A member declaring an alias or a
-        // condition beside a presence-keyed union is modelled as on any object (D291): the declaration
-        // check refuses a spelling of it that is a key a case lays, and a condition naming the union,
-        // so the case the keys present pick and the member's reading never read one key.
-        let admitted (picks: Pick list, ms: Member list) =
-            let own (name: string) =
-                ms |> List.exists (fun m -> m.Name = name && m.Held.IsNone)
-
-            match ms |> List.tryFind (fun m -> conditionSibling m |> Option.exists (own >> not)) with
-            | Some m ->
-                unmodellable
-                    (sprintf
-                        "the presence condition of member '%s' over '%s', which the model does not hold as a member of its own"
-                        m.Name
-                        (conditionSibling m |> Option.defaultValue ""))
-                    where
-            | None -> Ok(picks, ms)
-
-        go [ [], [] ] fs |> Result.bind (List.map admitted >> sequenceR)
+        // Phase 878 (D303.2) — a condition reads a sibling every constructor holds as a member of its
+        // own: the declaration check refuses one over a sibling that is undeclared, host-only or holds
+        // an inline declaration, and one on a member an inline declaration lays.
+        // A member declaring an alias or a condition beside a presence-keyed union is modelled as on
+        // any object (D291): the check refuses a spelling of it that is a key a case lays, and a
+        // condition naming the union, so the case the keys present pick and the member's reading
+        // never read one key.
+        go [ [], [] ] fs
 
     /// The constructor of [[fieldVariants]] an authored value of the holder is a value of: the one
     /// whose picks are the cases the value carries at its presence-keyed fields.
@@ -1375,7 +1363,7 @@ module internal FStarModel =
             // Phase 293 — the model's objects are literals, one entry per key, read back by
             // `find_field`, so a key that would appear twice in one object is a document the model
             // cannot round-trip. `Declare.wireShapeErrors` refuses every such key at declaration, and
-            // the target asks that check before it models anything ([[model]], Phase 723).
+            // every entry takes a vocabulary that check admitted ([[model]], Phase 877).
             let envelope = envelopeMembers
             let kinds = caseMap["vkind"]
 
