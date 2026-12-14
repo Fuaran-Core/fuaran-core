@@ -300,6 +300,20 @@ module internal FSharpCodec =
         let nodeArgs = declParams msg "Node" []
         let kindArgs = declParams msg "NodeKind" []
 
+        // Phase 749 — a vocabulary with no kind has no node, so its module has no node layer: no
+        // `Node` / `NodeKind` codec, entry, witness or validator ([[FSharpTypes.typeGroup]] leaves out
+        // the types). Each recursive group then opens at its first remaining member.
+        let noded = not (List.isEmpty kinds)
+        let nodeOnly (items: 'a list) = if noded then items else []
+
+        let opensGroup (text: string) =
+            if text.StartsWith "and " then
+                "let rec " + text.Substring 4
+            else
+                match text.IndexOf "\nand " with
+                | -1 -> text
+                | i -> text.Substring(0, i + 1) + "let rec " + text.Substring(i + 5)
+
         // Value-unions, non-discriminated records, per-kind specs, `NodeKind` and `Node` form ONE
         // type-recursion cycle in the real tier — a union can hold a record (`CellKindErased`
         // holds `ButtonGroupItem`) or a `Node` (`FragmentArg.SlotArg`), a record holds unions, a
@@ -366,7 +380,8 @@ module internal FSharpCodec =
 
         // encNode + every union / record / spec encoder form one mutually-recursive group.
         let recGroup =
-            (encNodeDecl :: (unions |> List.map (unionEncoderOf typedName doc decl))
+            (nodeOnly [ encNodeDecl ]
+             @ (unions |> List.map (unionEncoderOf typedName doc decl))
              @ (records |> List.map (recordEncoderOf msg idl))
              @ (kinds
                 |> List.map (fun k ->
@@ -378,6 +393,7 @@ module internal FSharpCodec =
                         |> Result.map (fun e -> doc ("enc:" + k.Tag) "" + e)))
              @ (sup.EncodeSplice |> Option.toList |> List.map Ok))
             |> concatR "\n\n"
+            |> Result.map (if noded then id else opensGroup)
 
         let header =
             // Phase 113 — the generated layer constructs and matches EVERY declared
@@ -453,9 +469,8 @@ module internal FSharpCodec =
                     + "    dObj j |> Result.bind (fun __fs ->\n"
                     + bindChain "    " binders final 1)
 
-            (Ok decNodeKindDecl
-             :: decNodeDecl
-             :: (unions |> List.map (unionDecoderOf doc sup.CaseRefines decl))
+            (nodeOnly [ Ok decNodeKindDecl; decNodeDecl ]
+             @ (unions |> List.map (unionDecoderOf doc sup.CaseRefines decl))
              @ (records |> List.map (recordDecoderOf msg idl))
              @ (kinds
                 |> List.map (fun k ->
@@ -465,6 +480,7 @@ module internal FSharpCodec =
                     | None -> specDecoder msg idl k |> Result.map (fun d -> doc ("dec:" + k.Tag) "" + d)))
              @ (sup.DecodeSplice |> Option.toList |> List.map Ok))
             |> concatR "\n\n"
+            |> Result.map (if noded then id else opensGroup)
 
         // Phase 374 — the requested structural derivations. Keyed positions are defined against
         // the PUBLIC structural children, so requesting them requests the structural access too.
@@ -475,6 +491,18 @@ module internal FSharpCodec =
 
         let witnessAndDerived =
             Decl.projectionsDeclared decl
+            // Phase 749 (D309) — a vocabulary type of a name the module declares or references, at
+            // that arity, is refused by name (the module would not compile).
+            |> Result.bind (fun () ->
+                FSharpTypes.declaredTwice
+                    decl
+                    (FSharpTypes.ownTypes decl
+                     @ (if decoders then
+                            [ "CollectingDecoders", 0, "the module's own type 'CollectingDecoders'" ]
+                        else
+                            [])
+                     @ (FSharpTypes.referencedTypes
+                        |> List.map (fun (n, a) -> n, a, sprintf "the type '%s' the module references" n))))
             |> Result.bind (fun () -> hostedCaseDerivations decl requests)
             |> Result.bind (fun () -> FSharpWitness.witnessDecl publicAccess decl.Projections msg kinds)
             |> Result.bind (fun w ->
@@ -483,7 +511,15 @@ module internal FSharpCodec =
             // Phase 377 — the collecting decoders and the public per-spec entries, on request, after
             // every other member (they compose with the decoder group and nothing reads them).
             |> Result.bind (fun (w, ds) ->
-                if decoders then
+                if decoders && not noded then
+                    Error(
+                        CodegenError.UnsupportedConstruct(
+                            "the collecting decoders for a vocabulary that declares no kind",
+                            "they read through a record holding the node's decoder, and there is no node",
+                            "declare a kind, or request no collecting decoders"
+                        )
+                    )
+                elif decoders then
                     collectingDecl sup decl |> Result.map (fun c -> w, ds @ [ c ])
                 else
                     Ok(w, ds))
@@ -501,12 +537,13 @@ module internal FSharpCodec =
               [ encodeHelpers idl ]
               (if Decl.reachesWider idl then [ widerEncodeHelpers ] else [])
               [ recGroup ]
-              [ sprintf
-                    "let encodeNode (n: Node%s) : string = %s (encNode n)"
-                    nodeArgs
-                    (match idl.Wire.KeyOrder with
-                     | KeyOrder.Sorted -> "Canonical.write Rendering.CrossHost"
-                     | KeyOrder.Declared -> "Canonical.write Rendering.Declared") ]
+              nodeOnly
+                  [ sprintf
+                        "let encodeNode (n: Node%s) : string = %s (encNode n)"
+                        nodeArgs
+                        (match idl.Wire.KeyOrder with
+                         | KeyOrder.Sorted -> "Canonical.write Rendering.CrossHost"
+                         | KeyOrder.Declared -> "Canonical.write Rendering.Declared") ]
               // fuaran#694 — JVal-level accessors for host codecs that splice
               // generated encodings into a larger canonical document (the
               // tier's TreeOp codec re-points at these when the hand-written
@@ -515,10 +552,11 @@ module internal FSharpCodec =
               // vocabulary's to declare through the accessor splice — Phase 524
               // removed the two this generic emitter wrote by one vocabulary's
               // record NAMES (C93).
-              [ sprintf
-                    "/// JVal-level accessors (Phase 694) — for host codecs that splice generated\n/// encodings into a larger canonical document (e.g. a TreeOp codec).\nlet encodeNodeJson (n: Node%s) : JVal = encNode n"
-                    nodeArgs
-                sprintf "let encodeNodeKindJson (k: NodeKind%s) : JVal = encNodeKind k" nodeArgs ]
+              nodeOnly
+                  [ sprintf
+                        "/// JVal-level accessors (Phase 694) — for host codecs that splice generated\n/// encodings into a larger canonical document (e.g. a TreeOp codec).\nlet encodeNodeJson (n: Node%s) : JVal = encNode n"
+                        nodeArgs
+                    sprintf "let encodeNodeKindJson (k: NodeKind%s) : JVal = encNodeKind k" nodeArgs ]
               (sup.AccessorSplice |> Option.toList)
               decodeHelpers
                   idl.Wire.Discriminator
@@ -539,11 +577,11 @@ module internal FSharpCodec =
               // Phase 337 — the parser's refusal through `Decoder.parse` (under `ReadOptions.strict`
               // since Phase 519): `InvalidJson` at the root, or `LimitExceeded` at the path of the
               // container opened past the nesting cap.
-              [ sprintf
-                    "/// Structural decode. The policy layer (diagnostics, §16 lenient-accept,\n/// the reject set) composes ABOVE this — see the Phase 672 note in the generator.\n/// A refusal is Core's `DecodeError` (Phase 337): the code and path the IDL interpreter\n/// reports for the same document, and this layer's sentence (`DecodeError.describe`).\nlet decodeNode (s: string) : Result<Node%s, DecodeError> =\n    Decoder.parse ReadOptions.strict s |> Result.bind decNode"
-                    (objParams msg "Node" []) ]
-              [ witness ]
-              [ FSharpWitness.validatorDecl msg ]
+              nodeOnly
+                  [ sprintf
+                        "/// Structural decode. The policy layer (diagnostics, §16 lenient-accept,\n/// the reject set) composes ABOVE this — see the Phase 672 note in the generator.\n/// A refusal is Core's `DecodeError` (Phase 337): the code and path the IDL interpreter\n/// reports for the same document, and this layer's sentence (`DecodeError.describe`).\nlet decodeNode (s: string) : Result<Node%s, DecodeError> =\n    Decoder.parse ReadOptions.strict s |> Result.bind decNode"
+                        (objParams msg "Node" []) ]
+              nodeOnly [ witness; FSharpWitness.validatorDecl msg ]
               [ defaults ]
               derived ]
             |> List.concat

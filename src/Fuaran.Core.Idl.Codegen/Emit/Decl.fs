@@ -1161,6 +1161,19 @@ module internal Decl =
     let declaredName (n: string) : string =
         (if isNameWord n then "_1" else "") + n.Replace("_", "_0")
 
+    /// Phase 749 (D309) — the first name a backend would file twice in one namespace, with what each
+    /// filing is. A backend lists every `(name, what)` it files there, its own names beside the
+    /// vocabulary's, and refuses by name what this finds rather than emitting a name twice. The check
+    /// is per backend and not the declaration check's: a name one backend files twice may be one the
+    /// others, and the interpreter, read without a collision.
+    let filedTwice (filed: (string * string) list) : (string * string * string) option =
+        filed
+        |> List.groupBy fst
+        |> List.tryPick (fun (name, entries) ->
+            match entries with
+            | (_, first) :: (_, second) :: _ -> Some(name, first, second)
+            | _ -> None)
+
     /// The instance name of a type (the comment above): for a declaration that takes no argument
     /// its own name ([[declaredName]]), and for an instantiated generic union or record the name
     /// and then its arguments' (`Binding_float`, `Binding_list_SelectOption`). Total over

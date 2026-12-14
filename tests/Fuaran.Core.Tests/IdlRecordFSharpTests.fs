@@ -1004,3 +1004,34 @@ let clashingNameTests =
                       (List.head interpreter)
                       """{"id":"n","kind":{"$type":"K"}}"""
                       "every member at its default is left out") ]
+
+[<Tests>]
+let nodelessTests =
+    testList
+        "Phase 749 — a vocabulary with no kind"
+        [ testCase "emits a module with no node layer, and it compiles and runs" (fun _ ->
+              let idl =
+                  { vocabulary [] with
+                      Unions = [ union "Act" [] [ "Run", [ f "n" TInt Required ]; "Idle", [] ] ]
+                      Records = [ record "Cfg" [] [ f "act" (TUnion("Act", [])) Required ] ] }
+
+              let src = emitted (Gen.fsharpModule "Probe749" idl [])
+              Expect.isFalse (src.Contains "NodeKind") "no node kind"
+              Expect.isFalse (src.Contains "decodeNode") "no node entry"
+              Expect.equal (compiled "nodeless" idl "printfn \"compiled\"") [ "compiled" ] "the module compiles"
+              Expect.stringContains (emitted (Gen.fsharpTypes idl)) "Cfg" "the types alone emit, with no node")
+
+          testCase "refuses by name a member holding a node" (fun _ ->
+              let idl =
+                  { vocabulary [] with
+                      Records = [ record "Cfg" [] [ f "child" TNode Optional ] ] }
+
+              // The module reaches declarations from the kinds it emits, so with none it reaches no
+              // member; the type declarations take every declaration, and meet this one.
+              match Gen.fsharpTypes idl with
+              | Ok _ -> failtest "a node held with no kind was emitted"
+              | Error e ->
+                  Expect.stringContains
+                      (CodegenError.describe e)
+                      "the member 'child', a node or node kind, in a vocabulary that declares no kind"
+                      "named") ]

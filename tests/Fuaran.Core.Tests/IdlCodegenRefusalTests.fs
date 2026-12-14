@@ -546,3 +546,272 @@ let scaffoldRefusalTests =
                       System.IO.File.Delete path
                   with _ ->
                       ()) ]
+
+// ---------------------------------------------------------------------------
+// Phase 749 (D309) — each backend refuses by name the names it would file twice: the schema's
+// `$defs` (kinds, ops and the types that take no argument share it), and the F# module (its own
+// types, and the types it names from its opened namespaces, beside the vocabulary's).
+// ---------------------------------------------------------------------------
+
+let private record749 (name: string) (pars: string list) : IdlRecord =
+    { Name = name
+      Params = pars
+      Fields = [ f "n" TInt Required ]
+      Annotations = Annotations.Empty
+      Inline = false }
+
+let private union749 (name: string) (pars: string list) : IdlUnion =
+    { Name = name
+      Params = pars
+      Cases =
+        [ { Tag = "Held"
+            Fields =
+              [ f
+                    "v"
+                    (match pars with
+                     | p :: _ -> TVar p
+                     | [] -> TInt)
+                    Required ]
+            Annotations = Annotations.Empty
+            Hosted = None }
+          { Tag = "Empty"
+            Fields = []
+            Annotations = Annotations.Empty
+            Hosted = None } ]
+      Annotations = Annotations.Empty
+      TagRule = UnionTagRule.CaseName
+      Discrimination = UnionDiscrimination.Tagged }
+
+let private kind749 (tag: string) (fields: IdlField list) : IdlKind =
+    { Tag = tag
+      Category = "leaf"
+      Annotations = Annotations.Empty
+      Fields = fields }
+
+/// The base vocabulary with a kind `Holder` holding `t`, so the declaration it names is reached.
+let private holding (t: IdlType) (idl: Idl) : Idl =
+    { idl with
+        Kinds = idl.Kinds @ [ kind749 "Holder" [ f "x" t Optional ] ] }
+
+/// Phase 749 — the types a generated F# module names from its opened namespaces (Core's and
+/// FSharp.Core's), each with the number of type arguments it is written with: an identifier not
+/// read through a `.` (a module or a case), not a record label, outside a comment, that one of those
+/// namespaces exports at that arity.
+let private namedTypes (text: string) : Set<string * int> =
+    let source (t: System.Type) =
+        let n = t.Name
+
+        let n =
+            match n.IndexOf '`' with
+            | -1 -> n
+            | i -> n.Substring(0, i)
+
+        (if n.StartsWith "FSharp" then n.Substring 6 else n), t.GetGenericArguments().Length
+
+    let exported (a: System.Reflection.Assembly) (namespaces: string list) =
+        a.GetExportedTypes()
+        |> Array.filter (fun t -> not t.IsNested && List.contains t.Namespace namespaces)
+        |> Array.map source
+
+    let universe =
+        [ typeof<JVal>.Assembly
+          typeof<DecodeError>.Assembly
+          typeof<NodeWitness<int, int>>.Assembly
+          typeof<Validator.RuleRegistry<int, int>>.Assembly ]
+        |> List.collect (fun a -> exported a [ "Fuaran.Core" ] |> List.ofArray)
+        |> List.append (
+            exported typeof<int list>.Assembly [ "Microsoft.FSharp.Core"; "Microsoft.FSharp.Collections" ]
+            |> List.ofArray
+        )
+        |> Set.ofList
+
+    let code =
+        text.Replace("\r\n", "\n").Split('\n')
+        |> Array.map (fun l ->
+            match l.IndexOf "//" with
+            | -1 -> l
+            | i -> l.Substring(0, i))
+        |> String.concat "\n"
+
+    let arityAt (i: int) =
+        if i < code.Length && code[i] = '<' then
+            let rec walk j depth n =
+                match code[j] with
+                | '<'
+                | '('
+                | '[' -> walk (j + 1) (depth + 1) n
+                | '>'
+                | ')'
+                | ']' when depth = 1 -> n
+                | '>'
+                | ')'
+                | ']' -> walk (j + 1) (depth - 1) n
+                | ',' when depth = 1 -> walk (j + 1) depth (n + 1)
+                | _ -> walk (j + 1) depth n
+
+            walk i 0 1
+        else
+            0
+
+    System.Text.RegularExpressions.Regex.Matches(code, @"(?<![\.\w'])(?<!\{ )(?<!; )[A-Z][A-Za-z0-9_]*\b(?![\.:])")
+    |> Seq.map (fun m -> m.Value, arityAt (m.Index + m.Length))
+    |> Seq.filter universe.Contains
+    |> Set.ofSeq
+
+/// A vocabulary reaching every helper the module can take: the wider scalars, the containers, a
+/// generic union with an omitted default, a record, a node list, arbitrary JSON.
+let private broadIdl: Idl =
+    { baseIdl with
+        Kinds =
+            baseIdl.Kinds
+            @ [ kind749
+                    "Broad"
+                    [ f "i64" TInt64 Optional
+                      f "dec" TDecimal Optional
+                      f "byt" TBytes Optional
+                      f "tod" TTimeOfDay Optional
+                      f "dur" TDuration Optional
+                      f "m" (TMap TInt) Optional
+                      f "s" (TSet TInt) Optional
+                      f "km" (TKeyedMap(TStr, TInt)) Optional
+                      f "tu" (TTuple [ TInt; TStr ]) Optional
+                      f "kids" (TList TNode) Optional
+                      f "j" TJson Optional
+                      f "g" (TUnion("Gen", [ TInt ])) (OmitDefault(VUnion("Empty", [])))
+                      f "r" (TRecord("Rcd", [])) Optional
+                      f "fl" TFloat Optional ] ]
+        Unions = [ union749 "Gen" [ "T" ] ]
+        Records = [ record749 "Rcd" [] ] }
+
+/// The module for every kind the vocabulary declares.
+let private emitAll (idl: Idl) =
+    Gen.fsharpModule "Refusal.Probe" idl (idl.Kinds |> List.map _.Tag)
+
+let private schemaRefusal (what: string) (idl: Idl) : string = unsupported what (Gen.jsonSchema idl)
+
+[<Tests>]
+let filedTwiceTests =
+    testList
+        "Phase 749 — a name a backend would file twice is refused by name"
+        [ testCase "the schema: a kind and a type, an op and a type, an op and a kind of one name" (fun _ ->
+              let pt =
+                  holding
+                      (TRecord("Pt", []))
+                      { baseIdl with
+                          Records = [ record749 "Pt" [] ] }
+
+              let ptKind =
+                  { pt with
+                      Kinds = pt.Kinds @ [ kind749 "Pt" [ f "x" TInt Required ] ] }
+
+              Expect.stringContains
+                  (schemaRefusal "kind and record" ptKind)
+                  "the record 'Pt' and the kind 'Pt' under one JSON Schema definition 'Pt'"
+                  "names both"
+
+              let unionKind =
+                  { holding
+                        (TUnion("Pt", []))
+                        { baseIdl with
+                            Unions = [ union749 "Pt" [] ] } with
+                      Kinds =
+                          baseIdl.Kinds
+                          @ [ kind749 "Holder" [ f "x" (TUnion("Pt", [])) Optional ]; kind749 "Pt" [] ] }
+
+              Expect.stringContains
+                  (schemaRefusal "kind and union" unionKind)
+                  "the union 'Pt' and the kind 'Pt'"
+                  "names both"
+
+              let opRecord = { pt with Ops = [ kind749 "Pt" [] ] }
+
+              Expect.stringContains
+                  (schemaRefusal "op and record" opRecord)
+                  "the record 'Pt' and the op 'Pt'"
+                  "names both"
+
+              let opKind =
+                  { baseIdl with
+                      Ops = [ kind749 "Note" [] ] }
+
+              Expect.stringContains
+                  (schemaRefusal "op and kind" opKind)
+                  "the kind 'Note' and the op 'Note'"
+                  "names both")
+
+          testCase "the schema files a generic declaration only under its instances, so it is not refused" (fun _ ->
+              let generic =
+                  { holding
+                        (TUnion("Pt", [ TInt ]))
+                        { baseIdl with
+                            Unions = [ union749 "Pt" [ "T" ] ] } with
+                      Kinds =
+                          baseIdl.Kinds
+                          @ [ kind749 "Holder" [ f "x" (TUnion("Pt", [ TInt ])) Optional ]
+                              kind749 "Pt" [] ] }
+
+              expectEmits "a generic union beside a kind of its name" (Gen.jsonSchema generic)
+              |> ignore)
+
+          testCase "F#: a type named as the module's own Node, NodeKind or a kind's spec" (fun _ ->
+              for name in [ "Node"; "NodeKind"; "NoteSpec" ] do
+                  let idl =
+                      holding
+                          (TRecord(name, []))
+                          { baseIdl with
+                              Records = [ record749 name [] ] }
+
+                  let refusal = CodegenError.describe (expectRefusal name (emitAll idl))
+                  Expect.stringContains refusal (sprintf "a vocabulary type named '%s' in the F# module" name) "named"
+                  Expect.stringContains refusal "rename the type" "with the TypeScript sentence"
+                  Expect.isError (Gen.fsharpTypes idl) "the types alone declare it twice too")
+
+          testCase
+              "F#: a type named as a type the module references, at its arity, is refused; at another it emits"
+              (fun _ ->
+                  for name, arity in Fuaran.Core.Idl.Emit.FSharpTypes.referencedTypes do
+                      let pars = List.init arity (sprintf "P%d")
+                      let at = TUnion(name, pars |> List.map (fun _ -> TInt))
+
+                      let idl =
+                          holding
+                              at
+                              { baseIdl with
+                                  Unions = [ union749 name pars ] }
+
+                      let refusal = CodegenError.describe (expectRefusal name (emitAll idl))
+
+                      Expect.stringContains
+                          refusal
+                          (sprintf
+                              "a vocabulary type named '%s' in the F# module beside the type '%s' the module references"
+                              name
+                              name)
+                          "named"
+
+                      expectEmits (name + ", the types alone") (Gen.fsharpTypes idl) |> ignore
+
+                  let result1 =
+                      holding
+                          (TUnion("Result", [ TInt ]))
+                          { baseIdl with
+                              Unions = [ union749 "Result" [ "T" ] ] }
+
+                  expectEmits "Result<'T>" (emitAll result1) |> ignore)
+
+          testCase "the referenced types are every type a generated module names from its opened namespaces" (fun _ ->
+              let modules =
+                  [ expectEmits
+                        "the reference vocabulary"
+                        (Gen.fsharpModuleWith
+                            ReferenceIdl.support.Support
+                            "Ref"
+                            ReferenceIdl.refIdl
+                            (ReferenceIdl.refIdl.Kinds |> List.map _.Tag))
+                    expectEmits "the broad vocabulary" (Gen.fsharpModule "Broad" broadIdl [ "Note"; "Broad" ]) ]
+
+              let named = modules |> List.map namedTypes |> Set.unionMany
+              let reserved = Set.ofList Fuaran.Core.Idl.Emit.FSharpTypes.referencedTypes
+              Expect.contains named ("JVal", 0) "the scan finds the types the module names"
+              Expect.contains named ("Result", 2) "FSharp.Core's among them"
+              Expect.equal (Set.difference named reserved) Set.empty "every type the module names is reserved") ]

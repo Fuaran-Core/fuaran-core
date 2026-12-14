@@ -149,6 +149,64 @@ module internal FSharpTypes =
         + "[<RequireQualifiedAccess>]\n"
         + sprintf "type %s =\n%s" e.Name cases
 
+    /// Phase 749 (D309) — the types the generated MODULE names from its opened namespaces (Core's and
+    /// FSharp.Core's), each at the number of type arguments it is written with. F# tells two types
+    /// apart by name and arity, so a vocabulary type of one of these, at that arity, would shadow it
+    /// and the module would not compile; at another arity (`Result<'T>`) it compiles, and is not
+    /// refused. The one list: a test scans a generated module for the types it names and holds them here.
+    let referencedTypes: (string * int) list =
+        [ "JVal", 0
+          "DecodeError", 0
+          "DecodeCode", 0
+          "PathSegment", 0
+          "Defect", 1
+          "NodeWitness", 2
+          "Result", 2
+          "Map", 2
+          "Set", 1 ]
+
+    /// Phase 749 (D309) — the first type the F# backend would declare twice, or declare over one it
+    /// references: the vocabulary's types beside `own`, each `(name, arity, what)` (the backend's own
+    /// declarations, and the types it references). Refused by name, as the TypeScript declarations are.
+    let declaredTwice (decl: Decl) (own: (string * int * string) list) : Result<unit, CodegenError> =
+        let arity (name: string) (ps: string list) =
+            ps.Length + (if decl.Msg.Contains name then 1 else 0)
+
+        let vocabulary =
+            (decl.Enums |> List.map (fun e -> e.Name, 0))
+            @ (decl.Unions |> List.map (fun u -> u.Name, arity u.Name u.Params))
+            @ (decl.Records |> List.map (fun r -> r.Name, arity r.Name r.Params))
+            |> List.map (fun (n, a) -> n, a, sprintf "a vocabulary type named '%s'" n)
+
+        (own @ vocabulary)
+        |> List.map (fun (n, a, what) -> sprintf "%s`%d" n a, what)
+        |> Decl.filedTwice
+        |> function
+            | Some(_, first, second) ->
+                Error(
+                    CodegenError.UnsupportedConstruct(
+                        sprintf "%s in the F# module beside %s" second first,
+                        "the module declares or names a type of that name and arity",
+                        "rename the type"
+                    )
+                )
+            | None -> Ok()
+
+    /// Phase 749 — the types [[typeGroup]] declares beside the vocabulary's: a spec per kind, and
+    /// `NodeKind` and `Node` when there is a kind.
+    let ownTypes (decl: Decl) : (string * int * string) list =
+        let arity (name: string) = if decl.Msg.Contains name then 1 else 0
+
+        if List.isEmpty decl.Kinds then
+            []
+        else
+            [ "Node", arity "Node", "the module's own type 'Node'"
+              "NodeKind", arity "NodeKind", "the module's own type 'NodeKind'" ]
+            @ (decl.Kinds
+               |> List.map (fun k ->
+                   let n = k.Tag + "Spec"
+                   n, arity n, sprintf "the spec '%s' of the kind '%s'" n k.Tag))
+
     /// Phase 293 — THE ONE TYPE EMITTER. Value-unions, non-discriminated records, per-kind specs,
     /// `NodeKind` and `Node` as one `type … and …` recursion group, with each member's support doc,
     /// authored annotations, wire-equality members and (for a projected kind) the projection's
@@ -324,12 +382,53 @@ module internal FSharpTypes =
         // `RequireQualifiedAccess` the unions carry, and a boolean cannot say that.
         // `[]` and `[ "[<RequireQualifiedAccess>]" ]` reproduce the two shapes the
         // flag had, so every unannotated vocabulary's emission is byte-identical.
+        // Phase 749 — a vocabulary with no kind has no node: `NodeKind` would be a union with no
+        // case (FS0547), so the node layer is left out, and a slot that would hold a node is refused
+        // by the resolution before this point.
+        let nodeLayer =
+            if List.isEmpty kinds then
+                []
+            else
+                [ Ok nodeKindBody; nodeBody ]
+
+        let rec namesNode (t: IdlType) =
+            match t with
+            | TNode
+            | TKind -> true
+            | TList i
+            | TMap i
+            | TSet i -> namesNode i
+            | TKeyedMap(k, v) -> namesNode k || namesNode v
+            | TTuple ts
+            | TRecord(_, ts)
+            | TUnion(_, ts) -> List.exists namesNode ts
+            | _ -> false
+
+        let nodeless =
+            match
+                (unions |> List.collect (fun u -> u.Cases |> List.collect _.Fields))
+                @ (records |> List.collect _.Fields)
+                |> List.tryFind (fun f -> List.isEmpty kinds && namesNode f.Type)
+            with
+            | Some f ->
+                Error(
+                    CodegenError.UnsupportedConstruct(
+                        sprintf "the member '%s', a node or node kind, in a vocabulary that declares no kind" f.Name,
+                        "with no kind there is no node type to hold",
+                        "declare a kind, or hold no node"
+                    )
+                )
+            | None -> Ok()
+
         let membersR =
-            (unions |> List.map unionBody)
-            @ (records |> List.map recordBody)
-            @ (kinds |> List.map specBody)
-            @ [ Ok nodeKindBody; nodeBody ]
-            |> sequenceR
+            nodeless
+            |> Result.bind (fun () -> declaredTwice decl (ownTypes decl))
+            |> Result.bind (fun () ->
+                (unions |> List.map unionBody)
+                @ (records |> List.map recordBody)
+                @ (kinds |> List.map specBody)
+                @ nodeLayer
+                |> sequenceR)
 
         let render i (comment: string option, attrs: string list, body: string) =
             let commentPrefix =
