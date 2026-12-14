@@ -1498,6 +1498,67 @@ let private plantDefault (idl: Idl) (index: int) (d: IdlValue) : Idl =
         Records = records
         NodeFields = nodeFields }
 
+/// The declaration that holds the field at `index`, counted in [[allFields]]'s order.
+type private Owner =
+    | OwnerKind of tag: string
+    | OwnerCase of union: string * tag: string
+    | OwnerRecord of name: string
+    | OwnerOther
+
+let private ownerAt (idl: Idl) (index: int) : Owner =
+    [ for k in idl.Kinds do
+          for _ in k.Fields -> OwnerKind k.Tag
+      for o in idl.Ops do
+          for _ in o.Fields -> OwnerOther
+      for u in idl.Unions do
+          for c in u.Cases do
+              for _ in c.Fields -> OwnerCase(u.Name, c.Tag)
+      for r in idl.Records do
+          for _ in r.Fields -> OwnerRecord r.Name
+      for _ in idl.NodeFields -> OwnerOther ]
+    |> List.tryItem index
+    |> Option.defaultValue OwnerOther
+
+/// Whether `v`, a value at `t`, holds a value of `owner` itself (the same union case, the same record or a
+/// node of the same kind) that carries the member `name`, directly or through a holder. A default of that
+/// shape is a defect of the declaration check, which this property does not draw: `Declare.errors` tests
+/// the carried member against its default by encoding the default, which carries the member again, and the
+/// check overflows the stack instead of answering.
+let rec private holdsOwnDeclaringType (idl: Idl) (owner: Owner) (name: string) (t: IdlType) (v: IdlValue) : bool =
+    let carries (members: (string * IdlValue) list) =
+        members |> List.exists (fun (n, _) -> n = name)
+
+    let within (fields: IdlField list) (members: (string * IdlValue) list) =
+        members
+        |> List.exists (fun (memberName, m) ->
+            fields
+            |> List.tryFind (fun f -> f.Name = memberName)
+            |> Option.exists (fun f -> holdsOwnDeclaringType idl owner name f.Type m))
+
+    match t, v with
+    | TUnion(n, _), VUnion(tag, members) ->
+        (owner = OwnerCase(n, tag) && carries members)
+        || (idl.Unions
+            |> List.tryFind (fun u -> u.Name = n)
+            |> Option.bind (fun u -> u.Cases |> List.tryFind (fun c -> c.Tag = tag))
+            |> Option.exists (fun c -> within c.Fields members))
+    | TRecord(n, _), VRecord members ->
+        (owner = OwnerRecord n && carries members)
+        || (idl.Records
+            |> List.tryFind (fun r -> r.Name = n)
+            |> Option.exists (fun r -> within r.Fields members))
+    | TNode, VNode(_, kind, members) ->
+        (owner = OwnerKind kind && carries members)
+        || (idl.Kinds
+            |> List.tryFind (fun k -> k.Tag = kind)
+            |> Option.exists (fun k -> within k.Fields members))
+    | (TList inner | TSet inner), VList items -> items |> List.exists (holdsOwnDeclaringType idl owner name inner)
+    | TTuple components, VList items when List.length components = List.length items ->
+        List.zip components items
+        |> List.exists (fun (t, v) -> holdsOwnDeclaringType idl owner name t v)
+    | TMap inner, VMap entries -> entries |> List.exists (snd >> holdsOwnDeclaringType idl owner name inner)
+    | _ -> false
+
 [<Tests>]
 let declaredDefaultProperty =
     testList
@@ -1511,7 +1572,7 @@ let declaredDefaultProperty =
               let mutable refused = 0
               let mutable unionPayloadsRendered = 0
               let mutable checkRefused = 0
-              let mutable selfCarrying = 0
+              let mutable selfHoldingSkipped = 0
 
               // **This property admitted ONE named divergence when Phase 125 first ran it, and
               // admits none now.** A default whose case is a DECLARED TRANSPARENT union case was
@@ -1538,20 +1599,13 @@ let declaredDefaultProperty =
                   let planted = plantDefault idl fi value
                   let tags = probeTags planted
 
-                  // A default holding a value that carries the defaulted member itself is not drawn: the
-                  // declaration check reads a member at its default by encoding the default, which
-                  // carries the member again, and it does not end.
-                  let rec carries (v: IdlValue) =
-                      match v with
-                      | VRecord members
-                      | VUnion(_, members) -> members |> List.exists (fun (n, m) -> n = field.Name || carries m)
-                      | VList items -> List.exists carries items
-                      | _ -> false
+                  let selfHolding =
+                      holdsOwnDeclaringType planted (ownerAt planted fi) field.Name field.Type value
 
                   // Phase 877 — a default the declaration check refuses reaches neither backend: the
                   // agreement is over the vocabularies it admits.
                   let verdicts =
-                      if carries value then
+                      if selfHolding then
                           None
                       else
                           match Declare.check planted with
@@ -1572,7 +1626,7 @@ let declaredDefaultProperty =
                           value
 
                   match verdicts with
-                  | None when carries value -> selfCarrying <- selfCarrying + 1
+                  | None when selfHolding -> selfHoldingSkipped <- selfHoldingSkipped + 1
                   | None -> checkRefused <- checkRefused + 1
                   | Some(Ok _, Ok _) ->
                       rendered <- rendered + 1
@@ -1616,6 +1670,22 @@ let declaredDefaultProperty =
               // first). The counts are asserted, and the payload-carrying union count
               // separately, because THAT is the shape this phase's ask was about and the
               // one that would silently stop being drawn if the generator narrowed.
+              // The drawn defaults the check cannot answer for are counted, never silent: the inputs the
+              // property ran stay above a floor, and the skipped share below a bound.
+              let ran = 400 - selfHoldingSkipped
+
+              printfn
+                  "Phase 125 property: %d of 400 drawn defaults ran; %d skipped as holding their own declaring type"
+                  ran
+                  selfHoldingSkipped
+
+              Expect.isGreaterThan ran 380 "the property ran on more than 380 of its 400 drawn defaults"
+
+              Expect.isLessThan
+                  (float selfHoldingSkipped / 400.0)
+                  0.05
+                  "under 5% of the drawn defaults hold their own declaring type"
+
               Expect.isGreaterThan rendered 20 "the sample barely rendered any default, so agreement is near-vacuous"
               Expect.isGreaterThan checkRefused 20 "the sample drew defaults the declaration check refuses"
 
