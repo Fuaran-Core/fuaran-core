@@ -131,7 +131,12 @@ module internal FSharpDerive =
 
     /// The keyed walk: per-declaration node listers and rebuilders, the node-level
     /// `keyedChildren` / `withKeyedChildren`, the generated full walk, and the `KeyedWitness`.
-    let keyedDecl (ctx: Decl) : Result<string, CodegenError> =
+    let rec keyedDecl (ctx: Decl) : Result<string, CodegenError> =
+        // Phase 749 (D309) — the witness is a Core type a vocabulary type must not shadow.
+        FSharpTypes.declaredTwice ctx [ "KeyedWitness", 2, "the type 'KeyedWitness' the derived module references" ]
+        |> Result.bind (fun () -> keyedBody ctx)
+
+    and private keyedBody (ctx: Decl) : Result<string, CodegenError> =
         let hs = ctx.NodeHolders
         let node = nodeT ctx
         let collectField (f: IdlField) e = Derive.positionsOf lister hs f e

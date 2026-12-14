@@ -658,6 +658,22 @@ let private namedTypes (text: string) : Set<string * int> =
     |> Seq.filter universe.Contains
     |> Set.ofSeq
 
+/// Phase 749 — the `<Name>` of every encoder a generated module defines as `enc<Name>` for no type it
+/// declares: the encoders its templates define, which a vocabulary type's encoder would shadow.
+let private helperEncoders (text: string) : Set<string> =
+    let rx (pattern: string) =
+        System.Text.RegularExpressions.Regex.Matches(text, pattern)
+        |> Seq.map (fun m -> m.Groups[1].Value)
+        |> Set.ofSeq
+
+    let declared =
+        rx @"(?m)^\s*(?:type|and)(?: private)?(?: \[<[^>]*>\])* ([A-Z][A-Za-z0-9_]*)"
+
+    let encoders =
+        rx @"(?m)^\s*(?:let|and)(?: rec)?(?: inline)?(?: private)? enc([A-Z][A-Za-z0-9_]*)\b"
+
+    Set.difference encoders declared
+
 /// A vocabulary reaching every helper the module can take: the wider scalars, the containers, a
 /// generic union with an omitted default, a record, a node list, arbitrary JSON.
 let private broadIdl: Idl =
@@ -814,4 +830,85 @@ let filedTwiceTests =
               let reserved = Set.ofList Fuaran.Core.Idl.Emit.FSharpTypes.referencedTypes
               Expect.contains named ("JVal", 0) "the scan finds the types the module names"
               Expect.contains named ("Result", 2) "FSharp.Core's among them"
-              Expect.equal (Set.difference named reserved) Set.empty "every type the module names is reserved") ]
+              Expect.equal (Set.difference named reserved) Set.empty "every type the module names is reserved"
+
+              // The derived module names the keyed positions' witness besides.
+              let derived = expectEmits "the derived vocabulary" (DeriveIdl.generate ())
+
+              Expect.equal
+                  (Set.difference
+                      (namedTypes derived)
+                      (Set.union reserved (Set.ofList Fuaran.Core.Idl.Emit.FSharpTypes.derivedReferencedTypes)))
+                  Set.empty
+                  "every type the derived module names is reserved"
+
+              // And the functions: an encoder the templates define is named for a type the module would
+              // name a vocabulary type's encoder after.
+              let helpers = (derived :: modules) |> List.map helperEncoders |> Set.unionMany
+              Expect.contains helpers "Set" "the scan finds the template's encoders"
+
+              Expect.equal
+                  (Set.difference
+                      helpers
+                      (Fuaran.Core.Idl.Emit.FSharpTypes.helperCodecNames |> List.map fst |> Set.ofList))
+                  Set.empty
+                  "every encoder the templates define is reserved")
+
+          testCase
+              "F#: a type named as an encoder the wider-data helpers define is refused where they are emitted"
+              (fun _ ->
+                  for name, onlyWider in Fuaran.Core.Idl.Emit.FSharpTypes.helperCodecNames do
+                      for pars in [ []; [ "A"; "B" ] ] do
+                          let at = TUnion(name, pars |> List.map (fun _ -> TInt))
+
+                          let wider =
+                              { baseIdl with
+                                  Kinds =
+                                      baseIdl.Kinds
+                                      @ [ kind749 "Holder" [ f "x" at Optional; f "s" (TSet TInt) Optional ] ]
+                                  Unions = [ union749 name pars ] }
+
+                          let refusal = CodegenError.describe (expectRefusal name (emitAll wider))
+
+                          Expect.stringContains
+                              refusal
+                              (sprintf
+                                  "a vocabulary type named '%s' in the F# module beside the function 'enc%s' the module's %s define"
+                                  name
+                                  name
+                                  (if onlyWider then "wider-data helpers" else "helpers"))
+                              "named"
+
+                  let plain =
+                      holding
+                          (TUnion("Set", []))
+                          { baseIdl with
+                              Unions = [ union749 "Set" [] ] }
+
+                  expectEmits "a type named Set where no wider helper is emitted" (emitAll plain)
+                  |> ignore)
+
+          testCase "F#: a type named as the keyed positions' witness is refused by the derived module alone" (fun _ ->
+              let idl =
+                  { DeriveIdl.deriveIdl with
+                      Kinds =
+                          DeriveIdl.deriveIdl.Kinds
+                          @ [ kind749 "Holder" [ f "x" (TUnion("KeyedWitness", [ TInt; TInt ])) Optional ] ]
+                      Unions = DeriveIdl.deriveIdl.Unions @ [ union749 "KeyedWitness" [ "A"; "B" ] ] }
+
+              let tags = idl.Kinds |> List.map _.Tag
+
+              let refusal =
+                  CodegenError.describe (
+                      expectRefusal
+                          "KeyedWitness"
+                          (Gen.fsharpModuleDerived GenSupport.Empty DeriveIdl.derivations "M" idl tags)
+                  )
+
+              Expect.stringContains
+                  refusal
+                  "a vocabulary type named 'KeyedWitness' in the F# module beside the type 'KeyedWitness' the derived module references"
+                  "named"
+
+              expectEmits "the module without the derivation" (Gen.fsharpModule "M" idl tags)
+              |> ignore) ]

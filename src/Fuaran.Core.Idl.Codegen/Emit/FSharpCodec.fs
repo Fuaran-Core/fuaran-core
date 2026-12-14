@@ -503,6 +503,7 @@ module internal FSharpCodec =
                             [])
                      @ (FSharpTypes.referencedTypes
                         |> List.map (fun (n, a) -> n, a, sprintf "the type '%s' the module references" n))))
+            |> Result.bind (fun () -> FSharpTypes.codecNamedTwice decl (Decl.reachesWider idl))
             |> Result.bind (fun () -> hostedCaseDerivations decl requests)
             |> Result.bind (fun () -> FSharpWitness.witnessDecl publicAccess decl.Projections msg kinds)
             |> Result.bind (fun w ->

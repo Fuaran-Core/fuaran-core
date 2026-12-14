@@ -165,32 +165,66 @@ module internal FSharpTypes =
           "Map", 2
           "Set", 1 ]
 
+    /// Phase 749 (D309) — the types only the DERIVED module names (its keyed positions' witness), held
+    /// as [[referencedTypes]] is; the module without that derivation names none of them.
+    let derivedReferencedTypes: (string * int) list = [ "KeyedWitness", 2 ]
+
+    /// Phase 749 (D309) — the encoders the module's helpers define under the name it gives a vocabulary
+    /// type's encoder (`enc<Name>`), by `<Name>`, each with whether only the wider-data helpers define
+    /// it (`encFloat` is in every module): a vocabulary type of one of these names would shadow it, or
+    /// define it twice, at any arity, wherever it is emitted.
+    let helperCodecNames: (string * bool) list =
+        [ "Float", false
+          "Bytes", true
+          "Int64", true
+          "KeyedMap", true
+          "Ordered", true
+          "Set", true ]
+
+    let private vocabularyTypes (decl: Decl) : (string * int) list =
+        let arity (name: string) (ps: string list) =
+            ps.Length + (if decl.Msg.Contains name then 1 else 0)
+
+        (decl.Enums |> List.map (fun e -> e.Name, 0))
+        @ (decl.Unions |> List.map (fun u -> u.Name, arity u.Name u.Params))
+        @ (decl.Records |> List.map (fun r -> r.Name, arity r.Name r.Params))
+
+    let private refusedTwice (why: string) (filed: (string * string) list) : Result<unit, CodegenError> =
+        match Decl.filedTwice filed with
+        | Some(_, first, second) ->
+            Error(
+                CodegenError.UnsupportedConstruct(
+                    sprintf "%s in the F# module beside %s" second first,
+                    why,
+                    "rename the type"
+                )
+            )
+        | None -> Ok()
+
     /// Phase 749 (D309) — the first type the F# backend would declare twice, or declare over one it
     /// references: the vocabulary's types beside `own`, each `(name, arity, what)` (the backend's own
     /// declarations, and the types it references). Refused by name, as the TypeScript declarations are.
     let declaredTwice (decl: Decl) (own: (string * int * string) list) : Result<unit, CodegenError> =
-        let arity (name: string) (ps: string list) =
-            ps.Length + (if decl.Msg.Contains name then 1 else 0)
-
-        let vocabulary =
-            (decl.Enums |> List.map (fun e -> e.Name, 0))
-            @ (decl.Unions |> List.map (fun u -> u.Name, arity u.Name u.Params))
-            @ (decl.Records |> List.map (fun r -> r.Name, arity r.Name r.Params))
-            |> List.map (fun (n, a) -> n, a, sprintf "a vocabulary type named '%s'" n)
-
-        (own @ vocabulary)
+        own
+        @ (vocabularyTypes decl
+           |> List.map (fun (n, a) -> n, a, sprintf "a vocabulary type named '%s'" n))
         |> List.map (fun (n, a, what) -> sprintf "%s`%d" n a, what)
-        |> Decl.filedTwice
-        |> function
-            | Some(_, first, second) ->
-                Error(
-                    CodegenError.UnsupportedConstruct(
-                        sprintf "%s in the F# module beside %s" second first,
-                        "the module declares or names a type of that name and arity",
-                        "rename the type"
-                    )
-                )
-            | None -> Ok()
+        |> refusedTwice "the module declares or names a type of that name and arity"
+
+    /// Phase 749 (D309) — a vocabulary type whose encoder would take the name of a function the
+    /// module's helpers define ([[helperCodecNames]]; the wider-data ones where `wider`): refused by name.
+    let codecNamedTwice (decl: Decl) (wider: bool) : Result<unit, CodegenError> =
+        (helperCodecNames
+         |> List.filter (fun (_, onlyWider) -> wider || not onlyWider)
+         |> List.map (fun (n, onlyWider) ->
+             n,
+             sprintf
+                 "the function 'enc%s' the module's %s define"
+                 n
+                 (if onlyWider then "wider-data helpers" else "helpers")))
+        @ (vocabularyTypes decl
+           |> List.map (fun (n, _) -> n, sprintf "a vocabulary type named '%s'" n))
+        |> refusedTwice "the module names a type's encoder after the type, and one of that name is defined"
 
     /// Phase 749 — the types [[typeGroup]] declares beside the vocabulary's: a spec per kind, and
     /// `NodeKind` and `Node` when there is a kind.
