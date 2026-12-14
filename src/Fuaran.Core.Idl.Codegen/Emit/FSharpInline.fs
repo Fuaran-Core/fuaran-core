@@ -88,11 +88,10 @@ module internal FSharpInline =
            |> String.concat "; ")
         + " ]"
 
-    /// A keyed case's constructor over its members' binders.
-    let private keyedCtor (u: IdlUnion) (c: IdlUnionCase) : string =
-        match c.Fields with
-        | [] -> sprintf "%s.%s" u.Name c.Tag
-        | fs -> sprintf "%s.%s(%s)" u.Name c.Tag (fs |> List.map (fun f -> ident f.Name) |> String.concat ", ")
+    /// A keyed case's constructor over its members' binders: [[FSharpDecode.caseCtorOf]], at the
+    /// union's decoder type arguments (a presence-keyed union declares no parameter; `'Msg` is `obj`).
+    let private keyedCtor (msg: Set<string>) (u: IdlUnion) (c: IdlUnionCase) : string =
+        caseCtorOf (objParams msg u.Name []) u c
 
     /// The synthesised members of a keyed case as `(binder, read)` pairs: each checked by `dSynth`, at
     /// its declared type's decoder and encoder.
@@ -230,7 +229,7 @@ module internal FSharpInline =
                         sprintf
                             "    | Some %d ->\n%s"
                             i
-                            (bindChain "        " (binders @ synth) (sprintf "Ok(Some(%s))" (keyedCtor u c)) 0)
+                            (bindChain "        " (binders @ synth) (sprintf "Ok(Some(%s))" (keyedCtor msg u c)) 0)
                     ))
         |> sequenceR
         |> Result.map (fun arms ->
@@ -286,7 +285,7 @@ module internal FSharpInline =
                             "    | Some %d ->\n%s%s"
                             i
                             (holderBinding "        " (u.Name + "." + c.Tag) members)
-                            (collectAll "        " binders (sprintf "Ok(Some(%s))" (keyedCtor u c)))
+                            (collectAll "        " binders (sprintf "Ok(Some(%s))" (keyedCtor msg u c)))
                     ))
         |> sequenceR
         |> Result.map (fun arms ->

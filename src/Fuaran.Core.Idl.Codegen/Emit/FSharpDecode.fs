@@ -226,6 +226,21 @@ module internal FSharpDecode =
             (SourceLit.fsString (oneOf e.WireCases))
             (SourceLit.fsString ("' of enum '" + e.Name + "'"))
 
+    /// Phase 749 — a union case built in an expression, qualified with the union's type arguments
+    /// (`tyArgs`, the decoder's: declared parameters generic, `'Msg` pinned to `obj`) whatever the
+    /// union's name. `Choice.Pick(v)` for a generic union named as an FSharp.Core type of another
+    /// arity (`Choice`, `Result`, `Map`) is FS1124; `Choice<'T>.Pick(v)` names one type. A union
+    /// that takes no argument is written `Name.Case`, as it always was. `args` is the case's
+    /// payload (`""` for none, else the parenthesised members or a bound payload).
+    let caseCtor (tyArgs: string) (u: IdlUnion) (tag: string) (args: string) : string =
+        sprintf "%s%s.%s%s" u.Name tyArgs tag args
+
+    /// [[caseCtor]] over a case's own members, bound by their names.
+    let caseCtorOf (tyArgs: string) (u: IdlUnion) (c: IdlUnionCase) : string =
+        match c.Fields with
+        | [] -> caseCtor tyArgs u c.Tag ""
+        | fs -> caseCtor tyArgs u c.Tag ("(" + (fs |> List.map (fun f -> ident f.Name) |> String.concat ", ") + ")")
+
     /// A union decoder. Generic unions take one `decX` codec per type parameter,
     /// with the explicit type-parameter list [[unionEncoder]] needs for the same
     /// polymorphic-recursion reason (`Binding.Format.source` recurses at `float`).
@@ -243,10 +258,7 @@ module internal FSharpDecode =
         let declArgs = explicitParams u.Params
         let tyArgs = objParams msg u.Name u.Params
 
-        let ctor (c: IdlUnionCase) =
-            match c.Fields with
-            | [] -> sprintf "%s.%s" u.Name c.Tag
-            | fs -> sprintf "%s.%s(%s)" u.Name c.Tag (fs |> List.map (fun f -> ident f.Name) |> String.concat ", ")
+        let ctor (c: IdlUnionCase) = caseCtorOf tyArgs u c
 
         let arm (c: IdlUnionCase) (members: (IdlField * string) list) =
             // fuaran#945 — a declared refine replaces the plain `Ok(Case(…))` final with a
@@ -275,13 +287,11 @@ module internal FSharpDecode =
                     let pattern, payload = payloadBinders h
 
                     sprintf
-                        "        | %s ->\n            %s |> Result.map (fun %s -> %s.%s%s)"
+                        "        | %s ->\n            %s |> Result.map (fun %s -> %s)"
                         wire
                         (hostedRead h "j")
                         (if pattern = "" then "()" else payload)
-                        u.Name
-                        c.Tag
-                        (if pattern = "" then "" else payload)
+                        (caseCtor tyArgs u c.Tag (if pattern = "" then "" else payload))
                 | None when List.isEmpty c.Fields -> sprintf "        | %s -> Ok %s" wire (ctor c)
                 | None ->
                     sprintf
@@ -537,10 +547,7 @@ module internal FSharpDecode =
         // The refined case's twin below takes the same bindings.
         let decBindings = decBindings u.Params
 
-        let ctor (c: IdlUnionCase) =
-            match c.Fields with
-            | [] -> sprintf "%s.%s" u.Name c.Tag
-            | fs -> sprintf "%s.%s(%s)" u.Name c.Tag (fs |> List.map (fun f -> ident f.Name) |> String.concat ", ")
+        let ctor (c: IdlUnionCase) = caseCtorOf tyArgs u c
 
         let arm (c: IdlUnionCase) (members: (IdlField * string) list) =
             let wire = SourceLit.fsString (u.WireTagOf c.Tag)
@@ -551,13 +558,11 @@ module internal FSharpDecode =
                 let pattern, payload = payloadBinders h
 
                 sprintf
-                    "        | %s ->\n            cOne (%s) |> Result.map (fun %s -> %s.%s%s)"
+                    "        | %s ->\n            cOne (%s) |> Result.map (fun %s -> %s)"
                     wire
                     (hostedRead h "j")
                     (if pattern = "" then "()" else payload)
-                    u.Name
-                    c.Tag
-                    (if pattern = "" then "" else payload)
+                    (caseCtor tyArgs u c.Tag (if pattern = "" then "" else payload))
             | None when List.isEmpty c.Fields -> sprintf "        | %s -> Ok %s" wire (ctor c)
             | None ->
                 let binders = members |> List.map (fun (f, e) -> ident f.Name, e)
