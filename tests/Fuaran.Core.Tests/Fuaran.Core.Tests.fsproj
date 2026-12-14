@@ -593,6 +593,8 @@
          fingerprint, a slot tree's spelling and the registries' keyed journals, each pinned to the bytes
          of the commit it starts from. Appended (append-only). -->
     <Compile Include="HashedPathEncodingTests.fs" />
+    <!-- Phase 877 - every generator entry takes a checked vocabulary. Appended (append-only). -->
+    <Compile Include="IdlCheckedVocabularyTests.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
   <ItemGroup>
