@@ -430,7 +430,8 @@ match asks nothing of the value.
   the case's members then stand at their own types and are required as declared, and its synthesised members are
   required at their declared value (`const`).
 - No unexplained key leaves the slot empty, which is admitted only at a slot that is not `Required`. Two are refused.
-- The members are no longer stated on the holding object at the first declaring case's type.
+- The holding object still lists each member in place, required where every case writes it, but no longer types it at the
+  first declaring case's type: its type there is the picked case's.
 - A test holds the schema to the interpreter over every combination of each member absent, at its type and at
   another type, at a required and an optional slot, with and without a synthesised member: 0 disagreements of 108
   each, where the emitter before this entry disagreed on 10 to 16.
