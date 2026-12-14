@@ -392,6 +392,229 @@ let private encoderArm (tag: string) (model: string) : string =
 
     lines[head + 1]
 
+// ---------------------------------------------------------------------------
+// Phase 878 (DECISIONS.md D303.2) — a presence condition the declaration check admits reads a sibling
+// that every constructor of its holder holds as a member of its own, so the model states its
+// refinement over that member. The draw plants one condition a vocabulary, over each kind of sibling
+// a holder can declare and from each place a member can stand, and asks the check; each vocabulary it
+// admits is modelled and its constructors read.
+// ---------------------------------------------------------------------------
+
+/// What a drawn condition reads: the sibling the holder declares under the name it names, or, for the
+/// last three, where the conditioned member stands.
+type private ConditionShape =
+    | OverOptional
+    | OverDefaulted
+    | OverRequired
+    | OverInlineRecord
+    | OverKeyedUnion
+    | OverHostOnly
+    | OverConditional
+    | OverUndeclared
+    | OverItself
+    | OverInlineRecordMember
+    | OverKeyedCaseMember
+    | WithinInlineRecord
+    | WithinKeyedCase
+    | HoldingInlineRecord
+
+let private conditionShapes =
+    [ OverOptional
+      OverDefaulted
+      OverRequired
+      OverInlineRecord
+      OverKeyedUnion
+      OverHostOnly
+      OverConditional
+      OverUndeclared
+      OverItself
+      OverInlineRecordMember
+      OverKeyedCaseMember
+      WithinInlineRecord
+      WithinKeyedCase
+      HoldingInlineRecord ]
+
+/// The shapes whose condition the check admits: over a plain, unconditional, wire-visible sibling.
+let private admissibleShapes = set [ OverOptional; OverDefaulted; OverRequired ]
+
+let private plainField (name: string) (t: IdlType) (opt: Optionality) : IdlField =
+    { Name = name
+      Type = t
+      Opt = opt
+      Aliases = []
+      Keyed = false
+      Presence = None
+      Annotations = Annotations.Empty }
+
+/// One draw's conditioned member `m` and the holder's other fields: the sibling the shape names, and
+/// each other kind of sibling at even odds. The condition's form, the sibling's type and the
+/// optionality of `m` and of the keyed union are drawn too.
+let private drawHolder (shape: ConditionShape) (r: ConfRng.T) =
+    let pick (n: int) (r: ConfRng.T) = ConfRng.intBelow n r
+    let isBool, r = pick 2 r
+    let form, r = pick 3 r
+    let mOpt, r = pick 3 r
+    let keyedOpt, r = pick 2 r
+    let mask, r = pick 128 r
+
+    let t, equal, deflt =
+        if isBool = 0 then
+            TBool, VBool true, VBool false
+        else
+            TStr, VStr "v", VStr "z"
+
+    let sibling, needs =
+        match shape with
+        | OverOptional -> "opt", [ "opt" ]
+        | OverDefaulted -> "def", [ "def" ]
+        | OverRequired -> "req", [ "req" ]
+        | OverInlineRecord -> "inl", [ "inl" ]
+        | OverKeyedUnion -> "ku", [ "ku" ]
+        | OverHostOnly -> "host", [ "host" ]
+        | OverConditional -> "cond", [ "cond"; "opt" ]
+        | OverUndeclared -> "nosuch", []
+        | OverItself -> "m", []
+        | OverInlineRecordMember
+        | WithinInlineRecord -> "x", [ "inl" ]
+        | OverKeyedCaseMember
+        | WithinKeyedCase -> "ka", [ "ku" ]
+        | HoldingInlineRecord -> "opt", [ "opt" ]
+
+    let condition =
+        match form with
+        | 0 -> WhenPresent sibling
+        | 1 -> WhenAbsent sibling
+        | _ -> WhenEquals(sibling, equal)
+
+    let m =
+        { plainField "m" TStr ([ Optional; OmitDefault(VStr "w"); Required ][mOpt]) with
+            Presence = Some condition }
+
+    let host =
+        { FSharp = "obj -> unit"
+          TypeScript = "() => void"
+          Placeholder = "ignore" }
+
+    let decoys =
+        [ "opt", plainField "opt" t Optional
+          "def", plainField "def" t (OmitDefault deflt)
+          "req", plainField "req" t Required
+          "inl", plainField "inl" (TRecord("Inl", [])) Required
+          "ku", plainField "ku" (TUnion("Ku", [])) (if keyedOpt = 0 then Optional else Required)
+          "host", plainField "host" (TFn host) HostOnly
+          "cond",
+          { plainField "cond" t Optional with
+              Presence = Some(WhenPresent "opt") } ]
+
+    // The conditional decoy reads `opt`, so it brings `opt` with it: no draw is refused for a decoy.
+    let chosen =
+        decoys
+        |> List.indexed
+        |> List.filter (fun (i, (name, _)) -> List.contains name needs || (mask >>> i) &&& 1 = 1)
+        |> List.map (snd >> fst)
+
+    let chosen =
+        if List.contains "cond" chosen then
+            "opt" :: chosen
+        else
+            chosen
+
+    let decoys =
+        decoys
+        |> List.filter (fun (name, _) -> List.contains name chosen)
+        |> List.map snd
+
+    (m, decoys), r
+
+/// One drawn vocabulary: its shape, the holder (0 a kind, 1 a record a kind holds, 2 a tagged case a
+/// kind holds) and the vocabulary, whose one kind is `K`.
+let private drawCondition (r: ConfRng.T) : (ConditionShape * int * Idl) * ConfRng.T =
+    let shapeAt, r = ConfRng.intBelow conditionShapes.Length r
+    let shape = conditionShapes[shapeAt]
+    let owner, r = ConfRng.intBelow 3 r
+    let (m, decoys), r = drawHolder shape r
+    let at, r = ConfRng.intBelow (decoys.Length + 1) r
+
+    let declares (name: string) =
+        decoys |> List.exists (fun f -> f.Name = name)
+
+    let within (s: ConditionShape) = if shape = s then [ m ] else []
+
+    let holder =
+        match shape with
+        | WithinInlineRecord
+        | WithinKeyedCase -> decoys
+        | HoldingInlineRecord ->
+            List.insertAt
+                at
+                { m with
+                    Type = TRecord("Held", [])
+                    Opt = Required }
+                decoys
+        | _ -> List.insertAt at m decoys
+
+    let record (name: string) (inlined: bool) (fields: IdlField list) : IdlRecord =
+        { Name = name
+          Params = []
+          Fields = fields
+          Annotations = Annotations.Empty
+          Inline = inlined }
+
+    let case (tag: string) (fields: IdlField list) : IdlUnionCase =
+        { Tag = tag
+          Fields = fields
+          Annotations = Annotations.Empty
+          Hosted = None }
+
+    let union (name: string) (cases: IdlUnionCase list) (discrimination: UnionDiscrimination) : IdlUnion =
+        { Name = name
+          Params = []
+          Cases = cases
+          Annotations = Annotations.Empty
+          TagRule = UnionTagRule.CaseName
+          Discrimination = discrimination }
+
+    let keyed =
+        UnionDiscrimination.ByPresence
+            [ { Case = "A"
+                Key = "ka"
+                Synthesised = [] }
+              { Case = "B"
+                Key = "kb"
+                Synthesised = [] } ]
+
+    let kindFields =
+        match owner with
+        | 0 -> holder
+        | 1 -> [ plainField "h" (TRecord("Holder", [])) Required ]
+        | _ -> [ plainField "t" (TUnion("T", [])) Required ]
+
+    let idl =
+        { tinyIdl TStr Required with
+            Kinds =
+                [ { Tag = "K"
+                    Category = "c"
+                    Fields = kindFields
+                    Annotations = Annotations.Empty } ]
+            Records =
+                [ if declares "inl" then
+                      record "Inl" true (plainField "x" TStr Required :: within WithinInlineRecord)
+                  if shape = HoldingInlineRecord then
+                      record "Held" true [ plainField "y" TStr Required ]
+                  if owner = 1 then
+                      record "Holder" false holder ]
+            Unions =
+                [ if declares "ku" then
+                      union
+                          "Ku"
+                          [ case "A" (plainField "ka" TStr Required :: within WithinKeyedCase)
+                            case "B" [ plainField "kb" TStr Required ] ]
+                          keyed
+                  if owner = 2 then
+                      union "T" [ case "C" holder; case "D" [] ] UnionDiscrimination.Tagged ] }
+
+    (shape, owner, idl), r
+
 [<Tests>]
 let idlFStarTargetTests =
     testList
@@ -1151,6 +1374,68 @@ let idlFStarTargetTests =
                   (Emit.FStarModel.absentValue "w" "m" (Some(Some "d")))
                   (Ok "d")
                   "one omitted at a default is at it"
+
+          // Phase 878 (DECISIONS.md D303.2) — see [[drawCondition]]. Each draw is counted by shape before the
+          // check (drawn), behind it (admitted), and by what the model answers (modelled, or refused).
+          testCase "a presence condition the check admits reads a sibling every constructor holds as its own"
+          <| fun _ ->
+              let draws = 840
+              let index (s: ConditionShape) = List.findIndex ((=) s) conditionShapes
+
+              let drawn, admitted, modelled =
+                  Array.zeroCreate 14, Array.zeroCreate 14, Array.zeroCreate 14
+
+              let modelledBy = Array.zeroCreate 3
+              let mutable rng = ConfRng.ofSeed 878
+
+              for _ in 1..draws do
+                  let (shape, owner, idl), next = drawCondition rng
+                  rng <- next
+                  drawn[index shape] <- drawn[index shape] + 1
+
+                  match Declare.check idl with
+                  | Error _ -> ()
+                  | Ok vocabulary ->
+                      admitted[index shape] <- admitted[index shape] + 1
+
+                      match Emit.FStarModel.model vocabulary.Idl [ "K" ] with
+                      | Error e ->
+                          let said = CodegenError.describe e
+                          Expect.isFalse (said.Contains "presence condition") (sprintf "%A: %s" shape said)
+                      | Ok model ->
+                          modelled[index shape] <- modelled[index shape] + 1
+                          modelledBy[owner] <- modelledBy[owner] + 1
+
+                          let constructors =
+                              model.Kinds
+                              @ (model.Records |> Map.toList |> List.collect snd)
+                              @ (model.Cases |> Map.toList |> List.collect snd)
+
+                          let conditioned =
+                              [ for label, ms in constructors do
+                                    for m in ms do
+                                        match Emit.FStarModel.conditionSibling m with
+                                        | Some s -> label, ms, s
+                                        | None -> () ]
+
+                          Expect.isNonEmpty conditioned (sprintf "%A: the drawn condition is modelled" shape)
+
+                          for label, ms, s in conditioned do
+                              Expect.isTrue
+                                  (ms |> List.exists (fun o -> o.Name = s && o.Held.IsNone))
+                                  (sprintf "%A: constructor %s holds '%s' as a member of its own" shape label s)
+
+              for s in conditionShapes do
+                  let i = index s
+                  Expect.isGreaterThanOrEqual drawn[i] 30 (sprintf "%A is drawn" s)
+
+                  if admissibleShapes.Contains s then
+                      Expect.isGreaterThan modelled[i] 0 (sprintf "%A is admitted and modelled" s)
+                  else
+                      Expect.equal admitted[i] 0 (sprintf "the check refuses every condition %A" s)
+
+              for owner in 0..2 do
+                  Expect.isGreaterThan modelledBy[owner] 0 (sprintf "a holder of kind %d is modelled" owner)
 
           // ---- the generation diff ------------------------------------------
 

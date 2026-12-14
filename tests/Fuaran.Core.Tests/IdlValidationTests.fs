@@ -390,6 +390,62 @@ let declareErrorsTests =
                       (sprintf "%s: an error names '%s' — got %A" name fragment errs)
           }
 
+          // Phase 878 (DECISIONS.md D303.2) — a condition over a sibling the F* model holds as no member of the
+          // holder's own. The model's refusal of it goes; the check's refusal of each shape it guarded is pinned
+          // here. A field holding an inline record is Required, so a presence test over one is refused twice.
+          test "a presence condition over a host-only sibling or one holding an inline declaration is refused" {
+              let host =
+                  { FSharp = "obj -> unit"
+                    TypeScript = "() => void"
+                    Placeholder = "ignore" }
+
+              let over (sibling: IdlField) =
+                  kind
+                      "Bad"
+                      [ sibling
+                        { f "m" TStr Optional with
+                            Presence = Some(WhenPresent sibling.Name) } ]
+
+              let inlined =
+                  { Name = "Box"
+                    Params = []
+                    Fields = [ f "w" TStr Required ]
+                    Annotations = Annotations.Empty
+                    Inline = true }
+
+              let keyed =
+                  { TagRule = Fuaran.Core.Idl.UnionTagRule.CaseName
+                    Name = "Pick"
+                    Params = []
+                    Cases = [ case "A" [ f "ka" TStr Required ]; case "B" [ f "kb" TStr Required ] ]
+                    Annotations = Annotations.Empty
+                    Discrimination =
+                      UnionDiscrimination.ByPresence
+                          [ { Case = "A"
+                              Key = "ka"
+                              Synthesised = [] }
+                            { Case = "B"
+                              Key = "kb"
+                              Synthesised = [] } ] }
+
+              for what, idl, expected in
+                  [ "host-only",
+                    small |> withKinds [ over (f "cb" (TFn host) HostOnly) ],
+                    [ "kind 'Bad', field 'm': the presence condition names 'cb', which is never on the wire" ]
+                    "inline record",
+                    { small with
+                        Records = small.Records @ [ inlined ] }
+                    |> withKinds [ over (f "box" (TRecord("Box", [])) Required) ],
+                    [ "kind 'Bad', field 'm': the presence condition names 'box', which holds no member of its own"
+                      "kind 'Bad', field 'm': a presence test needs an Optional sibling, and 'box' is never absent" ]
+                    "keyed union",
+                    { small with
+                        Unions = small.Unions @ [ keyed ] }
+                    |> withKinds [ over (f "pick" (TUnion("Pick", [])) Optional) ],
+                    [ "kind 'Bad', field 'm': the presence condition names 'pick', which holds no member of its own" ] ] do
+                  Expect.equal (Declare.errors idl |> List.map _.Detail) expected what
+          }
+
           test "Phase 348 — a field named prototype is admitted: a plain object inherits no such member" {
               // The other half of the inherited-name rule (DECISIONS.md D114): `prototype` measured
               // clean through the generated TypeScript host on every path, so it is not refused.
