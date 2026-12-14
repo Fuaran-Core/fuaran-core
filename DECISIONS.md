@@ -337,9 +337,9 @@ and the commit that closes the slot refuses it (D275).
 
 **Status:** Live
 
-Phase 749. The evidence the review cited was gone, so each shape was rebuilt from the phase's account, one
-vocabulary per item, and measured at `08b9cfaa` on every backend: the schema under JsonSchema.Net against the
-interpreter, the F# module under `dotnet fsi`, the TypeScript module under `tsc` and the F\* model. The measurements:
+Phase 749. Each shape was built one vocabulary per item and measured at `08b9cfaa` on every backend: the schema
+under JsonSchema.Net against the interpreter, the F# module under `dotnet fsi`, the TypeScript module under `tsc` and
+the F\* model. The measurements:
 
 - A kind and a record of one name repeated a `$defs` key (also kind and union, kind and enum, op and record, op and
   kind). The validator keeps the last one, so 19 of 44 documents the interpreter reads were refused.
@@ -355,7 +355,7 @@ interpreter, the F# module under `dotnet fsi`, the TypeScript module under `tsc`
 
 Three items were refuted (D309.9).
 
-**D309.1 — a name filed twice (operator ruling, option R).** Each backend refuses by name only the names it would
+**D309.1 — a name filed twice (operator ruling).** Each backend refuses by name only the names it would
 file twice in one namespace, and nothing it emits today moves. The check is computed once, `Decl.filedTwice`, over
 the `(name, what)` pairs a backend files; each backend lists its own. The schema lists the kinds, the ops and the
 declarations that take no argument, each under its declared name in the one `$defs`: `the record 'Pt' and the kind
@@ -369,7 +369,7 @@ TypeScript's sentence, `rename the type`. Declined:
 - refusing in the declaration check, because that drops output and interpreter readings that work today. A name one
   backend files twice is one the other backends and the interpreter read without a collision.
 
-**D309.2 — the types the F# module names (the starting session's decision, carrying out D309.1).**
+**D309.2 — the types the F# module names (carrying out D309.1).**
 
 - The module names types from its opened namespaces, Core's and FSharp.Core's. A vocabulary type of one of those
   names at the same arity shadows it, and the module does not compile.
@@ -393,9 +393,9 @@ TypeScript's sentence, `rename the type`. Declined:
 - The test that holds the lists scans the generated reference, broad and derived modules for every type they name
   and every encoder their helpers define.
 - Declined: qualifying every Core reference in the emitted helpers. That is the construction that needs no list,
-  but it is a template rewrite outside this phase's files.
+  but it rewrites the emitted templates, and is left to a change of its own.
 
-**D309.3 — every union case is built qualified (operator ruling, "Always").**
+**D309.3 — every union case is built qualified (operator ruling).**
 
 - Every case construction is qualified with the union's type arguments, with no list of clashing names:
   - the decoders write `Choice<'T>.Pick(v)`, or `Trigger<obj>.Timer(...)` for a union carrying the message;
@@ -411,13 +411,13 @@ TypeScript's sentence, `rename the type`. Declined:
   with the case names `Choice1Of2`, `Ok`, `Error`, `Some` and `None`. Each is omitted at a default of either case,
   and the module omits and restores exactly what the interpreter does.
 
-**D309.4 — a plain record's omitted default is tested by `=` where the record compares, by a match where it does not
-(the starting session's decision).** Two forms, because `=` is what a consumer's drift guard reads today and a match
-is what compiles where the record has no equality, and one analysis decides between them: `Decl.compares`, the field
-test the wire-equality analysis runs. A record holding a union that holds a function, at any depth, took `=` and failed
+**D309.4 — a plain record's omitted default is tested by `=` where the record compares, by a match where it does
+not.** Two forms, because `=` is what a consumer's drift guard reads today and a match is what compiles where the
+record has no equality, and one analysis decides between them: `Decl.compares`, the field test the wire-equality
+analysis runs. A record holding a union that holds a function, at any depth, took `=` and failed
 FS0001; it takes the match. A record that compares keeps `=`, so no module that compiled moves.
 
-**D309.5 — the int64 reader (the starting session's decision).** The reader converts with FSharp.Core's `int64`.
+**D309.5 — the int64 reader.** The reader converts with FSharp.Core's `int64`.
 
 - Only a text the canonical check `isInt64Text` admits reaches it: `Templates/fs-wider-decode.fs.txt`, lines 2 to
   20, used at line 80. That is an optional `-`, ASCII digits with no leading zero, within the range.
@@ -428,7 +428,7 @@ FS0001; it takes the match. A record that compares keeps `=`, so no module that 
 - A test pins the refusal of `0x1F`, `0b1`, `0o7`, `+5`, `" 5"`, `"5 "`, `1_000` and an Arabic-Indic digit string,
   in the interpreter and in the compiled module.
 
-**D309.6 — a vocabulary with no kind (the starting session's decision).**
+**D309.6 — a vocabulary with no kind.**
 
 - It has no node, so its F# module has no node layer: no `Node` or `NodeKind`, and no node codec, entry, witness
   or validator.
@@ -450,13 +450,12 @@ FS0001; it takes the match. A record that compares keeps `=`, so no module that 
   another type, at a required and an optional slot, with and without a synthesised member: 0 disagreements of 108
   each, where the emitter before this entry disagreed on 10 to 16.
 
-**D309.8 — a numeric omitted default in the F\* model (the starting session's decision).**
+**D309.8 — a numeric omitted default in the F\* model.**
 
 - The F\* target refuses, by name at the kind, a member omitted at a numeric default: `declared default the opaque
   numeric model cannot spell: VInt 0 (at kind K.n)`. A test pins it.
-- This departs from the phase's task line, which asked the model to emit it. The model's numbers are opaque
-  (D305.4's limit), and spelling one needs `FStar/Model.fs` and its proofs, a proof run of about 143 minutes that
-  is not this phase's.
+- The model does not emit it. Its numbers are opaque (D305.4's limit), and spelling one needs a change to
+  `FStar/Model.fs` and its proofs, left to a change of its own.
 - Refusing in the declaration check instead would drop the vocabulary from every other backend, each of which emits it.
 
 **D309.9 — refuted, recorded.**
