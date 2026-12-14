@@ -385,7 +385,8 @@ TypeScript's sentence, `rename the type`. Declined:
 - The same holds for the module's functions. A vocabulary type's encoder is named `enc<Name>`, and the module's helpers
   define `encFloat` in every module and `encBytes`, `encInt64`, `encKeyedMap`, `encOrdered` and `encSet` with the
   wider-data helpers. A type of one of those names shadowed the helper or defined it twice (FS0001, FS0037) at any
-  arity, so it is refused by name wherever that helper is emitted (`FSharpTypes.helperCodecNames`). A type named
+  arity, so it is refused by name wherever that helper is emitted (`FSharpTypes.helperCodecNames`), in the module
+  and in the codec-only module. A type named
   `Set` in a module with no wider-data helper emits.
 - The derived module names `KeyedWitness<_,_>` besides (`FSharpTypes.derivedReferencedTypes`), so it refuses a
   vocabulary type of that name and arity; the module without the derivation does not.
