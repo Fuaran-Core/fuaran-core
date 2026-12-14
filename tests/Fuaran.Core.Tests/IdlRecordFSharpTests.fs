@@ -912,3 +912,95 @@ let compiledModuleTests =
                       [ """ok {"id":"n","kind":{"$type":"K","n":"31"}}"""
                         """ok {"id":"n","kind":{"$type":"K","n":"-5"}}""" ]
                       "only the canonical decimal texts are read") ]
+
+// Phase 749 — unions named as FSharp.Core types, with case names FSharp.Core uses too: each with a
+// value-carrying case and a nullary one, each a member omitted at a default of either case.
+let private clashing: (string * string * string) list =
+    [ "Choice", "Choice1Of2", "Choice2Of2"
+      "Result", "Ok", "Error"
+      "Option", "Some", "None"
+      "Map", "Some", "Error" ]
+
+let private clashVocabulary (generic: bool) : Idl =
+    let payload = if generic then TVar "T" else TInt
+
+    let at name =
+        TUnion(name, (if generic then [ TInt ] else []))
+
+    { vocabulary
+          [ kind
+                "K"
+                (clashing
+                 |> List.collect (fun (name, held, bare) ->
+                     let low = name.ToLowerInvariant()
+
+                     [ f (low + "1") (at name) (OmitDefault(VUnion(held, [ "v", VInt 1 ])))
+                       f (low + "2") (at name) (OmitDefault(VUnion(bare, []))) ])) ] with
+        Unions =
+            clashing
+            |> List.map (fun (name, held, bare) ->
+                union name (if generic then [ "T" ] else []) [ held, [ f "v" payload Required ]; bare, [] ]) }
+
+/// The kind's members at `held(first)` and `held(second)` (the defaults are held(1) and the bare case).
+let private clashNode (generic: bool) (first: int) (second: int option) : string * IdlValue =
+    let arg = if generic then "<int>" else ""
+
+    let members =
+        clashing
+        |> List.map (fun (name, held, bare) ->
+            let low = name.ToLowerInvariant()
+
+            let two =
+                match second with
+                | Some n -> sprintf "%s%s.%s(%d)" name arg held n, VUnion(held, [ "v", VInt n ])
+                | None -> sprintf "%s%s.%s" name arg bare, VUnion(bare, [])
+
+            (sprintf "%s1 = %s%s.%s(%d)" name name arg held first, (low + "1", VUnion(held, [ "v", VInt first ]))),
+            (sprintf "%s2 = %s" name (fst two), (low + "2", snd two)))
+
+    let source =
+        members |> List.collect (fun (a, b) -> [ fst a; fst b ]) |> String.concat "; "
+
+    let value = members |> List.collect (fun (a, b) -> [ snd a; snd b ])
+    sprintf "printfn \"%%s\" (encodeNode { Id = \"n\"; Kind = NodeKind.K { %s } })" source, VNode("n", "K", value)
+
+[<Tests>]
+let clashingNameTests =
+    testList
+        "Phase 749 — a union named as an FSharp.Core type, generic or not, compiles in both spellings of its default"
+        [ for generic in [ true; false ] ->
+              testCase (if generic then "generic unions" else "non-generic unions") (fun _ ->
+                  let idl = clashVocabulary generic
+
+                  let cases =
+                      [ clashNode generic 1 None // every member at its default
+                        clashNode generic 2 (Some 3) ] // none at its default
+
+                  // Each document read back through the compiled decoder restores every default.
+                  let roundTrip =
+                      sprintf
+                          "match decodeNode %s with\n| Ok n -> printfn \"%%s\" (encodeNode n)\n| Error e -> printfn \"refused %%s\" (DecodeError.render e)"
+                          (SourceLit.fsString """{"id":"n","kind":{"$type":"K"}}""")
+
+                  let lines =
+                      compiled
+                          (if generic then "clash-generic" else "clash-plain")
+                          idl
+                          (String.concat "\n" ((cases |> List.map fst) @ [ roundTrip ]))
+
+                  let interpreter =
+                      cases
+                      |> List.map (fun (_, v) ->
+                          match Encode.encode idl v with
+                          | Ok w -> w
+                          | Error m -> failtestf "interpreter: %s" m)
+
+                  Expect.equal
+                      lines
+                      (interpreter @ [ """{"id":"n","kind":{"$type":"K"}}""" ])
+                      "the omit test matches exactly the default, and the decoder restores it"
+
+                  Expect.equal
+                      (List.head interpreter)
+                      """{"id":"n","kind":{"$type":"K"}}"""
+                      "every member at its default is left out") ]

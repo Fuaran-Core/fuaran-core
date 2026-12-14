@@ -92,7 +92,13 @@ module internal FSharpDefaults =
     /// case (`Slot.Fixed(0.0)`, `Binding.Static(Some 0)`) and a record, nested to any depth; since
     /// Phase 656 the wider data universe's literals (`5L`, `"1.5"`, `[| 1uy |]`, `(5L, "a")`,
     /// `Set.empty`).
-    let fsLiteralPrinter: LiteralPrinter =
+    ///
+    /// Phase 749 — `caseOf` spells a union case's head. A literal in an EXPRESSION qualifies it with one
+    /// wildcard per type argument (`Choice<_>.Pick(1)`): unqualified, a generic union named as an
+    /// FSharp.Core type of another arity (`Choice`, `Result`, `Map`) is FS1124. A PATTERN cannot be
+    /// qualified at all (F#'s grammar: FS0010), and needs not be, since a pattern resolves the case
+    /// against the matched type; so the pattern spelling is the unqualified one.
+    let private fsLiteralPrinterWith (caseOf: IdlUnion -> string -> string) : LiteralPrinter =
         { Str = fun _ s -> SourceLit.fsString s
           Int = fun _ i -> string i
           Float = fun _ f -> fsFloatLit f
@@ -109,8 +115,8 @@ module internal FSharpDefaults =
           Union =
             fun _ u c members ->
                 match members with
-                | [] -> u.Name + "." + c.Tag
-                | ps -> sprintf "%s.%s(%s)" u.Name c.Tag (ps |> List.map snd |> String.concat ", ")
+                | [] -> caseOf u c.Tag
+                | ps -> sprintf "%s(%s)" (caseOf u c.Tag) (ps |> List.map snd |> String.concat ", ")
           // Phase 656 — the wider data universe in the host types this backend binds (D251): an
           // `int64` (`-9223372036854775808L` is a legal literal), a `byte[]` (an array literal is a
           // legal pattern too), a tuple, and the empty `Set` and `Map`.
@@ -131,7 +137,7 @@ module internal FSharpDefaults =
           Path = fun _ _ -> ""
           Item = fun _ _ -> "" }
 
-    /// The F# source form of a declared default value, printed by [[fsLiteralPrinter]].
+    /// The F# source form of a declared default value, printed by [[fsLiteralPrinterWith]].
     ///
     /// **The admissible set is decided by a constraint that is easy to miss: the string is used in
     /// both an EXPRESSION and a PATTERN position.** The generated encoder tests a union default by
@@ -150,8 +156,23 @@ module internal FSharpDefaults =
     /// resolve (Phase 292), and the union's declared transparent case (the 2026-09-13 ruling) are
     /// refused there. `Error` ⇒ the module REFUSES rather than emitting an artefact that
     /// contradicts its own declaration — see [[CodegenError.UnsupportedDefault]].
+    ///
+    /// Phase 749 — this is the EXPRESSION spelling, every union case qualified with its type arguments
+    /// as wildcards; [[fsDefaultPattern]] is the pattern spelling, and only the encoder's omit test reads it.
     let fsDefaultLit (idl: Idl) (t: IdlType) (v: IdlValue) : Result<string, CodegenError> =
-        LiteralTraversal.print fsLiteralPrinter idl "" t v
+        let msg = Decl.msgCarrying idl
+
+        let wildcards (u: IdlUnion) =
+            match u.Params.Length + (if msg.Contains u.Name then 1 else 0) with
+            | 0 -> ""
+            | n -> "<" + String.concat ", " (List.replicate n "_") + ">"
+
+        LiteralTraversal.print (fsLiteralPrinterWith (fun u tag -> u.Name + wildcards u + "." + tag)) idl "" t v
+
+    /// Phase 749 — the PATTERN spelling of [[fsDefaultLit]]: the same literal with every union case
+    /// unqualified, as a pattern must be.
+    let fsDefaultPattern (idl: Idl) (t: IdlType) (v: IdlValue) : Result<string, CodegenError> =
+        LiteralTraversal.print (fsLiteralPrinterWith (fun u tag -> u.Name + "." + tag)) idl "" t v
 
     // -----------------------------------------------------------------------
     // fuaran#317 increment 7 — the IDL-declared-defaults leg. Emit a smart

@@ -328,10 +328,12 @@ let private encFloat (f: float) : JVal =
           Absent = "None"
           // The omit-at-default test, from the ONE declared-default literal the decoder restores
           // ([[fsDefaultLit]]), so the two halves cannot drift apart under a widening like
-          // Phase 124's.
+          // Phase 124's. Phase 749 — in its PATTERN spelling ([[fsDefaultPattern]]), the one reader of
+          // it: a pattern cannot qualify a case with its type arguments, as the decoder's restore does.
+          // The `=` arm's literal holds no union case, so there the two spellings are one text.
           OmitAt =
             fun src t d ->
-                fsDefaultLit idl t d
+                fsDefaultPattern idl t d
                 |> Result.map (fun dexpr present ->
                     match t with
                     // A UNION default is tested by pattern-match, not `=`. fuaran#691: typing a
