@@ -123,6 +123,13 @@ a contract reaches, because `DiffInstances.roots` and `reached` both walk contra
 
 **Ruled: A.**
 
+**Not built: the rows stay judged as written (DECISIONS.md D311).** Before the build changed anything it measured
+the pair. It moves no document, and it does move the capability a contract projects: a structured argument or result
+is a `Document` space named by its written type, so the restated method projects another space, and three seams that
+compare spaces across revisions refuse it. A contract method's argument and result types are therefore compared as
+written, a move of either stays breaking, and the change list's surface does not move. Judging them at the
+instantiation waits on the projection giving an argument and a result the space of the type at the instantiation.
+
 ## What the ruling implies
 
 Four builds, each a phase of its own:
@@ -130,6 +137,6 @@ Four builds, each a phase of its own:
 1. The checked vocabulary type, taken by every entry (breaking), before or with Phase 802's cut.
 2. The deletion of `admitted`, behind its unreachability test.
 3. The F\* target's refusal of a holder form past the certified bound.
-4. The contract rows through the instantiation judge.
+4. The contract rows through the instantiation judge. Not built: they stay judged as written (D311).
 
 A caller of any entry adopts the first at its next raise of the pin.
