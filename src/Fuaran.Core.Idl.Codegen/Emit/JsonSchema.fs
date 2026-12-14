@@ -230,15 +230,39 @@ module internal JsonSchema =
     /// output must not fail on a key it has not learned yet.
     ///
     /// Phase 474 — an INLINE record's members are the holding object's own properties, laid out
-    /// where its field is declared (required as declared). Phase 749 — a presence-keyed union's
-    /// members are not stated here: which members may stand, at which type, depends on the case the
-    /// reading picks, so they are stated per case by [[keyedConstraints]].
+    /// where its field is declared (required as declared). A presence-keyed union's members are listed
+    /// in place too, each required where every case writes it; Phase 749 — with no type of their own:
+    /// which may stand, at which type, depends on the case the reading picks ([[keyedConstraints]]).
     let rec wireMembers (idl: Idl) (fields: IdlField list) : (string * JVal * bool) list =
         [ for f in wireFields fields do
               match Decl.inlineSlot idl f.Type with
               | Some(InlineSlot.Record r) -> yield! wireMembers idl r.Fields
-              | Some(InlineSlot.Keyed _) -> ()
+              | Some(InlineSlot.Keyed(u, keyed)) ->
+                  let written (c: IdlUnionCase) =
+                      (c.Fields |> List.filter (fun g -> g.Opt = Required) |> List.map _.Name)
+                      @ (keyed
+                         |> List.tryFind (fun k -> k.Case = c.Tag)
+                         |> Option.map (fun k -> k.Synthesised |> List.map fst)
+                         |> Option.defaultValue [])
+
+                  for name in Decl.keyedRoster u do
+                      let declared =
+                          u.Cases
+                          |> List.pick (fun c -> c.Fields |> List.tryFind (fun g -> g.Name = name))
+
+                      let always =
+                          f.Opt = Required
+                          && u.Cases |> List.forall (fun c -> List.contains name (written c))
+
+                      yield name, propertyDoc declared (JObj []), always
               | None -> yield f.Name, propertyDoc f (schemaOf f.Type), f.Opt = Required ]
+
+    /// A member a presence-keyed case synthesises: its declared type and the interpreter's encoding of
+    /// its declared value (D129: the calls across the assembly boundary, kept out of an inlinable body).
+    [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+    let private synthesisedAt (idl: Idl) (u: IdlUnion) (name: string) (v: IdlValue) =
+        WireForm.synthesisedField u name
+        |> Option.map (fun g -> g.Type, Encode.valueJson idl g.Type v)
 
     /// Phase 749 — per presence-keyed slot of an object (an inline record's included), the reading the
     /// interpreter makes ([[WireForm.pickKeyed]]): a case's key is EXPLAINED when another present case
@@ -270,11 +294,11 @@ module internal JsonSchema =
                       let synthesised =
                           k.Synthesised
                           |> List.choose (fun (name, v) ->
-                              WireForm.synthesisedField u name
-                              |> Option.map (fun g ->
-                                  match Encode.valueJson idl g.Type v with
-                                  | Ok j -> name, JObj [ "allOf", JArr [ schemaOf g.Type; JObj [ "const", j ] ] ]
-                                  | Error _ -> name, schemaOf g.Type))
+                              synthesisedAt idl u name v
+                              |> Option.map (fun (t, encoded) ->
+                                  match encoded with
+                                  | Ok j -> name, JObj [ "allOf", JArr [ schemaOf t; JObj [ "const", j ] ] ]
+                                  | Error _ -> name, schemaOf t))
 
                       let body =
                           JObj
