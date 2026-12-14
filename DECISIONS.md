@@ -382,6 +382,15 @@ TypeScript's sentence, `rename the type`. Declined:
   compile when a vocabulary type takes them, and are not listed.
 - A test scans a generated module for every type identifier it names from those namespaces (from the reference and
   a broad vocabulary) and holds the list to it, so a helper naming a new type fails that test until it is listed.
+- The same holds for the module's functions. A vocabulary type's encoder is named `enc<Name>`, and the module's helpers
+  define `encFloat` in every module and `encBytes`, `encInt64`, `encKeyedMap`, `encOrdered` and `encSet` with the
+  wider-data helpers. A type of one of those names shadowed the helper or defined it twice (FS0001, FS0037) at any
+  arity, so it is refused by name wherever that helper is emitted (`FSharpTypes.helperCodecNames`). A type named
+  `Set` in a module with no wider-data helper emits.
+- The derived module names `KeyedWitness<_,_>` besides (`FSharpTypes.derivedReferencedTypes`), so it refuses a
+  vocabulary type of that name and arity; the module without the derivation does not.
+- The test that holds the lists scans the generated reference, broad and derived modules for every type they name
+  and every encoder their helpers define.
 - Declined: qualifying every Core reference in the emitted helpers. That is the construction that needs no list,
   but it is a template rewrite outside this phase's files.
 
@@ -390,7 +399,9 @@ TypeScript's sentence, `rename the type`. Declined:
 - Every case construction is qualified with the union's type arguments, with no list of clashing names:
   - the decoders write `Choice<'T>.Pick(v)`, or `Trigger<obj>.Timer(...)` for a union carrying the message;
   - a declared default's literal, wherever it is an expression, writes `Slot<_>.Fixed(0.0)`: the decoder's
-    restore, the smart constructor, the derived default records and the canonical-form law.
+    restore, the smart constructor, the derived default records and the canonical-form law;
+  - the scaffold value (`Gen.fsharpValue`) spells a case the same way, through the one spelling
+    `FSharpDefaults.fsCaseExpr`, where it had a copy of its own.
 - The one exception is F#'s grammar. A pattern cannot qualify a case with type arguments (FS0010), so the encoder's
   omit-at-default match reads the literal unqualified (`FSharpDefaults.fsDefaultPattern`), its only reader. A
   pattern resolves the case against the matched type, so it compiles where the expression would not.
