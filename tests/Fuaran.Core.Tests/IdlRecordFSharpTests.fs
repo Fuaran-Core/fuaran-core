@@ -1005,6 +1005,29 @@ let clashingNameTests =
                       """{"id":"n","kind":{"$type":"K"}}"""
                       "every member at its default is left out") ]
 
+// Phase 749 — the scaffold's value printer spells a case as the default literal does, qualified.
+[<Tests>]
+let scaffoldValueTests =
+    testList
+        "Phase 749 — the scaffold value of a union named as an FSharp.Core type compiles"
+        [ for generic in [ true; false ] ->
+              testCase (if generic then "generic" else "not generic") (fun _ ->
+                  let idl = clashVocabulary generic
+                  let at = TUnion("Choice", (if generic then [ TInt ] else []))
+
+                  let value =
+                      match Gen.fsharpValue idl at (VUnion("Choice1Of2", [ "v", VInt 4 ])) with
+                      | Ok v -> v
+                      | Error e -> failtestf "refused: %A" e
+
+                  let lines =
+                      compiled
+                          (if generic then "scaffold-generic" else "scaffold-plain")
+                          idl
+                          (sprintf "let __v = %s\nprintfn \"%%A\" __v" value)
+
+                  Expect.equal lines [ "Ok (Choice1Of2 4)" ] "the value compiles, and is the case it names") ]
+
 [<Tests>]
 let nodelessTests =
     testList

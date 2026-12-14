@@ -74,6 +74,8 @@ module internal Scaffold =
     /// expression over the generated types, each hosted slot's place a binder (`__h<i>`) and its
     /// `(decode, literal)` pair appended to `hosted` in emission order.
     let private valuePrinter (hosted: ResizeArray<string * string>) (idl: Idl) : ValuePrinter =
+        let msg = Decl.msgCarrying idl
+
         { Mismatch = valueMismatch
           // Phase 292 — a scalar is the DECLARED-DEFAULT literal ([[fsDefaultLit]]): one spelling
           // for a value in source, so the scaffold no longer writes a whole float as `2` (an int
@@ -172,11 +174,12 @@ module internal Scaffold =
                 members
                 |> List.map (fun (f, e) -> pascal f.Name + " = " + e)
                 |> recordLit r.Name
+          // Phase 749 — a case is spelled as every F# value printer spells it ([[fsCaseExpr]]).
           Union =
             fun u c members ->
                 match members with
-                | [] -> u.Name + "." + c.Tag
-                | ps -> sprintf "%s.%s(%s)" u.Name c.Tag (ps |> List.map snd |> String.concat ", ")
+                | [] -> fsCaseExpr msg u c.Tag
+                | ps -> sprintf "%s(%s)" (fsCaseExpr msg u c.Tag) (ps |> List.map snd |> String.concat ", ")
           // fuaran#698 — the envelope's assignments sit on the `Node` record itself (`Style =
           // Some …`), the kind's on the spec record.
           Node =

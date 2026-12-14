@@ -137,6 +137,14 @@ module internal FSharpDefaults =
           Path = fun _ _ -> ""
           Item = fun _ _ -> "" }
 
+    /// Phase 749 — a union case in EXPRESSION position, qualified with the union's type arguments as
+    /// wildcards (`Slot<_>.Fixed`), so a union named as an FSharp.Core type at another arity resolves;
+    /// `msg` is [[Decl.msgCarrying]]. The one spelling of a case every F# value printer writes.
+    let fsCaseExpr (msg: Set<string>) (u: IdlUnion) (tag: string) : string =
+        match u.Params.Length + (if msg.Contains u.Name then 1 else 0) with
+        | 0 -> u.Name + "." + tag
+        | n -> u.Name + "<" + String.concat ", " (List.replicate n "_") + ">." + tag
+
     /// The F# source form of a declared default value, printed by [[fsLiteralPrinterWith]].
     ///
     /// **The admissible set is decided by a constraint that is easy to miss: the string is used in
@@ -160,14 +168,7 @@ module internal FSharpDefaults =
     /// Phase 749 — this is the EXPRESSION spelling, every union case qualified with its type arguments
     /// as wildcards; [[fsDefaultPattern]] is the pattern spelling, and only the encoder's omit test reads it.
     let fsDefaultLit (idl: Idl) (t: IdlType) (v: IdlValue) : Result<string, CodegenError> =
-        let msg = Decl.msgCarrying idl
-
-        let wildcards (u: IdlUnion) =
-            match u.Params.Length + (if msg.Contains u.Name then 1 else 0) with
-            | 0 -> ""
-            | n -> "<" + String.concat ", " (List.replicate n "_") + ">"
-
-        LiteralTraversal.print (fsLiteralPrinterWith (fun u tag -> u.Name + wildcards u + "." + tag)) idl "" t v
+        LiteralTraversal.print (fsLiteralPrinterWith (fsCaseExpr (Decl.msgCarrying idl))) idl "" t v
 
     /// Phase 749 — the PATTERN spelling of [[fsDefaultLit]]: the same literal with every union case
     /// unqualified, as a pattern must be.
