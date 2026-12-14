@@ -1041,3 +1041,127 @@ let instanceNames =
                   Expect.isTrue (InstanceNames.admits schema (doc m good)) (good + " is admitted")
                   Expect.isError (Decode.decode idl (doc m bad)) "the interpreter refuses another type"
                   Expect.isFalse (InstanceNames.admits schema (doc m bad)) (bad + " is refused")) ]
+
+// ---------------------------------------------------------------------------
+// Phase 749 — a presence-keyed union's slot, stated per case: the schema accepts exactly the
+// documents the interpreter reads, over every combination of each member absent, at its type
+// and at another type, the slot required and optional, a case synthesising a member or not.
+// ---------------------------------------------------------------------------
+
+let private field749 (name: string) (t: IdlType) (opt: Optionality) : IdlField =
+    { Name = name
+      Type = t
+      Opt = opt
+      Aliases = []
+      Keyed = false
+      Presence = None
+      Annotations = Annotations.Empty }
+
+let private keyedVocabulary (slot: Optionality) (synthesised: bool) : Idl =
+    let case (tag: string) (fields: IdlField list) : IdlUnionCase =
+        { Tag = tag
+          Fields = fields
+          Annotations = Annotations.Empty
+          Hosted = None }
+
+    let u =
+        { Name = "Pk"
+          Params = []
+          Cases =
+            [ case "Num" [ field749 "num" TInt Required; field749 "mode" TInt Required ]
+              case "Word" [ field749 "word" TStr Required ] ]
+          Annotations = Annotations.Empty
+          TagRule = UnionTagRule.CaseName
+          Discrimination =
+            UnionDiscrimination.ByPresence
+                [ { Case = "Num"
+                    Key = "num"
+                    Synthesised = [] }
+                  { Case = "Word"
+                    Key = "word"
+                    Synthesised = if synthesised then [ "mode", VInt 3 ] else [] } ] }
+
+    { Kinds =
+        [ { Tag = "K"
+            Category = "probe"
+            Annotations = Annotations.Empty
+            Fields = [ field749 "p" (TUnion("Pk", [])) slot; field749 "q" TInt Optional ] } ]
+      Unions = [ u ]
+      Enums = []
+      Records = []
+      Defaults = []
+      NodeFields = []
+      Ops = []
+      Wire = WireShape.Default
+      Harden = HardenPolicy.Undeclared
+      Contracts = [] }
+
+/// Every document over the members: each absent, at its type, or at another type ("mode" also at
+/// the synthesised value).
+let private keyedDocuments: string list =
+    let choices =
+        [ "num", [ "1"; "\"x\"" ]
+          "word", [ "\"w\""; "2" ]
+          "mode", [ "3"; "4"; "\"m\"" ]
+          "q", [ "5"; "\"y\"" ] ]
+
+    let rec combos =
+        function
+        | [] -> [ [] ]
+        | (name, values) :: rest ->
+            let tails = combos rest
+
+            tails
+            @ [ for v in values do
+                    for t in tails -> (name, v) :: t ]
+
+    combos choices
+    |> List.map (fun members ->
+        members
+        |> List.map (fun (n, v) -> sprintf ",\"%s\":%s" n v)
+        |> String.concat ""
+        |> sprintf """{"id":"n","kind":{"$type":"K"%s}}""")
+
+[<Tests>]
+let presenceKeyedSlots =
+    testList
+        "Phase 749 — the schema states a presence-keyed slot as the interpreter reads it"
+        [ for slot, synthesised in [ Required, false; Optional, false; Required, true; Optional, true ] ->
+              testCase
+                  (sprintf
+                      "%A slot, %s"
+                      slot
+                      (if synthesised then
+                           "a case synthesising a member"
+                       else
+                           "no synthesised member"))
+                  (fun _ ->
+                      let idl = keyedVocabulary slot synthesised
+                      let schema = build (schemaOf idl)
+
+                      let disagreements =
+                          keyedDocuments
+                          |> List.filter (fun d -> (Decode.decode idl d |> Result.isOk) <> evaluate schema d)
+
+                      let read =
+                          keyedDocuments |> List.filter (fun d -> Decode.decode idl d |> Result.isOk)
+
+                      Expect.isNonEmpty read "the interpreter reads some documents"
+                      Expect.isLessThan read.Length keyedDocuments.Length "and refuses some"
+
+                      Expect.isEmpty
+                          (disagreements |> List.truncate 5)
+                          (sprintf
+                              "%d of %d documents read one way by the interpreter and the other by the schema"
+                              disagreements.Length
+                              keyedDocuments.Length)) ]
+
+[<Tests>]
+let nodelessSchema =
+    testCase "Phase 749 — a vocabulary with no kind has a schema that loads, and no document is a node" (fun _ ->
+        let idl =
+            { keyedVocabulary Optional false with
+                Kinds = [] }
+
+        let schema = build (schemaOf idl)
+        Expect.isFalse (evaluate schema """{"id":"n","kind":{"$type":"K"}}""") "no document is a node")

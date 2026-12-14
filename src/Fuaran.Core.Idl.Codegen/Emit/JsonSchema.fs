@@ -229,41 +229,94 @@ module internal JsonSchema =
     /// compatibility is the point: an older host validating a newer producer's
     /// output must not fail on a key it has not learned yet.
     ///
-    /// Phase 474 — an INLINE declaration's members are the holding object's own properties, laid
-    /// out where its field is declared: an inline record's wire members (required as declared), and
-    /// every member a presence-keyed union's cases write, in its roster order, each stated at the
-    /// type of the first case declaring it and REQUIRED only when every case writes it (a
-    /// `Required` union, its key or a synthesised member every other case carries). The schema
-    /// states which members may stand there; which case they spell is the decoder's reading.
+    /// Phase 474 — an INLINE record's members are the holding object's own properties, laid out
+    /// where its field is declared (required as declared). Phase 749 — a presence-keyed union's
+    /// members are not stated here: which members may stand, at which type, depends on the case the
+    /// reading picks, so they are stated per case by [[keyedConstraints]].
     let rec wireMembers (idl: Idl) (fields: IdlField list) : (string * JVal * bool) list =
         [ for f in wireFields fields do
               match Decl.inlineSlot idl f.Type with
               | Some(InlineSlot.Record r) -> yield! wireMembers idl r.Fields
-              | Some(InlineSlot.Keyed(u, keyed)) ->
-                  let written (c: IdlUnionCase) =
-                      (c.Fields |> List.filter (fun g -> g.Opt = Required) |> List.map _.Name)
-                      @ (keyed
-                         |> List.tryFind (fun k -> k.Case = c.Tag)
-                         |> Option.map (fun k -> k.Synthesised |> List.map fst)
-                         |> Option.defaultValue [])
-
-                  for name in Decl.keyedRoster u do
-                      let declared =
-                          u.Cases
-                          |> List.pick (fun c -> c.Fields |> List.tryFind (fun g -> g.Name = name))
-
-                      let always =
-                          f.Opt = Required
-                          && u.Cases |> List.forall (fun c -> List.contains name (written c))
-
-                      yield name, propertyDoc declared (schemaOf declared.Type), always
+              | Some(InlineSlot.Keyed _) -> ()
               | None -> yield f.Name, propertyDoc f (schemaOf f.Type), f.Opt = Required ]
+
+    /// Phase 749 — per presence-keyed slot of an object (an inline record's included), the reading the
+    /// interpreter makes ([[WireForm.pickKeyed]]): a case's key is EXPLAINED when another present case
+    /// synthesises it; exactly one present, unexplained key picks its case, whose members then stand at
+    /// their own types, and whose synthesised members must stand at the value they are declared with;
+    /// none leaves the slot empty (refused at a `Required` slot); two are refused.
+    let rec keyedConstraints (idl: Idl) (fields: IdlField list) : JVal list =
+        let has (key: string) = JObj [ "required", JArr [ JStr key ] ]
+        let lacks (key: string) = JObj [ "not", has key ]
+
+        [ for f in wireFields fields do
+              match Decl.inlineSlot idl f.Type with
+              | Some(InlineSlot.Record r) -> yield! keyedConstraints idl r.Fields
+              | Some(InlineSlot.Keyed(u, keyed)) ->
+                  let synthesises (o: KeyedCase) (key: string) =
+                      o.Synthesised |> List.exists (fun (n, _) -> n = key)
+
+                  // The key of `k` is absent, or explained by another case whose key is present.
+                  let absentOrExplained (k: KeyedCase) =
+                      match keyed |> List.filter (fun o -> o.Case <> k.Case && synthesises o k.Key) with
+                      | [] -> lacks k.Key
+                      | explainers ->
+                          JObj [ "anyOf", JArr(lacks k.Key :: (explainers |> List.map (fun o -> has o.Key))) ]
+
+                  let picked (k: KeyedCase) =
+                      let c = u.Cases |> List.find (fun c -> c.Tag = k.Case)
+                      let own = wireMembers idl c.Fields
+
+                      let synthesised =
+                          k.Synthesised
+                          |> List.choose (fun (name, v) ->
+                              WireForm.synthesisedField u name
+                              |> Option.map (fun g ->
+                                  match Encode.valueJson idl g.Type v with
+                                  | Ok j -> name, JObj [ "allOf", JArr [ schemaOf g.Type; JObj [ "const", j ] ] ]
+                                  | Error _ -> name, schemaOf g.Type))
+
+                      let body =
+                          JObj
+                              [ "required",
+                                JArr(
+                                    (own |> List.filter (fun (_, _, r) -> r) |> List.map (fun (n, _, _) -> JStr n))
+                                    @ (synthesised |> List.map (fst >> JStr))
+                                )
+                                "properties", JObj((own |> List.map (fun (n, sch, _) -> n, sch)) @ synthesised) ]
+
+                      JObj
+                          [ "allOf",
+                            JArr(
+                                has k.Key
+                                :: (keyed
+                                    |> List.filter (fun o -> o.Case <> k.Case && synthesises o k.Key)
+                                    |> List.map (fun o -> lacks o.Key))
+                                @ (keyed |> List.filter (fun o -> o.Case <> k.Case) |> List.map absentOrExplained)
+                                @ (body :: keyedConstraints idl c.Fields)
+                            ) ]
+
+                  let empty =
+                      if f.Opt = Required then
+                          []
+                      else
+                          [ JObj [ "allOf", JArr(keyed |> List.map absentOrExplained) ] ]
+
+                  yield JObj [ "anyOf", JArr((keyed |> List.map picked) @ empty) ]
+              | None -> () ]
+
+    /// The `allOf` of an object's presence-keyed slots ([[keyedConstraints]]), or nothing.
+    let private keyedPart (idl: Idl) (fields: IdlField list) : (string * JVal) list =
+        match keyedConstraints idl fields with
+        | [] -> []
+        | cs -> [ "allOf", JArr cs ]
 
     let objectBody (idl: Idl) (fields: IdlField list) =
         let wire = wireMembers idl fields
 
         [ "required", JArr(wire |> List.filter (fun (_, _, r) -> r) |> List.map (fun (n, _, _) -> JStr n))
           "properties", JObj(wire |> List.map (fun (n, sch, _) -> n, sch)) ]
+        @ keyedPart idl fields
 
     /// An object schema with a discriminator const (for a kind / union case) + its
     /// fields — the key is the vocabulary's DECLARED discriminator (Phase 108).
@@ -278,10 +331,12 @@ module internal JsonSchema =
             disc
             :: (wire |> List.filter (fun (_, _, r) -> r) |> List.map (fun (n, _, _) -> n))
 
-        JObj
+        JObj(
             [ "type", JStr "object"
               "required", JArr(required |> List.map JStr)
               "properties", JObj props ]
+            @ keyedPart idl fields
+        )
 
     /// A NON-discriminated object schema — a [[TRecord]] (`FormField`, `FilterSpec`,
     /// `TabHeader`, `ColumnErased`, …), from its fields at one instantiation. No `$type` const: that
@@ -294,6 +349,35 @@ module internal JsonSchema =
     /// a type has one definition whichever schema names it.
     let private assemble (decl: Decl) : Result<(string * JVal) * (string * JVal) list, CodegenError> =
         let idl = decl.Idl
+
+        // Phase 749 (D309) — kinds, ops and the types that take no argument share one `$defs`, each
+        // under its declared name. Two of one name would be one key written twice, and a validator
+        // keeps one of them, so documents would be judged by the other's definition. Refused by name.
+        // A generic declaration is filed only under its instances' names, which no declared name spells.
+        let filed =
+            (decl.Enums
+             |> List.map (fun e -> defName (TEnum e.Name), sprintf "the enum '%s'" e.Name))
+            @ (decl.Unions
+               |> List.filter (fun u -> List.isEmpty u.Params && not (Decl.isKeyed u))
+               |> List.map (fun u -> defName (TUnion(u.Name, [])), sprintf "the union '%s'" u.Name))
+            @ (decl.Records
+               |> List.filter (fun r -> not r.Inline && List.isEmpty r.Params)
+               |> List.map (fun r -> defName (TRecord(r.Name, [])), sprintf "the record '%s'" r.Name))
+            @ (decl.Kinds
+               |> List.map (fun k -> declDefName k.Tag, sprintf "the kind '%s'" k.Tag))
+            @ (idl.Ops |> List.map (fun o -> declDefName o.Tag, sprintf "the op '%s'" o.Tag))
+
+        let filedOnce =
+            match Decl.filedTwice filed with
+            | Some(name, first, second) ->
+                Error(
+                    CodegenError.UnsupportedConstruct(
+                        sprintf "%s and %s under one JSON Schema definition '%s'" first second name,
+                        "a schema's $defs holds one definition per name, so one of the two would judge the other's documents",
+                        "rename one of them"
+                    )
+                )
+            | None -> Ok()
 
         let enumDef (e: IdlEnum) =
             // The `enum` array is a WIRE contract — wire strings, not host case names.
@@ -409,14 +493,18 @@ module internal JsonSchema =
         // which is equivalent for a node but leaves `TKind` — `EditNode.newKind`'s
         // type — with nothing to reference. Naming it also matches the published
         // schema, which has always carried a `NodeKind` definition.
+        // Phase 749 — with no kind no document is a node: `false`, where an empty `oneOf` is no schema.
         let nodeKindDef =
             "NodeKind",
-            JObj
-                [ "oneOf",
-                  JArr(
-                      decl.Kinds
-                      |> List.map (fun k -> JObj [ "$ref", JStr("#/$defs/" + declDefName k.Tag) ])
-                  ) ]
+            match decl.Kinds with
+            | [] -> JBool false
+            | kinds ->
+                JObj
+                    [ "oneOf",
+                      JArr(
+                          kinds
+                          |> List.map (fun k -> JObj [ "$ref", JStr("#/$defs/" + declDefName k.Tag) ])
+                      ) ]
 
         /// The op alternation. Absent when the domain declares no ops, so an
         /// op-free IDL's schema is exactly what it was.
@@ -450,7 +538,8 @@ module internal JsonSchema =
         // skip, so the leg could never have certified against the corpus.
         // A generic union contributes its INSTANTIATIONS (fuaran#1068), never its
         // bare erased name. An unparameterised union is unchanged.
-        genericDefsR
+        filedOnce
+        |> Result.bind (fun () -> genericDefsR)
         |> Result.bind (fun genericDefs -> genericRecordDefsR |> Result.map (fun records -> genericDefs, records))
         |> Result.map (fun (genericDefs, genericRecordDefs) ->
             let defs =
