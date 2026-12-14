@@ -185,6 +185,104 @@ module internal FStarModel =
         | Some Condition.SelfNonEmpty
         | None -> None
 
+    /// Phase 879 (DECISIONS.md D303.3) — where a presence-keyed union stands. The declaration check
+    /// admits it on a field of a kind, an op, a record that is not inline or a case of a tagged union;
+    /// an op is none of these here, because the model is of a kind selection's wire and no op reaches it.
+    [<RequireQualifiedAccess>]
+    type KeyedHolder =
+        | Kind
+        | Record
+        | ParameterisedRecord
+        | Case
+        | ParameterisedCase
+
+    /// A holder as a refusal names it.
+    let holderName (holder: KeyedHolder) : string =
+        match holder with
+        | KeyedHolder.Kind -> "a kind"
+        | KeyedHolder.Record -> "a record"
+        | KeyedHolder.ParameterisedRecord -> "a type-parameterised record"
+        | KeyedHolder.Case -> "a tagged case"
+        | KeyedHolder.ParameterisedCase -> "a type-parameterised union's case"
+
+    /// Phase 879 (D303.3) — the presence-keyed forms a prover has checked: the most cases a union
+    /// declares, the most cases that synthesise one case's key, and where a union stands.
+    type KeyedBound =
+        { Cases: int
+          Synthesisers: int
+          Holders: KeyedHolder list }
+
+    /// The key of `keyed` the most cases synthesise, with how many do; `None` when no case
+    /// synthesises a key.
+    let mostSynthesised (keyed: KeyedCase list) : (string * int) option =
+        keyed
+        |> List.map (fun k ->
+            k.Key,
+            keyed
+            |> List.filter (fun o -> o.Synthesised |> List.exists (fun (m, _) -> m = k.Key))
+            |> List.length)
+        |> List.filter (fun (_, n) -> n > 0)
+        |> List.sortByDescending snd
+        |> List.tryHead
+
+    /// The CERTIFIED BOUND (D303.3, amending D286.8): what the certification vocabularies declare — a
+    /// union of four cases, a key two cases synthesise, and the holders they name. The model refuses a
+    /// form past it by name, so the target emits no proof script no prover has checked; moving it is a
+    /// certification run. The certification vocabularies are the suite's, so the package cannot read
+    /// them: `IdlFStarTargetTests` reads their declarations and holds this value to them.
+    let certifiedBound: KeyedBound =
+        { Cases = 4
+          Synthesisers = 2
+          Holders =
+            [ KeyedHolder.Kind
+              KeyedHolder.Record
+              KeyedHolder.Case
+              KeyedHolder.ParameterisedCase ] }
+
+    let private pastBound (form: string) (bound: string) (where: string) =
+        unmodellable
+            (sprintf
+                "%s, past the certified bound (%s): no prover has checked the proof script it would be given, and moving the bound is a certification run"
+                form
+                bound)
+            where
+
+    /// Phase 879 (D303.3) — the union `u` at the holder's field `where`, refused by name past the
+    /// certified bound: by its case count, then by the most cases that synthesise one key.
+    let keyedWithin (where: string) (u: IdlUnion) (keyed: KeyedCase list) : Result<unit, CodegenError> =
+        match mostSynthesised keyed with
+        | _ when u.Cases.Length > certifiedBound.Cases ->
+            pastBound
+                (sprintf "the presence-keyed union '%s' of %d cases" u.Name u.Cases.Length)
+                (sprintf "%d cases" certifiedBound.Cases)
+                where
+        | Some(key, n) when n > certifiedBound.Synthesisers ->
+            pastBound
+                (sprintf "the presence-keyed union '%s', whose key '%s' %d cases synthesise" u.Name key n)
+                (sprintf "a key %d cases synthesise" certifiedBound.Synthesisers)
+                where
+        | _ -> Ok()
+
+    /// Phase 879 (D303.3) — a holder's constructors ([[fieldVariants]]), refused by name when they hold
+    /// a presence-keyed union and the certified bound names no such holder.
+    let heldWithin
+        (holder: KeyedHolder)
+        (where: string)
+        (found: (Pick list * Member list) list)
+        : Result<(Pick list * Member list) list, CodegenError> =
+        match found |> List.tryPick (fun (picks, _) -> List.tryHead picks) with
+        | Some p when not (List.contains holder certifiedBound.Holders) ->
+            pastBound
+                (sprintf "the presence-keyed union '%s' held by %s" p.Union (holderName holder))
+                (let names = certifiedBound.Holders |> List.map holderName
+
+                 sprintf
+                     "held by %s or %s"
+                     (names |> List.take (names.Length - 1) |> String.concat ", ")
+                     (List.last names))
+                (where + "." + p.Field)
+        | _ -> Ok found
+
     /// Phase 525 — a CLOSED IDL type (every type variable already substituted, by the
     /// instantiation rule [[Decl]] applies) as the model's slot. A translation of one type
     /// expression: the declaration graph is walked once, by [[Decl]] (its wire reach), and
@@ -942,17 +1040,19 @@ module internal FStarModel =
                             (own |> List.map (fun m -> { m with Held = Some f.Name })) @ synthesised
                             |> List.sortBy (fun m -> position m.Name)))
 
-            (if f.Opt = Optional then
-                 [ Ok(
-                       [ { Field = f.Name
-                           Union = u.Name
-                           Case = None } ],
-                       []
-                   ) ]
-             else
-                 [])
-            @ (u.Cases |> List.map ofCase)
-            |> sequenceR
+            keyedWithin at u keyed
+            |> Result.bind (fun () ->
+                (if f.Opt = Optional then
+                     [ Ok(
+                           [ { Field = f.Name
+                               Union = u.Name
+                               Case = None } ],
+                           []
+                       ) ]
+                 else
+                     [])
+                @ (u.Cases |> List.map ofCase)
+                |> sequenceR)
 
         let rec go (acc: (Pick list * Member list) list) (rest: IdlField list) =
             match rest with
@@ -1222,6 +1322,14 @@ module internal FStarModel =
                     | _, Error e -> Error e
                     | Some subst, Ok s ->
                         fieldVariants idl subst ("record " + n) r.Fields
+                        |> Result.bind (
+                            heldWithin
+                                (if r.Params.IsEmpty then
+                                     KeyedHolder.Record
+                                 else
+                                     KeyedHolder.ParameterisedRecord)
+                                ("record " + n)
+                        )
                         |> Result.bind (fun found ->
                             let key = slotName s
 
@@ -1267,6 +1375,14 @@ module internal FStarModel =
                                     | Error e -> Error e
                                     | Ok cs ->
                                         fieldVariants idl subst (n + "." + c.Tag) c.Fields
+                                        |> Result.bind (
+                                            heldWithin
+                                                (if u.Params.IsEmpty then
+                                                     KeyedHolder.Case
+                                                 else
+                                                     KeyedHolder.ParameterisedCase)
+                                                (n + "." + c.Tag)
+                                        )
                                         |> Result.map (fun found ->
                                             List.rev (constructors key (u.WireTagOf c.Tag) found) @ cs))
                                 (Ok [])
@@ -1320,6 +1436,7 @@ module internal FStarModel =
                         | None -> unmodellable ("an undeclared kind '" + tag + "'") ("kind " + tag)
                         | Some k ->
                             fieldVariants idl Map.empty ("kind " + tag) k.Fields
+                            |> Result.bind (heldWithin KeyedHolder.Kind ("kind " + tag))
                             |> Result.map (fun found -> List.rev (constructors "vkind" tag found) @ ks))
                 (Ok [])
             |> Result.map (fun ks -> caseMap["vkind"] <- List.rev ks)
@@ -1570,9 +1687,6 @@ module internal FStarModel =
     //    that becomes expressible enters the model at the next regeneration, and one
     //    that does not is NAMED in the emitted header rather than silently missing.
     // -----------------------------------------------------------------------
-
-
-
 
     /// The implementation of `FStarTarget.partition` — the published entry, which carries its contract.
     let partition (idl: Idl) : KindVerdict list =

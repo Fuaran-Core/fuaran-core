@@ -63,6 +63,9 @@ module FStarTarget =
     /// node envelope is unmodellable has no expressible kind at all and says so on each.
     /// Each verdict is the model of that kind ALONE (Phase 525: a projection of the one
     /// resolution per selection, where it used to be the target's own walk per kind).
+    /// Phase 879 (DECISIONS.md D303.3) — a kind reaching a presence-keyed union past the certified
+    /// bound (more cases than four, a key more cases synthesise than two, or held by a type-parameterised
+    /// record) is refused by name, so no entry emits a proof script no prover has checked.
     let partition (vocabulary: CheckedIdl) : KindVerdict list = FStarModel.partition vocabulary.Idl
 
     /// Why a kind the target CAN express is nonetheless outside the proof vocabulary — the

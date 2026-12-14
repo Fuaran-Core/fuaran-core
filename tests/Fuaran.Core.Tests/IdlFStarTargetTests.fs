@@ -615,6 +615,125 @@ let private drawCondition (r: ConfRng.T) : (ConditionShape * int * Idl) * ConfRn
 
     (shape, owner, idl), r
 
+// ---------------------------------------------------------------------------
+// Phase 879 (DECISIONS.md D303.3) — the presence-keyed forms at and past the certified bound, each
+// built from the bound's own value, so the cases move with it when a certification run moves it.
+// ---------------------------------------------------------------------------
+
+/// A presence-keyed union `U`: one case per key, each its key a required string, with what it synthesises.
+let private keyedU (cases: (string * (string * IdlValue) list) list) : IdlUnion =
+    { Name = "U"
+      Params = []
+      Cases =
+        [ for key, _ in cases ->
+              { Tag = "C" + key
+                Fields = [ plainField key TStr Required ]
+                Annotations = Annotations.Empty
+                Hosted = None } ]
+      Annotations = Annotations.Empty
+      TagRule = UnionTagRule.CaseName
+      Discrimination =
+        UnionDiscrimination.ByPresence
+            [ for key, s in cases ->
+                  { Case = "C" + key
+                    Key = key
+                    Synthesised = s } ] }
+
+/// A union of `n` cases, none synthesising.
+let private ofCases (n: int) =
+    keyedU [ for i in 1..n -> sprintf "k%d" i, [] ]
+
+/// A union whose first key, `k1`, the `n` cases after it synthesise, each at a value of its own.
+let private synthesisedBy (n: int) =
+    keyedU (
+        ("k1", [])
+        :: [ for i in 2 .. n + 1 -> sprintf "k%d" i, [ "k1", VStr(string i) ] ]
+    )
+
+/// Every holder the model names, whether or not the certified bound does.
+let private everyHolder: Emit.FStarModel.KeyedHolder list =
+    let flags =
+        System.Reflection.BindingFlags.Public
+        ||| System.Reflection.BindingFlags.NonPublic
+
+    Microsoft.FSharp.Reflection.FSharpType.GetUnionCases(typeof<Emit.FStarModel.KeyedHolder>, flags)
+    |> Array.map (fun c ->
+        Microsoft.FSharp.Reflection.FSharpValue.MakeUnion(c, [||], flags) :?> Emit.FStarModel.KeyedHolder)
+    |> List.ofArray
+
+/// A vocabulary of two kinds: `N`, a string, and `H`, which reaches `u` held by `holder` at its field `k`,
+/// with where a refusal names that field.
+let private heldBy (holder: Emit.FStarModel.KeyedHolder) (u: IdlUnion) : Idl * string =
+    let held = plainField "k" (TUnion(u.Name, [])) Required
+    let item = plainField "v" (TVar "T") Required
+
+    let record pars fields : IdlRecord =
+        { Name = "R"
+          Params = pars
+          Fields = fields
+          Annotations = Annotations.Empty
+          Inline = false }
+
+    let tagged pars fields : IdlUnion =
+        { Name = "T"
+          Params = pars
+          Cases =
+            [ for tag, fs in [ "One", fields; "Two", [] ] ->
+                  { Tag = tag
+                    Fields = fs
+                    Annotations = Annotations.Empty
+                    Hosted = None } ]
+          Annotations = Annotations.Empty
+          TagRule = UnionTagRule.CaseName
+          Discrimination = UnionDiscrimination.Tagged }
+
+    let field, unions, records, site =
+        match holder with
+        | Emit.FStarModel.KeyedHolder.Kind -> held, [], [], "kind H.k"
+        | Emit.FStarModel.KeyedHolder.Record ->
+            plainField "r" (TRecord("R", [])) Required, [], [ record [] [ held ] ], "record R.k"
+        | Emit.FStarModel.KeyedHolder.ParameterisedRecord ->
+            plainField "r" (TRecord("R", [ TStr ])) Required, [], [ record [ "T" ] [ item; held ] ], "record R.k"
+        | Emit.FStarModel.KeyedHolder.Case ->
+            plainField "t" (TUnion("T", [])) Required, [ tagged [] [ held ] ], [], "T.One.k"
+        | Emit.FStarModel.KeyedHolder.ParameterisedCase ->
+            plainField "t" (TUnion("T", [ TStr ])) Required, [ tagged [ "T" ] [ item; held ] ], [], "T.One.k"
+
+    let kind tag fields : IdlKind =
+        { Tag = tag
+          Category = "c"
+          Fields = fields
+          Annotations = Annotations.Empty }
+
+    { tinyIdl TStr Required with
+        Kinds = [ kind "N" [ plainField "s" TStr Required ]; kind "H" [ field ] ]
+        Unions = u :: unions
+        Records = records },
+    site
+
+/// The target's verdict on `H`, which every entry that models a kind gives alike: the partition, the
+/// model module and the proof script, and the proof vocabulary leaves a refused kind out. The other
+/// kind, `N`, is modelled.
+let private verdictOnH (idl: Idl) : string option =
+    let vocabulary = checkedOf idl
+    let verdicts = FStarTarget.partition vocabulary
+    let verdict = (verdicts |> List.find (fun v -> v.Tag = "H")).Refusal
+    Expect.equal (verdicts |> List.find (fun v -> v.Tag = "N")).Refusal None "the partition models the other kind"
+
+    if verdict.IsSome then
+        Expect.isFalse (List.contains "H" (FStarTarget.proofKinds vocabulary)) "the proof vocabulary leaves it out"
+
+    for entry in
+        [ FStarTarget.vocabularyModuleFrom Provenance.supplied "M" vocabulary [ "H" ]
+          FStarTarget.proofsModuleFrom Provenance.supplied "P" "M" vocabulary [ "H" ] ] do
+        Expect.equal (Result.isOk entry) verdict.IsNone "every entry models the kind exactly when the partition does"
+
+        match entry, verdict with
+        | Error e, Some why -> Expect.equal (CodegenError.describe e) why "and refuses it in the partition's words"
+        | _ -> ()
+
+    verdict
+
 [<Tests>]
 let idlFStarTargetTests =
     testList
@@ -1436,6 +1555,175 @@ let idlFStarTargetTests =
 
               for owner in 0..2 do
                   Expect.isGreaterThan modelledBy[owner] 0 (sprintf "a holder of kind %d is modelled" owner)
+
+          // ---- the certified bound (Phase 879, DECISIONS.md D303.3) -----------
+
+          // The bound the model refuses past is one value in the package, and the vocabularies the leg
+          // checks are the suite's: read from their declarations, they are the bound, or one moved alone.
+          testCase "the certified bound is what the certification set declares: cases, synthesisers and holders"
+          <| fun _ ->
+              let bound = Emit.FStarModel.certifiedBound
+
+              let keyedOf (idl: Idl) =
+                  [ for u in idl.Unions do
+                        match u.Discrimination with
+                        | UnionDiscrimination.ByPresence rules -> u, rules
+                        | UnionDiscrimination.Tagged -> () ]
+
+              let unions = generated |> List.collect (fun g -> keyedOf g.Idl)
+
+              let holders =
+                  [ for g in generated do
+                        let holds (fs: IdlField list) =
+                            fs
+                            |> List.exists (fun f ->
+                                match f.Type with
+                                | TUnion(n, _) -> keyedOf g.Idl |> List.exists (fun (u, _) -> u.Name = n)
+                                | _ -> false)
+
+                        for k in g.Idl.Kinds do
+                            if holds k.Fields then
+                                Emit.FStarModel.KeyedHolder.Kind
+
+                        for r in g.Idl.Records do
+                            if holds r.Fields then
+                                if r.Params.IsEmpty then
+                                    Emit.FStarModel.KeyedHolder.Record
+                                else
+                                    Emit.FStarModel.KeyedHolder.ParameterisedRecord
+
+                        for u in g.Idl.Unions do
+                            for c in u.Cases do
+                                if holds c.Fields then
+                                    if u.Params.IsEmpty then
+                                        Emit.FStarModel.KeyedHolder.Case
+                                    else
+                                        Emit.FStarModel.KeyedHolder.ParameterisedCase
+
+                        for o in g.Idl.Ops do
+                            Expect.isFalse (holds o.Fields) (sprintf "%s: op '%s' holds none" g.Module o.Tag) ]
+
+              Expect.isTrue
+                  (generated |> List.exists (fun g -> g.Module = "LayoutHoldersVocabulary"))
+                  "the holders vocabulary is in the certification set"
+
+              Expect.equal
+                  (unions |> List.map (fun (u, _) -> u.Cases.Length) |> List.max)
+                  bound.Cases
+                  "the largest case count"
+
+              Expect.equal
+                  (unions
+                   |> List.collect (fun (_, rules) ->
+                       [ for r in rules ->
+                             rules
+                             |> List.filter (fun o -> o.Synthesised |> List.exists (fun (m, _) -> m = r.Key))
+                             |> List.length ])
+                   |> List.max)
+                  bound.Synthesisers
+                  "the most cases that synthesise one key"
+
+              Expect.equal (set holders) (set bound.Holders) "the holders named"
+
+          testCase "a form past the certified bound is refused by name: the form, the bound and the kind"
+          <| fun _ ->
+              let bound = Emit.FStarModel.certifiedBound
+
+              let onKind u =
+                  fst (heldBy Emit.FStarModel.KeyedHolder.Kind u)
+
+              let synthesising = synthesisedBy (bound.Synthesisers + 1)
+
+              Expect.isLessThanOrEqual
+                  synthesising.Cases.Length
+                  bound.Cases
+                  "the synthesiser form is inside the case bound, so it is refused for its key"
+
+              let past =
+                  [ onKind (ofCases (bound.Cases + 1)),
+                    "kind H.k",
+                    sprintf "'U' of %d cases, past the certified bound (%d cases)" (bound.Cases + 1) bound.Cases
+                    onKind synthesising,
+                    "kind H.k",
+                    sprintf
+                        "'U', whose key 'k1' %d cases synthesise, past the certified bound (a key %d cases synthesise)"
+                        (bound.Synthesisers + 1)
+                        bound.Synthesisers
+                    for h in everyHolder do
+                        if not (List.contains h bound.Holders) then
+                            let idl, site = heldBy h (ofCases 2)
+
+                            idl,
+                            site,
+                            sprintf "'U' held by %s, past the certified bound (held by " (Emit.FStarModel.holderName h) ]
+
+              Expect.equal
+                  past.Length
+                  3
+                  "one form per dimension: the cases, the synthesisers and the one holder not named"
+
+              for idl, site, form in past do
+                  match verdictOnH idl with
+                  | None -> failtestf "the target models a form past the certified bound: %s" form
+                  | Some why ->
+                      Expect.stringContains why ("the presence-keyed union " + form) "the form and the bound"
+                      Expect.stringContains why "moving the bound is a certification run" "and what moves it"
+                      Expect.stringEnds why (sprintf "(at %s)" site) "at the field that holds it"
+
+          // The certified vocabularies' own forms are held byte for byte by the generation diff below;
+          // these are the same forms at the bound, each alone.
+          testCase "a form at the certified bound is modelled, under every holder the bound names"
+          <| fun _ ->
+              let bound = Emit.FStarModel.certifiedBound
+
+              let onKind u =
+                  fst (heldBy Emit.FStarModel.KeyedHolder.Kind u)
+
+              let at =
+                  [ sprintf "a union of %d cases" bound.Cases, onKind (ofCases bound.Cases)
+                    sprintf "a key %d cases synthesise" bound.Synthesisers, onKind (synthesisedBy bound.Synthesisers)
+                    for h in bound.Holders do
+                        "a union held by " + Emit.FStarModel.holderName h, fst (heldBy h (ofCases 2)) ]
+
+              for form, idl in at do
+                  Expect.equal (verdictOnH idl) None (sprintf "%s is modelled" form)
+
+          // D286.8 named a presence-keyed union on an op among the forms emitted unchecked. The target
+          // models a kind selection's wire: an op is no kind, and its slot (`TOp`) is refused by name.
+          testCase "a presence-keyed union on an op reaches no model, past the certified bound or not"
+          <| fun _ ->
+              let bound = Emit.FStarModel.certifiedBound
+              let onKind, _ = heldBy Emit.FStarModel.KeyedHolder.Kind (ofCases 2)
+
+              let onOp =
+                  { onKind with
+                      Kinds = onKind.Kinds |> List.filter (fun k -> k.Tag = "N")
+                      Unions = [ ofCases (bound.Cases + 1) ]
+                      Ops =
+                          [ { Tag = "O"
+                              Category = "op"
+                              Fields = [ plainField "k" (TUnion("U", [])) Required ]
+                              Annotations = Annotations.Empty } ] }
+
+              let modelOf (idl: Idl) (tags: string list) =
+                  FStarTarget.vocabularyModuleFrom Provenance.supplied "M" (checkedOf idl) tags
+
+              let pick = Emit.FStarModel.pickFunction "U"
+
+              match modelOf onKind [ "N"; "H" ], modelOf onOp [ "N" ] with
+              | Ok held, Ok opModel ->
+                  Expect.stringContains held pick "a kind holding the union reads it"
+                  Expect.isFalse (opModel.Contains pick) "the op's union is in no model"
+              | _ -> failtest "expected a model of each vocabulary"
+
+              Expect.equal
+                  (FStarTarget.partition (checkedOf onOp) |> List.map _.Tag)
+                  [ "N" ]
+                  "the partition is of kinds"
+
+              match modelOf onOp [ "O" ] with
+              | Error e -> Expect.stringContains (CodegenError.describe e) "an undeclared kind 'O'" "an op is no kind"
+              | Ok _ -> failtest "the target modelled an op as a kind"
 
           // ---- the generation diff ------------------------------------------
 
