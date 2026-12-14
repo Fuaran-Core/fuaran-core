@@ -410,9 +410,11 @@ TypeScript's sentence, `rename the type`. Declined:
   with the case names `Choice1Of2`, `Ok`, `Error`, `Some` and `None`. Each is omitted at a default of either case,
   and the module omits and restores exactly what the interpreter does.
 
-**D309.4 — a plain record's omitted default is tested by a match (the starting session's decision).** It was `=`,
-which a record holding a union that carries a function does not support. The literal is a legal pattern, and a
-match asks nothing of the value.
+**D309.4 — a plain record's omitted default is tested by `=` where the record compares, by a match where it does not
+(the starting session's decision).** Two forms, because `=` is what a consumer's drift guard reads today and a match
+is what compiles where the record has no equality, and one analysis decides between them: `Decl.compares`, the field
+test the wire-equality analysis runs. A record holding a union that holds a function, at any depth, took `=` and failed
+FS0001; it takes the match. A record that compares keeps `=`, so no module that compiled moves.
 
 **D309.5 — the int64 reader (the starting session's decision).** The reader converts with FSharp.Core's `int64`.
 
