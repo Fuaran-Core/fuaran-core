@@ -246,3 +246,314 @@ let tests =
                   Expect.isFalse (absorbed "argument-added-required") "a required one is a break"
                   Expect.isFalse (absorbed "method-added") "a new method is not absorbed"
                   Expect.isFalse (absorbed "authority-removed") "nor is a loosened requirement") ]
+
+// ---------------------------------------------------------------------------
+// Phase 880 (DECISIONS.md D311) — a contract method's argument and result types are judged AS WRITTEN. A generic
+// record restated with every reference rewritten moves no document; on a field it is host surface, on an argument or
+// a result it stays breaking, because the capability projected from the method carries the written type and the
+// seams that compare it across revisions refuse the restatement (a content pack, whose fingerprint is over the
+// holes, refuses an argument only). A restated field inside a declaration the contract names moves none of them.
+// ---------------------------------------------------------------------------
+
+/// The one capability a vocabulary's one contract projects to.
+let private capability (v: Idl) : Capability =
+    match Declare.check v with
+    | Ok checkedIdl -> ContractProjection.capabilities Placement.Server checkedIdl |> List.exactlyOne
+    | Error faults -> failtestf "the vocabulary is refused: %A" faults
+
+/// What the three seams that compare projected spaces answer when an artefact made from `old` meets `now`.
+type private Seams =
+    {
+        /// A pipeline written against `old`, read back from the wire, type-checked against `now`.
+        Pipeline: Result<unit, PipelineError>
+        /// A content pack minted against `old`, loaded into a registry holding `now`.
+        Pack: Result<unit, PackLoadError>
+        /// The ids a registry holding `now` answers to a search by `old`'s result type and holes.
+        Search: string list
+    }
+
+let private seams (old: Capability) (now: Capability) : Seams =
+    let space (r: Returns) =
+        match r with
+        | Returns.Value s -> s
+        | Returns.Nothing -> failtest "the probe method answers a value"
+
+    let hole = old.Signature.Holes |> List.exactlyOne
+
+    let holeSpace =
+        match hole.Kind with
+        | ValueHole s -> s
+        | other -> failtestf "the probe hole is a value hole, not %A" other
+
+    // A source of the old hole's space feeding the hole; the call's output declared as the old result.
+    let written: CapabilityPipeline =
+        { Nodes =
+            [ PipelineNode.Source("s", "input", holeSpace)
+              PipelineNode.Invoke("n", old.Id, space old.Result, [ hole.Name, ArgSource.FromNode "s" ]) ] }
+
+    let lookup: CapabilityLookup<unit> =
+        { TryFind = (fun id -> if id = now.Id then Some now else None)
+          Known = [ now.Id ]
+          Policy = RegistryPolicy.none }
+
+    let registry =
+        match
+            FunctionRegistry.empty<unit>
+            |> FunctionRegistry.register (FunctionRegistry.entry now)
+        with
+        | Ok r -> r
+        | Error e -> failtestf "the capability did not register: %A" e
+
+    let pack: PackManifest =
+        { PackId = "pack"
+          Domain = "probe"
+          PackVersion = 1
+          Functions = [ ContentPack.pack "narrowed" Set.empty (FunctionRegistry.entry old) ] }
+
+    let resultType =
+        match space old.Result with
+        | Document name -> name
+        | _ -> None
+
+    { Pipeline =
+        CapabilityPipeline.decode (CapabilityPipeline.encode written)
+        |> Result.mapError (failtestf "the pipeline did not read back: %s")
+        |> Result.bind (CapabilityPipeline.typeCheck lookup)
+      Pack = ContentPack.load pack registry |> Result.map ignore
+      Search =
+        FunctionRegistry.findBySignature
+            Subsumes
+            { ResultType = resultType
+              Available = old.Signature.Holes }
+            registry
+        |> List.map _.Capability.Id }
+
+/// The class label of a pair's verdict, and its rows by case name and severity.
+let private graded (before: Idl) (after: Idl) : string * (string * Severity) list =
+    let caseName (c: Change) =
+        (Microsoft.FSharp.Reflection.FSharpValue.GetUnionFields(c, typeof<Change>) |> fst).Name
+
+    Diff.classLabel (Diff.verdictClass (verdictOf before after)),
+    rows before after |> List.map (fun r -> caseName r.Change, r.Severity)
+
+[<Tests>]
+let restatementTests =
+    testList
+        "Phase 880 — a contract's argument and result types are judged as written (D311)"
+        [ testCase
+              "the restated pair reads host surface on a field and breaking on an argument and on a result"
+              (fun _ ->
+                  let held (holder: bool -> Idl) = graded (holder false) (holder true)
+
+                  let restatedOwnRows =
+                      [ "FieldTypeRestated", HostSurfaceOnly; "FieldTypeRestated", HostSurfaceOnly ]
+
+                  Expect.equal
+                      (held ContractsIdl.restatedByField)
+                      ("host-surface",
+                       [ "RecordParamsChanged", HostSurfaceOnly; "FieldTypeRestated", HostSurfaceOnly ]
+                       @ restatedOwnRows)
+                      "on a field: the field and R's own members are restated"
+
+                  Expect.equal
+                      (held ContractsIdl.restatedByArgument)
+                      ("breaking",
+                       [ "RecordParamsChanged", HostSurfaceOnly ]
+                       @ restatedOwnRows
+                       @ [ "ArgumentTypeChanged", BreakingWire ])
+                      "on an argument: R's members are restated, the argument's written type moved"
+
+                  Expect.equal
+                      (held ContractsIdl.restatedByResult)
+                      ("breaking",
+                       [ "RecordParamsChanged", HostSurfaceOnly ]
+                       @ restatedOwnRows
+                       @ [ "MethodResultChanged", BreakingWire ])
+                      "on a result: likewise")
+
+          testCase "each seam that compares projected spaces refuses a restated argument across revisions" (fun _ ->
+              let old, now =
+                  capability (ContractsIdl.restatedByArgument false), capability (ContractsIdl.restatedByArgument true)
+
+              let across = seams old now
+
+              match across.Pipeline with
+              | Error(PipelineError.EdgeTypeMismatch("n", "a", _, _)) -> ()
+              | other -> failtestf "the pipeline's edge into the restated hole: %A" other
+
+              match across.Pack with
+              | Error(SignatureVersionMismatch("pack", "restated.m", _, _)) -> ()
+              | other -> failtestf "the pack minted against the old signature: %A" other
+
+              Expect.isEmpty across.Search "a search with the old hole finds nothing"
+
+              for v in [ old; now ] do
+                  Expect.equal
+                      (seams v v)
+                      { Pipeline = Ok()
+                        Pack = Ok()
+                        Search = [ v.Id ] }
+                      "one revision on both sides")
+
+          testCase
+              "the pipeline and the registry search refuse a restated result across revisions; a content pack does not read it"
+              (fun _ ->
+                  let old, now =
+                      capability (ContractsIdl.restatedByResult false), capability (ContractsIdl.restatedByResult true)
+
+                  let across = seams old now
+
+                  match across.Pipeline with
+                  | Error(PipelineError.PipelineOutputContradicts("n", "restated.m", _, _)) -> ()
+                  | other -> failtestf "the call's output declared as the old result: %A" other
+
+                  // A pack's fingerprint is over the signature, its holes, and a result is no hole: the pack loads.
+                  Expect.equal across.Pack (Ok()) "the pack minted against the old signature still loads"
+                  Expect.isEmpty across.Search "a search by the old result type finds nothing"
+
+                  for v in [ old; now ] do
+                      Expect.equal
+                          (seams v v)
+                          { Pipeline = Ok()
+                            Pack = Ok()
+                            Search = [ v.Id ] }
+                          "one revision on both sides")
+
+          testCase "a restated field inside a declaration the contract names moves no seam" (fun _ ->
+              let before, after =
+                  ContractsIdl.restatedInsideBox false, ContractsIdl.restatedInsideBox true
+
+              Expect.equal (fst (graded before after)) "host-surface" "the classifier reads it restated"
+              let old = capability before
+
+              Expect.equal
+                  (seams old (capability after))
+                  { Pipeline = Ok()
+                    Pack = Ok()
+                    Search = [ old.Id ] }
+                  "every seam accepts")
+
+          testCase "drawn: a contract pair the classifier does not read as breaking moves no seam" (fun _ ->
+              // `G`, a record or a union of one case, with parameters `[A; B]` or `[A; B; C]` and one to three members
+              // (a parameter, a list of one, or a scalar), held ONLY by one method's argument and result, each at its
+              // own drawn arguments. The revision after permutes the parameters with every reference rewritten,
+              // retargets a member, redraws one reference's arguments, or permutes and then does one of the others.
+              let rnd = System.Random 880
+              let pick (xs: 'a list) = xs.[rnd.Next xs.Length]
+              let scalars = [ TInt; TStr; TBool ]
+
+              let vocabulary (asUnion: bool, pars: string list, members: IdlType list, argArgs, resArgs) : Idl =
+                  let fields =
+                      members
+                      |> List.mapi (fun i t -> ContractsIdl.field (sprintf "m%d" i) t Required)
+
+                  let refer args =
+                      if asUnion then TUnion("G", args) else TRecord("G", args)
+
+                  let g: IdlUnion =
+                      { TagRule = UnionTagRule.CaseName
+                        Name = "G"
+                        Params = pars
+                        Cases =
+                          [ { Hosted = None
+                              Tag = "Mk"
+                              Fields = fields
+                              Annotations = Annotations.Empty } ]
+                        Annotations = Annotations.Empty
+                        Discrimination = UnionDiscrimination.Tagged }
+
+                  let r: IdlRecord =
+                      { Name = "G"
+                        Params = pars
+                        Fields = fields
+                        Annotations = Annotations.Empty
+                        Inline = false }
+
+                  { ContractsIdl.idl with
+                      Kinds = []
+                      Enums = []
+                      Unions = (if asUnion then [ g ] else [])
+                      Records = (if asUnion then [] else [ r ])
+                      Contracts =
+                          [ { Name = "restated"
+                              Doc = None
+                              Methods =
+                                [ ContractsIdl.method
+                                      "m"
+                                      [ ContractsIdl.arg "a" (refer argArgs) ]
+                                      (Some(refer resArgs))
+                                      [ "anyone" ] ] } ] }
+
+              let draw () =
+                  let pars = if rnd.Next 2 = 0 then [ "A"; "B" ] else [ "A"; "B"; "C" ]
+
+                  let memberType () =
+                      match rnd.Next 4 with
+                      | 0 -> pick scalars
+                      | 1 -> TList(TVar(pick pars))
+                      | _ -> TVar(pick pars)
+
+                  let args () =
+                      pars |> List.map (fun _ -> pick scalars)
+
+                  rnd.Next 2 = 0, pars, List.init (1 + rnd.Next 3) (fun _ -> memberType ()), args (), args ()
+
+              let permute (asUnion, pars: string list, members, argArgs: IdlType list, resArgs: IdlType list) =
+                  let order = pars |> List.sortBy (fun _ -> rnd.Next())
+
+                  let rewrite (args: IdlType list) =
+                      let bound = List.zip pars args |> Map.ofList
+                      order |> List.map (fun p -> bound[p])
+
+                  asUnion, order, members, rewrite argArgs, rewrite resArgs
+
+              let retarget (asUnion, pars, members: IdlType list, argArgs, resArgs) =
+                  let i = rnd.Next members.Length
+
+                  asUnion,
+                  pars,
+                  members |> List.mapi (fun j m -> if i = j then TVar(pick pars) else m),
+                  argArgs,
+                  resArgs
+
+              let redraw (asUnion, pars: string list, members, argArgs, resArgs) =
+                  let fresh () =
+                      pars |> List.map (fun _ -> pick scalars)
+
+                  if rnd.Next 2 = 0 then
+                      asUnion, pars, members, fresh (), resArgs
+                  else
+                      asUnion, pars, members, argArgs, fresh ()
+
+              let mutate spec =
+                  match rnd.Next 6 with
+                  | 0
+                  | 1 -> permute spec
+                  | 2 -> retarget spec
+                  | 3 -> redraw spec
+                  | 4 -> retarget (permute spec)
+                  | _ -> redraw (permute spec)
+
+              let draws = 300
+              let mutable quiet = 0
+
+              for _ in 1..draws do
+                  let spec = draw ()
+                  let before, after = vocabulary spec, vocabulary (mutate spec)
+
+                  if fst (graded before after) <> "breaking" then
+                      quiet <- quiet + 1
+                      let old = capability before
+
+                      Expect.equal
+                          (seams old (capability after))
+                          { Pipeline = Ok()
+                            Pack = Ok()
+                            Search = [ old.Id ] }
+                          "every seam accepts"
+
+              // Every draw holds `G` only through the contract, so every draw reaches it.
+              Expect.isGreaterThan
+                  quiet
+                  (draws / 10)
+                  "the draws reached pairs the classifier does not read as breaking") ]

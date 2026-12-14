@@ -465,3 +465,67 @@ let diffCases: (string * Idl * Idl * string) list =
           { m with
               AuditKind = Some "order.created" }),
       "host-surface" ]
+
+/// Phase 880 (DECISIONS.md D311) — a generic record restated: `R<A, B> { x: A; y: B }` referenced as
+/// `R<int, str>`, or, `reordered`, `R<B, A>` with every reference rewritten to `R<str, int>`. Every document reads
+/// as it did; only the written type moves. Each holder below is a vocabulary of its own, with one probe contract.
+let private restated (reordered: bool) : IdlRecord * IdlType =
+    let pars, args =
+        if reordered then
+            [ "B"; "A" ], [ TStr; TInt ]
+        else
+            [ "A"; "B" ], [ TInt; TStr ]
+
+    { Name = "R"
+      Params = pars
+      Fields = [ field "x" (TVar "A") Required; field "y" (TVar "B") Required ]
+      Annotations = Annotations.Empty
+      Inline = false },
+    TRecord("R", args)
+
+let private holding (records: IdlRecord list) (kinds: IdlKind list) (m: IdlMethod) : Idl =
+    { idl with
+        Kinds = kinds
+        Unions = []
+        Enums = []
+        Records = records
+        Contracts =
+            [ { Name = "restated"
+                Methods = [ m ]
+                Doc = None } ] }
+
+/// The restated record held by a kind's field `K.b` (and, so the vocabulary has a contract, a method on `str`).
+let restatedByField (reordered: bool) : Idl =
+    let r, t = restated reordered
+
+    holding
+        [ r ]
+        [ { Tag = "K"
+            Category = "probe"
+            Annotations = Annotations.Empty
+            Fields = [ field "b" t Required ] } ]
+        (method "m" [ arg "a" TStr ] (Some TStr) [ "anyone" ])
+
+/// The restated record as the argument `a` of `restated.m`, which answers a `str`.
+let restatedByArgument (reordered: bool) : Idl =
+    let r, t = restated reordered
+    holding [ r ] [] (method "m" [ arg "a" t ] (Some TStr) [ "anyone" ])
+
+/// The restated record as the result of `restated.m`, which takes a `str`.
+let restatedByResult (reordered: bool) : Idl =
+    let r, t = restated reordered
+    holding [ r ] [] (method "m" [ arg "a" TStr ] (Some t) [ "anyone" ])
+
+/// The restated record as the field `b` of a record `Box`, which declares no parameter and is the argument and the
+/// result of `restated.m`: a restated FIELD, at the contract.
+let restatedInsideBox (reordered: bool) : Idl =
+    let r, t = restated reordered
+
+    let box: IdlRecord =
+        { Name = "Box"
+          Params = []
+          Fields = [ field "b" t Required ]
+          Annotations = Annotations.Empty
+          Inline = false }
+
+    holding [ r; box ] [] (method "m" [ arg "a" (TRecord("Box", [])) ] (Some(TRecord("Box", []))) [ "anyone" ])
