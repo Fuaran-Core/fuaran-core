@@ -4811,13 +4811,13 @@
     {
       "id": "column-int-layouts",
       "level": "assumed",
-      "statement": "THE TWO FACTS ABOUT Int32 the codec's round trip takes as hypotheses: the decimal text of an int is canonical decimal text (`int_text_canonical` — what makes an `Int` in a decimal column decode at all), and the float of an int is finite (`int_floats_finite` — what lets the widened cell through the `validate` decode ends in). Both are true of every Int32 value. Each is shown NECESSARY in the model (`int_text_canonical_is_necessary`, `int_floats_finite_is_necessary`): a host where one fails is a host where the round trip is an error.",
-      "boundary": "Neither is proved here: the model is parametric in its number carriers, as the canonical renderer's is, and what a host computes about a number is a field of a record. They are only sampled, by `column-codec-differential`; modelling the host's int-to-text and int-to-float layouts would discharge them.",
+      "statement": "THE THREE FACTS ABOUT Int32 the codec's round trip takes as hypotheses: the decimal text of an int is canonical decimal text (`int_text_canonical` — what makes an `Int` in a decimal column decode at all), the float of an int is finite (`int_floats_finite` — what lets the widened cell through the `validate` decode ends in), and the decimal text of an int is canonical int64 text (`int_text_int64` — what makes an `Int` in an int64 column decode). All three are true of every Int32 value. The model carries an int64 as its canonical text, so that production's `string i` of every int64 is that text, and every canonical text one int64's, is the same kind of fact, sampled by the same differential. The first two are each shown NECESSARY in the model (`int_text_canonical_is_necessary`, `int_floats_finite_is_necessary`): a host where one fails is a host where the round trip is an error.",
+      "boundary": "None is proved here: the model is parametric in its number carriers, as the canonical renderer's is, and what a host computes about a number is a field of a record. They are only sampled, by `column-codec-differential`; modelling the host's int-to-text and int-to-float layouts would discharge them.",
       "phase": "fuaran-core#306",
       "class": "model-bridge",
       "closes": "permanent",
       "evidence": {
-        "assumption": "the text of an Int32 is canonical decimal text, and the float of an Int32 is finite"
+        "assumption": "the text of an Int32 is canonical decimal text and canonical int64 text, the float of an Int32 is finite, and the text of an int64 is its canonical int64 text"
       }
     },
     {

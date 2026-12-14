@@ -45,6 +45,7 @@ field Fuaran.Core.Cell+Tags.Date : System.Int32 (literal)
 field Fuaran.Core.Cell+Tags.Decimal : System.Int32 (literal)
 field Fuaran.Core.Cell+Tags.Float : System.Int32 (literal)
 field Fuaran.Core.Cell+Tags.Int : System.Int32 (literal)
+field Fuaran.Core.Cell+Tags.Int64 : System.Int32 (literal)
 field Fuaran.Core.Cell+Tags.Null : System.Int32 (literal)
 field Fuaran.Core.Cell+Tags.Str : System.Int32 (literal)
 field Fuaran.Core.Cell+Tags.Timestamp : System.Int32 (literal)
@@ -52,6 +53,7 @@ field Fuaran.Core.ColumnData+Tags.Bools : System.Int32 (literal)
 field Fuaran.Core.ColumnData+Tags.Dates : System.Int32 (literal)
 field Fuaran.Core.ColumnData+Tags.Decimals : System.Int32 (literal)
 field Fuaran.Core.ColumnData+Tags.Floats : System.Int32 (literal)
+field Fuaran.Core.ColumnData+Tags.Int64s : System.Int32 (literal)
 field Fuaran.Core.ColumnData+Tags.Ints : System.Int32 (literal)
 field Fuaran.Core.ColumnData+Tags.Strs : System.Int32 (literal)
 field Fuaran.Core.ColumnData+Tags.Timestamps : System.Int32 (literal)
@@ -68,6 +70,7 @@ field Fuaran.Core.ColumnType+Tags.BoolType : System.Int32 (literal)
 field Fuaran.Core.ColumnType+Tags.DateType : System.Int32 (literal)
 field Fuaran.Core.ColumnType+Tags.DecimalType : System.Int32 (literal)
 field Fuaran.Core.ColumnType+Tags.FloatType : System.Int32 (literal)
+field Fuaran.Core.ColumnType+Tags.Int64Type : System.Int32 (literal)
 field Fuaran.Core.ColumnType+Tags.IntType : System.Int32 (literal)
 field Fuaran.Core.ColumnType+Tags.StringType : System.Int32 (literal)
 field Fuaran.Core.ColumnType+Tags.TimestampType : System.Int32 (literal)
@@ -126,6 +129,7 @@ method Fuaran.Core.ColumnModule.ofDateTimeOffsets(System.String, Fuaran.Core.Tim
 method Fuaran.Core.ColumnModule.ofDates(System.String, Fuaran.Core.Vector`1<System.Int32>, Fuaran.Core.Validity) : Fuaran.Core.Column
 method Fuaran.Core.ColumnModule.ofDecimals(System.String, Fuaran.Core.Vector`1<System.String>, Fuaran.Core.Validity) : Fuaran.Core.Column
 method Fuaran.Core.ColumnModule.ofFloats(System.String, Fuaran.Core.Vector`1<System.Double>, Fuaran.Core.Validity) : Fuaran.Core.Column
+method Fuaran.Core.ColumnModule.ofInt64s(System.String, Fuaran.Core.Vector`1<System.Int64>, Fuaran.Core.Validity) : Fuaran.Core.Column
 method Fuaran.Core.ColumnModule.ofInts(System.String, Fuaran.Core.Vector`1<System.Int32>, Fuaran.Core.Validity) : Fuaran.Core.Column
 method Fuaran.Core.ColumnModule.ofStrs(System.String, Fuaran.Core.Vector`1<System.String>, Fuaran.Core.Validity) : Fuaran.Core.Column
 method Fuaran.Core.ColumnModule.ofTimestamps(System.String, Fuaran.Core.TimeUnit, Fuaran.Core.Vector`1<System.Double>, Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.Vector`1<System.Int32>>, Fuaran.Core.Validity) : Fuaran.Core.Column
@@ -136,6 +140,7 @@ method Fuaran.Core.ColumnModule.tryDateTimeOffset(System.Int32, Fuaran.Core.Colu
 method Fuaran.Core.ColumnModule.tryDates(Fuaran.Core.Column) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.Vector`1<System.Int32>>
 method Fuaran.Core.ColumnModule.tryDecimals(Fuaran.Core.Column) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.Vector`1<System.String>>
 method Fuaran.Core.ColumnModule.tryFloats(Fuaran.Core.Column) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.Vector`1<System.Double>>
+method Fuaran.Core.ColumnModule.tryInt64s(Fuaran.Core.Column) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.Vector`1<System.Int64>>
 method Fuaran.Core.ColumnModule.tryInts(Fuaran.Core.Column) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.Vector`1<System.Int32>>
 method Fuaran.Core.ColumnModule.tryStrs(Fuaran.Core.Column) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.Vector`1<System.String>>
 method Fuaran.Core.ColumnModule.tryTimestamps(Fuaran.Core.Column) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.TimestampVectors>
@@ -162,6 +167,8 @@ method Fuaran.Core.FieldModule.withoutDescription(Fuaran.Core.Field) : Fuaran.Co
 method Fuaran.Core.FieldModule.withoutExt(System.String, Fuaran.Core.Field) : Fuaran.Core.Field
 method Fuaran.Core.FieldModule.withoutLabel(Fuaran.Core.Field) : Fuaran.Core.Field
 method Fuaran.Core.FieldModule.withoutUnit(Fuaran.Core.Field) : Fuaran.Core.Field
+method Fuaran.Core.Int64Text.isCanonical(System.String) : System.Boolean
+method Fuaran.Core.Int64Text.tryParse(System.String) : Microsoft.FSharp.Core.FSharpOption`1<System.Int64>
 method Fuaran.Core.SchemaDeltaCodec.decode(System.String) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.SchemaDelta, Fuaran.Core.ColumnError>
 method Fuaran.Core.SchemaDeltaCodec.decodeJson(Fuaran.Core.JVal) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.SchemaDelta, Fuaran.Core.ColumnError>
 method Fuaran.Core.SchemaDeltaCodec.encode(Fuaran.Core.SchemaDelta) : System.String
@@ -279,6 +286,7 @@ type Fuaran.Core.Cell+Date (type)
 type Fuaran.Core.Cell+Decimal (type)
 type Fuaran.Core.Cell+Float (type)
 type Fuaran.Core.Cell+Int (type)
+type Fuaran.Core.Cell+Int64 (type)
 type Fuaran.Core.Cell+Str (type)
 type Fuaran.Core.Cell+Tags (type)
 type Fuaran.Core.Cell+Timestamp (type)
@@ -291,6 +299,7 @@ type Fuaran.Core.ColumnData+Bools (type)
 type Fuaran.Core.ColumnData+Dates (type)
 type Fuaran.Core.ColumnData+Decimals (type)
 type Fuaran.Core.ColumnData+Floats (type)
+type Fuaran.Core.ColumnData+Int64s (type)
 type Fuaran.Core.ColumnData+Ints (type)
 type Fuaran.Core.ColumnData+Strs (type)
 type Fuaran.Core.ColumnData+Tags (type)
@@ -325,6 +334,7 @@ type Fuaran.Core.FieldChange+Tags (type)
 type Fuaran.Core.FieldChange+Unit (type)
 type Fuaran.Core.FieldChangeSeamCodec (module)
 type Fuaran.Core.FieldModule (module)
+type Fuaran.Core.Int64Text (module)
 type Fuaran.Core.SchemaCompat (union)
 type Fuaran.Core.SchemaCompat+Breaking (type)
 type Fuaran.Core.SchemaCompat+Tags (type)
@@ -380,6 +390,7 @@ union-case Fuaran.Core.Cell.NewDate #4(Item: System.String)
 union-case Fuaran.Core.Cell.NewDecimal #7(Item: System.String)
 union-case Fuaran.Core.Cell.NewFloat #1(Item: System.Double)
 union-case Fuaran.Core.Cell.NewInt #0(Item: System.Int32)
+union-case Fuaran.Core.Cell.NewInt64 #8(Item: System.Int64)
 union-case Fuaran.Core.Cell.NewStr #3(Item: System.String)
 union-case Fuaran.Core.Cell.NewTimestamp #5(Item: System.String)
 union-case Fuaran.Core.Cell.Null #6()
@@ -387,6 +398,7 @@ union-case Fuaran.Core.ColumnData.NewBools #2(values: Fuaran.Core.Vector`1<Syste
 union-case Fuaran.Core.ColumnData.NewDates #4(values: Fuaran.Core.Vector`1<System.Int32>, validity: Fuaran.Core.Validity)
 union-case Fuaran.Core.ColumnData.NewDecimals #6(values: Fuaran.Core.Vector`1<System.String>, validity: Fuaran.Core.Validity)
 union-case Fuaran.Core.ColumnData.NewFloats #1(values: Fuaran.Core.Vector`1<System.Double>, validity: Fuaran.Core.Validity)
+union-case Fuaran.Core.ColumnData.NewInt64s #7(values: Fuaran.Core.Vector`1<System.Int64>, validity: Fuaran.Core.Validity)
 union-case Fuaran.Core.ColumnData.NewInts #0(values: Fuaran.Core.Vector`1<System.Int32>, validity: Fuaran.Core.Validity)
 union-case Fuaran.Core.ColumnData.NewStrs #3(values: Fuaran.Core.Vector`1<System.String>, validity: Fuaran.Core.Validity)
 union-case Fuaran.Core.ColumnData.NewTimestamps #5(unit: Fuaran.Core.TimeUnit, seconds: Fuaran.Core.Vector`1<System.Double>, fraction: Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.Vector`1<System.Int32>>, validity: Fuaran.Core.Validity)
@@ -403,6 +415,7 @@ union-case Fuaran.Core.ColumnType.BoolType #2()
 union-case Fuaran.Core.ColumnType.DateType #4()
 union-case Fuaran.Core.ColumnType.DecimalType #6()
 union-case Fuaran.Core.ColumnType.FloatType #1()
+union-case Fuaran.Core.ColumnType.Int64Type #7()
 union-case Fuaran.Core.ColumnType.IntType #0()
 union-case Fuaran.Core.ColumnType.NewTimestampType #5(unit: Fuaran.Core.TimeUnit)
 union-case Fuaran.Core.ColumnType.StringType #3()

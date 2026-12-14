@@ -234,6 +234,7 @@ let toModelType (t: ColumnType) : WireColumn.column_type =
     | DateType -> WireColumn.DateType
     | TimestampType u -> WireColumn.TimestampType(toModelUnit u)
     | DecimalType -> WireColumn.DecimalType
+    | Int64Type -> WireColumn.Int64Type
 
 let ofModelType (t: WireColumn.column_type) : ColumnType =
     match t with
@@ -244,6 +245,7 @@ let ofModelType (t: WireColumn.column_type) : ColumnType =
     | WireColumn.DateType -> DateType
     | WireColumn.TimestampType u -> TimestampType(ofModelUnit u)
     | WireColumn.DecimalType -> DecimalType
+    | WireColumn.Int64Type -> Int64Type
 
 let toModelCell (c: Cell) : WireColumn.cell<int, float> =
     match c with
@@ -255,6 +257,8 @@ let toModelCell (c: Cell) : WireColumn.cell<int, float> =
     | Timestamp s -> WireColumn.Timestamp(canonToChs s)
     | Null -> WireColumn.Null
     | Decimal s -> WireColumn.Decimal(canonToChs s)
+    // Phase 893: the model carries an int64 as its canonical text, which is `string i`.
+    | Int64 i -> WireColumn.Int64(canonToChs (string i))
 
 let ofModelCell (c: WireColumn.cell<int, float>) : Cell =
     match c with
@@ -266,6 +270,14 @@ let ofModelCell (c: WireColumn.cell<int, float>) : Cell =
     | WireColumn.Timestamp s -> Timestamp(canonFromChs s)
     | WireColumn.Null -> Null
     | WireColumn.Decimal s -> Decimal(canonFromChs s)
+    // A model text that is not one int64's has no production cell: the bridge says so rather than
+    // reading it leniently (`int64` would take `+5` and `05`).
+    | WireColumn.Int64 s ->
+        let t = canonFromChs s
+
+        match Int64Text.tryParse t with
+        | Some i -> Int64 i
+        | None -> failwithf "the model's int64 text %s is not the canonical text of an int64" t
 
 let toModelTable (t: Table) : WireColumn.table<int, float> =
     // Phase 427: the model's schema entry is a name and a type; a field's metadata (its unit,

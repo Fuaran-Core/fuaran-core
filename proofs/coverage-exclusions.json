@@ -399,6 +399,15 @@
     },
     {
       "members": [
+        "Int64Text.isCanonical",
+        "Int64Text.tryParse"
+      ],
+      "class": "measured-elsewhere",
+      "reason": "The int64 cell's canonical text (Phase 893). The model carries an int64 AS that text: its shape and range are `is_int64_text` at the codec's read in `WireColumn.fst`, and that production's text of each int64 is it is the `column-int-layouts` assumption, sampled by the codec differential. These two direct readers are pinned by example and boundary tests and by the `canonical` vectors of `conformance/laws/int64-laws.json`.",
+      "standIn": "tests/Fuaran.Core.Tests/ColumnTests.fs"
+    },
+    {
+      "members": [
         "Schema.classify",
         "Schema.diff",
         "Schema.fingerprint"

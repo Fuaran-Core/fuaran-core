@@ -147,6 +147,8 @@ module QueryError =
         match t with
         | DecimalType ->
             " Write a decimal as a JSON string of decimal text, such as \"12.50\": an optional '-', digits, and an optional '.' followed by digits; never as a JSON number."
+        | Int64Type ->
+            " Write an int64 as a JSON string of its decimal digits, such as \"-12\": an optional '-' and digits with no leading zero; never as a JSON number."
         | DateType -> " Write a date as a JSON string, YYYY-MM-DD."
         | TimestampType TimeUnit.Seconds -> " Write a timestamp as a JSON string, YYYY-MM-DDThh:mm:ssZ."
         | TimestampType u ->
@@ -319,18 +321,20 @@ module Query =
 
     /// Does a cell of type `got` fill a parameter of type `declared`? THE widening lattice,
     /// `ColumnType.widens` (Phase 295): the identity, or a lossless promotion — an `int` fills a
-    /// `float` or a `decimal` parameter. It was type equality before, so an `int` argument to a
+    /// `float`, a `decimal` or an `int64` parameter, and an `int64` a `decimal` one (Phase 893). It was type equality before, so an `int` argument to a
     /// `float` parameter was refused while the column codec read the same value into a `float`
     /// column. For the types that have a value space the answer is `Space.subsumes`'s (the
     /// `spaceRelationLaws` family pins the two together).
     let private fills (declared: ColumnType) (got: ColumnType) : bool = ColumnType.widens got declared
 
-    /// A validated cell at its parameter's declared type: an `int` that fills a `float` or `decimal`
-    /// parameter is handed on as that type, so a resolver reads the type it declared.
+    /// A validated cell at its parameter's declared type: an `int` that fills a `float`, `decimal` or
+    /// `int64` parameter, and an `int64` that fills a `decimal` one, is handed on as that type, so a resolver reads the type it declared.
     let private promote (declared: ColumnType) (c: Cell) : Cell =
         match declared, c with
         | FloatType, Int v -> Float(float v)
         | DecimalType, Int v -> Cell.decimal (string v) |> Option.defaultValue c
+        | Int64Type, Int v -> Int64(int64 v)
+        | DecimalType, Int64 v -> Cell.decimal (string v) |> Option.defaultValue c
         | _ -> c
 
     /// The Phase 27 determinism label this query keys its captures on: `Effect.determinismTag` of its
@@ -352,6 +356,8 @@ module Query =
         // `m`: `d` is a date's. The text is the payload as it stands, which is what keeps the
         // pre-image injective on cells (`cell_fields_injective` in `proofs/Query.fst`).
         | Decimal v -> "m", v
+        // `l`: an int64's canonical digits (Phase 893), apart from an `Int`'s `i`.
+        | Int64 v -> "l", string v
         | Null -> "n", ""
 
     /// The query grammar (Phase 225, D173): the declaration's shape fields (`QueryShape.keyFields`),
@@ -666,6 +672,10 @@ module Query =
     let private decimalPattern = "^-?[0-9]+(\\.[0-9]+)?$"
     let private datePattern = "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
 
+    /// The canonical text of an int64 (Phase 893): no leading zero, no `-0`, at most nineteen digits.
+    /// The codec refuses every other text, and a nineteen-digit text past the range as well.
+    let private int64Pattern = "^(0|-?[1-9][0-9]{0,18})$"
+
     /// The canonical instant text at a unit (Phase 422): whole seconds, or a fraction of up to the
     /// unit's digits with no trailing zero. The seconds pattern is the one this schema always wrote.
     let private timestampPattern (u: TimeUnit) =
@@ -695,6 +705,7 @@ module Query =
         | DateType -> JObj [ "type", JStr "string"; "pattern", JStr datePattern ]
         | TimestampType u -> JObj [ "type", JStr "string"; "pattern", JStr(timestampPattern u) ]
         | DecimalType -> JObj [ "type", JStr "string"; "pattern", JStr decimalPattern ]
+        | Int64Type -> JObj [ "type", JStr "string"; "pattern", JStr int64Pattern ]
 
     /// The schema of one result column: its type's schema, then (Phase 588) the field's label as
     /// `"title"` and its description as `"description"`, each only where the field states one, so a

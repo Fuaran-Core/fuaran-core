@@ -50,6 +50,7 @@ let private qColTag (t: ColumnType) : string =
     | DateType -> "date"
     | TimestampType u -> ColumnType.tag (TimestampType u)
     | DecimalType -> "decimal"
+    | Int64Type -> "int64"
 
 let private qModelColTag (t: ModelQuery.column_type) : string =
     match t with
@@ -60,6 +61,7 @@ let private qModelColTag (t: ModelQuery.column_type) : string =
     | ModelQuery.DateType -> "date"
     | ModelQuery.TimestampType u -> ColumnType.tag (TimestampType(qUnitOfModel u))
     | ModelQuery.DecimalType -> "decimal"
+    | ModelQuery.Int64Type -> "int64"
 
 
 // ---- Phase 398: the shape renderers are production's own codec (`QueryOracle.queryRenderers`) ----
@@ -311,6 +313,12 @@ let private genCellOf (t: ColumnType) (r: ConfRng.T) : Cell * ConfRng.T =
             ConfRng.choose [ "0"; "-3.5"; "0.1"; "12345678901234567890123456789012345.000000000001" ] r
 
         Cell.Decimal v, r1
+    | Int64Type ->
+        // The two extremes, zero, and a value past 2^53.
+        let v, r1 =
+            ConfRng.choose [ System.Int64.MinValue; System.Int64.MaxValue; 0L; 9007199254740993L ] r
+
+        Cell.Int64 v, r1
 
 /// A declaration: up to three params, names drawn WITH replacement, any type, either
 /// requiredness; every determinism source reached; its source a `Ref` or an embedded table,

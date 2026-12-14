@@ -1137,6 +1137,28 @@ let tests =
                   (sprintf "\"kitVersion\": \"%s\"" (LawVectorExport.kitVersion ()))
                   "stamped with this kit's version"
 
+          // ---- Phase 893: the 64-bit integer's documents ----------------------------------------
+
+          testCase "the int64 documents render byte-stable, reach every case with both verdicts, and carry unique ids"
+          <| fun _ ->
+              let once = LawVectorExport.Int64s.render ()
+              Expect.equal once (LawVectorExport.Int64s.render ()) "two renders produce the same bytes"
+              Expect.isFalse (once.Contains "\r") "no CR may reach a corpus byte-compared across three OSes"
+              let vectors = LawVectorExport.Int64s.allVectors ()
+
+              for case in [ "canonical"; "codecDecode"; "codecEncode"; "aggregate" ] do
+                  Expect.equal
+                      (vectors
+                       |> List.filter (fun v -> v.Case = case)
+                       |> List.map (fun v -> v.Expected |> List.head |> snd |> CorpusFile.renderCell)
+                       |> List.distinct
+                       |> List.sort)
+                      [ "\"accept\""; "\"reject\"" ]
+                      (sprintf "the %s vectors carry an accept and a refusal" case)
+
+              let ids = vectors |> List.map _.Id
+              Expect.equal (List.distinct ids) ids "vector ids are unique"
+
           testCase
               "the committed conformance/laws/decimal-laws.json agrees with this kit (its freshness is the exporter table\'s)"
           <| fun _ ->

@@ -94,6 +94,7 @@ module private Before =
         | Date s -> "d:" + s
         | Timestamp s -> "t:" + s
         | Decimal s -> "m:" + (DecimalText.tryCanonical s |> Option.defaultValue s)
+        | Int64 _ -> failwith "the frozen copy predates int64 (Phase 893); the differentials draw no int64 column"
         | Null -> "n:"
 
     let private admit (col: CellColumn) (c: Cell) : Result<Cell, AggregateError> =
@@ -165,7 +166,7 @@ module private Before =
                 if isNumeric then
                     k ()
                 else
-                    Error(IncompatibleAggType(fn, col.Type, [ IntType; FloatType; DecimalType ]))
+                    Error(IncompatibleAggType(fn, col.Type, [ IntType; FloatType; DecimalType; Int64Type ]))
 
             match fn with
             // The weighted four read a weight this oracle has no column for (Phase 617).
@@ -707,6 +708,7 @@ module private CellWalk =
             | StringType
             | DateType
             | TimestampType _ -> false
+            | Int64Type -> failwith "the frozen copy predates int64 (Phase 893); the differentials draw no int64 column"
 
         // The one accumulator this aggregate folds into (Phase 388). A numeric aggregate over a
         // non-numeric column folds nothing and is refused once the pass has admitted every cell.
@@ -726,7 +728,8 @@ module private CellWalk =
             | Mean
             | StdDev
             | Median when not isNumeric ->
-                passFold (fun _ -> Error(IncompatibleAggType(fn, col.Type, [ IntType; FloatType; DecimalType ])))
+                passFold (fun _ ->
+                    Error(IncompatibleAggType(fn, col.Type, [ IntType; FloatType; DecimalType; Int64Type ])))
             | Sum ->
                 match col.Type with
                 | DecimalType -> decimalSumFold ()
@@ -814,6 +817,13 @@ let private answer (r: Result<Cell, AggregateError>) : string =
 let private isFinite (f: float) =
     not (Double.IsNaN f || Double.IsInfinity f)
 
+/// The column types the two frozen aggregates above knew: every type but the int64 (Phase 893),
+/// which they predate. The differentials draw from these, in `ColumnType.all`'s order, so a seed
+/// draws the type it drew before; the int64 aggregates are `ColumnTests`' own. The one pre-int64 answer
+/// Phase 893 moved is the numeric list an `IncompatibleAggType` names, so the frozen copies name it as it now is.
+let private differentialTypes =
+    ColumnType.all |> List.filter (fun t -> t <> Int64Type)
+
 /// A seed-replayable column of any type, as its type and the cells drawn for it: nulls, the float
 /// edge values (NaN, both zeroes, an infinity, magnitudes whose sum or square leaves the range, a
 /// denormal), ints in float and decimal columns, decimal text canonical and not, a decimal past the
@@ -827,7 +837,7 @@ let private genColumn (seed: int) : ColumnType * Cell list =
         int (st >>> 1)
 
     let pick (n: int) = next () % n
-    let ty = ColumnType.all[pick ColumnType.all.Length]
+    let ty = differentialTypes[pick differentialTypes.Length]
 
     let floats =
         [| Float 0.0
@@ -870,6 +880,7 @@ let private genColumn (seed: int) : ColumnType * Cell list =
                     Int(pick 50)
                 else
                     Decimal decimals[pick decimals.Length]
+            | Int64Type -> failwith "differentialTypes holds no int64 (Phase 893)"
 
     ty, [ for _ in 1 .. pick 9 -> cellOf () ]
 
@@ -889,7 +900,7 @@ let private genTypedColumn (seed: int) : Column =
         int (st >>> 1)
 
     let pick (n: int) = next () % n
-    let ty = ColumnType.all[pick ColumnType.all.Length]
+    let ty = differentialTypes[pick differentialTypes.Length]
     let n = if pick 6 = 0 then pick 40 else pick 10
     let lead = if pick 3 = 0 then 1 + pick 3 else 0
 
@@ -1001,6 +1012,7 @@ let private genTypedColumn (seed: int) : Column =
           Data = Timestamps(unit, seconds, fraction, validity) }
     | DecimalType ->
         Column.ofDecimals "c" (view (fun () -> if pick 40 = 0 then "x" else decimals[pick decimals.Length])) validity
+    | Int64Type -> failwith "differentialTypes holds no int64 (Phase 893)"
 
 /// Two aggregate answers are the SAME answer: equal, with a float compared by its BITS — so `-0`
 /// and `0`, and two floats one ulp apart, are different answers. A float the column HOLDS and the
@@ -1389,7 +1401,7 @@ let tests =
                   | Ok col -> compare "cells" seed col
                   | Error _ -> ()
 
-              Expect.equal types.Count ColumnType.all.Length "every column type, each timestamp unit, was drawn"
+              Expect.equal types.Count differentialTypes.Length "every column type, each timestamp unit, was drawn"
               Expect.isGreaterThan compared 240000 "the differential compared a real population"
               Expect.isGreaterThan outside 3000 "a decimal text that is not decimal, refused by name"
               Expect.isGreaterThan incompatible 10000 "a numeric aggregate over a non-numeric column"

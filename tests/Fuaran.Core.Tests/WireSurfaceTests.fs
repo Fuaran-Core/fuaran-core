@@ -379,6 +379,7 @@ let private admittedSample (q: Query) : AdmittedQuery option =
         | BoolType -> Bool true
         | StringType -> Str "s"
         | DecimalType -> Decimal "1.5"
+        | Int64Type -> Int64 9007199254740993L
         | DateType -> Date "1970-01-01"
         | TimestampType _ -> Timestamp "1970-01-01T00:00:01Z"
 

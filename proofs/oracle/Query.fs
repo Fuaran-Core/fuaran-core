@@ -128,6 +128,7 @@ type column_type =
 | DateType
 | TimestampType of time_unit
 | DecimalType
+| Int64Type
 
 
 let uu___is_IntType : column_type  ->  Prims.bool = (fun ( projectee  :  column_type ) -> (match (projectee) with
@@ -198,6 +199,15 @@ let uu___is_DecimalType : column_type  ->  Prims.bool = (fun ( projectee  :  col
      false
      end))
 
+
+let uu___is_Int64Type : column_type  ->  Prims.bool = (fun ( projectee  :  column_type ) -> (match (projectee) with
+| Int64Type -> begin
+     true
+     end
+| uu___ -> begin
+     false
+     end))
+
 type cell =
 | Int of Prims.int
 | Float of Prims.string
@@ -207,6 +217,7 @@ type cell =
 | Timestamp of time_unit * Prims.string
 | Null
 | Decimal of Prims.string
+| Int64 of Prims.string
 
 
 let uu___is_Int : cell  ->  Prims.bool = (fun ( projectee  :  cell ) -> (match (projectee) with
@@ -325,6 +336,21 @@ let uu___is_Decimal : cell  ->  Prims.bool = (fun ( projectee  :  cell ) -> (mat
 
 let __proj__Decimal__item___0 : cell  ->  Prims.string = (fun ( projectee  :  cell ) -> (match (projectee) with
 | Decimal (_0) -> begin
+     _0
+     end))
+
+
+let uu___is_Int64 : cell  ->  Prims.bool = (fun ( projectee  :  cell ) -> (match (projectee) with
+| Int64 (_0) -> begin
+     true
+     end
+| uu___ -> begin
+     false
+     end))
+
+
+let __proj__Int64__item___0 : cell  ->  Prims.string = (fun ( projectee  :  cell ) -> (match (projectee) with
+| Int64 (_0) -> begin
      _0
      end))
 
@@ -1074,6 +1100,9 @@ let cell_type : cell  ->  FStar_Pervasives_Native.option<column_type> = (fun ( c
 | Decimal (uu___) -> begin
      FStar_Pervasives_Native.Some (DecimalType)
      end
+| Int64 (uu___) -> begin
+     FStar_Pervasives_Native.Some (Int64Type)
+     end
 | Null -> begin
      FStar_Pervasives_Native.None
      end))
@@ -1186,6 +1215,9 @@ let cell_tag : cell  ->  Prims.string = (fun ( c  :  cell ) -> (match (c) with
 | Decimal (uu___) -> begin
      "m"
      end
+| Int64 (uu___) -> begin
+     "l"
+     end
 | Null -> begin
      "n"
      end))
@@ -1216,6 +1248,9 @@ if v then begin
      v
      end
 | Decimal (v) -> begin
+     v
+     end
+| Int64 (v) -> begin
      v
      end
 | Null -> begin
@@ -1334,7 +1369,7 @@ let widens : column_type  ->  column_type  ->  Prims.bool = (fun ( from  :  colu
      (unit_widens a b)
      end
 | uu___ -> begin
-     (((Prims.op_Equals from target) || ((Prims.op_Equals from IntType) && (Prims.op_Equals target FloatType))) || ((Prims.op_Equals from IntType) && (Prims.op_Equals target DecimalType)))
+     (((((Prims.op_Equals from target) || ((Prims.op_Equals from IntType) && (Prims.op_Equals target FloatType))) || ((Prims.op_Equals from IntType) && (Prims.op_Equals target DecimalType))) || ((Prims.op_Equals from IntType) && (Prims.op_Equals target Int64Type))) || ((Prims.op_Equals from Int64Type) && (Prims.op_Equals target DecimalType)))
      end))
 
 
@@ -2063,6 +2098,9 @@ let column_tag : column_type  ->  Prims.string = (fun ( t  :  column_type ) -> (
      end
 | DecimalType -> begin
      "decimal"
+     end
+| Int64Type -> begin
+     "int64"
      end))
 
 
@@ -2106,7 +2144,12 @@ if (Prims.op_Equals s "timestamp_us") then begin
 if (Prims.op_Equals s "timestamp_ns") then begin
      FStar_Pervasives_Native.Some (TimestampType (Nanoseconds))
      end else begin
+      
+if (Prims.op_Equals s "int64") then begin
+     FStar_Pervasives_Native.Some (Int64Type)
+     end else begin
      FStar_Pervasives_Native.None
+     end
      end
      end
      end

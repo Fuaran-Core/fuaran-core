@@ -10,6 +10,7 @@ type column_data<'num, 'flt> =
 | Dates of Prims.list<Prims.int> * validity
 | Timestamps of Temporal.time_unit * Prims.list<Prims.int> * FStar_Pervasives_Native.option<Prims.list<Prims.int>> * validity
 | Decimals of Prims.list<Prims.list<WireCanon.ch>> * validity
+| Int64s of Prims.list<Prims.list<WireCanon.ch>> * validity
 
 
 let uu___is_Ints = (fun ( projectee  :  column_data<'num, 'flt> ) -> (match (projectee) with
@@ -171,6 +172,27 @@ let __proj__Decimals__item__mask = (fun ( projectee  :  column_data<'num, 'flt> 
      end))
 
 
+let uu___is_Int64s = (fun ( projectee  :  column_data<'num, 'flt> ) -> (match (projectee) with
+| Int64s (values, mask) -> begin
+     true
+     end
+| uu___ -> begin
+     false
+     end))
+
+
+let __proj__Int64s__item__values = (fun ( projectee  :  column_data<'num, 'flt> ) -> (match (projectee) with
+| Int64s (values, mask) -> begin
+     values
+     end))
+
+
+let __proj__Int64s__item__mask = (fun ( projectee  :  column_data<'num, 'flt> ) -> (match (projectee) with
+| Int64s (values, mask) -> begin
+     mask
+     end))
+
+
 let data_type = (fun ( d  :  column_data<'num, 'flt> ) -> (match (d) with
 | Ints (uu___, uu___1) -> begin
      WireColumn.IntType
@@ -192,6 +214,9 @@ let data_type = (fun ( d  :  column_data<'num, 'flt> ) -> (match (d) with
      end
 | Decimals (uu___, uu___1) -> begin
      WireColumn.DecimalType
+     end
+| Int64s (uu___, uu___1) -> begin
+     WireColumn.Int64Type
      end))
 
 
@@ -215,6 +240,9 @@ let data_mask = (fun ( d  :  column_data<'num, 'flt> ) -> (match (d) with
      v
      end
 | Decimals (uu___, v) -> begin
+     v
+     end
+| Int64s (uu___, v) -> begin
      v
      end))
 
@@ -249,6 +277,9 @@ let data_len = (fun ( d  :  column_data<'num, 'flt> ) -> (match (d) with
      end
 | Decimals (xs, uu___) -> begin
      (units xs)
+     end
+| Int64s (xs, uu___) -> begin
+     (units xs)
      end))
 
 
@@ -272,6 +303,9 @@ let data_wf = (fun ( d  :  column_data<'num, 'flt> ) -> (match (d) with
      (WireColumn.same_len xs v)
      end
 | Decimals (xs, v) -> begin
+     (WireColumn.same_len xs v)
+     end
+| Int64s (xs, v) -> begin
      (WireColumn.same_len xs v)
      end))
 
@@ -425,6 +459,9 @@ let to_cells = (fun ( c  :  typed_column<'num, 'flt> ) -> (match (c.col_data) wi
      end
 | Decimals (xs, v) -> begin
      (cells_of (fun ( uu___  :  Prims.list<WireCanon.ch> ) -> WireColumn.Decimal (uu___)) xs v)
+     end
+| Int64s (xs, v) -> begin
+     (cells_of (fun ( uu___  :  Prims.list<WireCanon.ch> ) -> WireColumn.Int64 (uu___)) xs v)
      end))
 
 
@@ -596,6 +633,21 @@ let pick_decimal = (fun ( h  :  WireColumn.host<'num, 'flt> ) ( c  :  WireColumn
 | WireColumn.Int (i) -> begin
      Fits ((h.int_text i))
      end
+| WireColumn.Int64 (s) -> begin
+     Fits (s)
+     end
+| uu___ -> begin
+     (outside c)
+     end))
+
+
+let pick_int64 = (fun ( h  :  WireColumn.host<'num, 'flt> ) ( c  :  WireColumn.cell<'num, 'flt> ) -> (match (c) with
+| WireColumn.Int64 (s) -> begin
+     Fits (s)
+     end
+| WireColumn.Int (i) -> begin
+     Fits ((h.int_text i))
+     end
 | uu___ -> begin
      (outside c)
      end))
@@ -747,6 +799,15 @@ let storage_of_cells = (fun ( h  :  WireColumn.host<'num, 'flt> ) ( name  :  Pri
 | WireColumn.Bad (e) -> begin
      WireColumn.Bad (e)
      end)
+     end
+| WireColumn.Int64Type -> begin
+     (match ((fill name ty ((WireColumn.zero_ch)::[]) (pick_int64 h) cs)) with
+| WireColumn.Good (xs, m) -> begin
+     WireColumn.Good (Int64s (xs, m))
+     end
+| WireColumn.Bad (e) -> begin
+     WireColumn.Bad (e)
+     end)
      end))
 
 
@@ -835,6 +896,9 @@ let data_eq = (fun ( d  :  column_data<'num, 'flt> ) ( e  :  column_data<'num, '
 | (Decimals (xs, vx), Decimals (ys, vy)) -> begin
      (present_equal xs vx ys vy)
      end
+| (Int64s (xs, vx), Int64s (ys, vy)) -> begin
+     (present_equal xs vx ys vy)
+     end
 | uu___ -> begin
      false
      end))
@@ -870,6 +934,9 @@ let not_finite = (fun ( h  :  WireColumn.host<'num, 'flt> ) ( f  :  'flt ) -> (n
 
 
 let not_canonical : Prims.list<WireCanon.ch>  ->  Prims.bool = (fun ( s  :  Prims.list<WireCanon.ch> ) -> (not ((WireColumn.is_canonical s))))
+
+
+let not_int64 : Prims.list<WireCanon.ch>  ->  Prims.bool = (fun ( s  :  Prims.list<WireCanon.ch> ) -> (not ((WireColumn.is_int64_text s))))
 
 
 let day_out : Prims.int  ->  Prims.bool = (fun ( d  :  Prims.int ) -> (not ((Temporal.is_day_in_range d))))
@@ -912,6 +979,14 @@ if (first_present_bad (not_finite h) xs v) then begin
 | Decimals (xs, v) -> begin
       
 if (first_present_bad not_canonical xs v) then begin
+     FStar_Pervasives_Native.Some (WireColumn.MalformedShape)
+     end else begin
+     FStar_Pervasives_Native.None
+     end
+     end
+| Int64s (xs, v) -> begin
+      
+if (first_present_bad not_int64 xs v) then begin
      FStar_Pervasives_Native.Some (WireColumn.MalformedShape)
      end else begin
      FStar_Pervasives_Native.None
@@ -1151,6 +1226,9 @@ let values = (match (c.col_data) with
      end
 | Decimals (xs, v) -> begin
      (values_json_t h WireColumn.DecimalType (fun ( uu___  :  Prims.list<WireCanon.ch> ) -> WireCanon.JStr (uu___)) xs v)
+     end
+| Int64s (xs, v) -> begin
+     (values_json_t h WireColumn.Int64Type (fun ( uu___  :  Prims.list<WireCanon.ch> ) -> WireCanon.JStr (uu___)) xs v)
      end)
 in WireCanon.JObj ((((WireColumn.values_key), (WireCanon.JArr (values))))::(((WireColumn.validity_key), (WireCanon.JArr ((validity_json_t (data_len c.col_data) (col_mask c))))))::[])))
 
@@ -1311,6 +1389,9 @@ let zeroed_col = (fun ( h  :  WireColumn.host<'num, 'flt> ) ( c  :  typed_column
      end
 | Decimals (xs, v) -> begin
      (zeroed WireColumn.dec_zero xs v)
+     end
+| Int64s (xs, v) -> begin
+     (zeroed ((WireColumn.zero_ch)::[]) xs v)
      end))
 
 

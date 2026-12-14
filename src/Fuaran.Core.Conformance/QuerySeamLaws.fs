@@ -351,6 +351,8 @@ module internal QuerySeamLaws =
                 | TimestampType TimeUnit.Microseconds -> Timestamp "2026-10-02T00:00:00.0005Z"
                 | TimestampType TimeUnit.Nanoseconds -> Timestamp "2026-10-02T00:00:00.0000005Z"
                 | DecimalType -> Decimal "1.5"
+                // Past int32, so a declared `int` cannot be filled by accident of magnitude.
+                | Int64Type -> Int64 5000000000L
 
             // The numeric types are where both seams carry a number: there the widening IS the space
             // relation. A query cell is typed, so a `string` parameter takes no `int` cell, where a

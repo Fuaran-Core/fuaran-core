@@ -1208,6 +1208,8 @@ module ColumnDiff =
             | IntType -> [| Int 3 |]
             | FloatType -> [| Float nan; Int 3 |]
             | DecimalType -> [| Decimal "1.50"; Int 3 |]
+            // Phase 893: an int64 column holds every int64, so its one wild cell is a widened `Int`.
+            | Int64Type -> [| Int 3 |]
             // Phase 422: a date column holds days, so a `Date` whose text names no day cannot be
             // built (`ofCells` refuses it as the model's validate does); the date column has no
             // wild cell of its own any more.
@@ -1241,6 +1243,11 @@ module ColumnDiff =
                     | 0 -> Int(draw 50 - 25)
                     | 1 -> Decimal(sprintf "%d.%d" (draw 90 - 45) (1 + draw 9))
                     | _ -> Decimal(string (draw 2000 - 1000))
+                | Int64Type ->
+                    match draw 3 with
+                    | 0 -> Int(draw 50 - 25)
+                    | 1 -> Int64(int64 (draw 2001 - 1000) * 9007199254740993L)
+                    | _ -> Int64(int64 (draw 2001 - 1000))
 
         let build (n: string) (ty: ColumnType) (cells: Cell list) : Column =
             match Column.ofCells n ty cells with

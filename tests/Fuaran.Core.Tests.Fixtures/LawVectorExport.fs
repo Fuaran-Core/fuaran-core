@@ -1140,6 +1140,7 @@ module LawVectorExport =
             | Date s -> jobj [ "kind", jstr "date"; "text", jstr s ]
             | Timestamp s -> jobj [ "kind", jstr "timestamp"; "text", jstr s ]
             | Decimal s -> jobj [ "kind", jstr "decimal"; "text", jstr s ]
+            | Int64 i -> jobj [ "kind", jstr "int64"; "text", jstr (string i) ]
 
         let internal argsJson (args: (string * Cell) list) : CorpusCell =
             args
@@ -2145,20 +2146,14 @@ module LawVectorExport =
 
         let fileName = "decimal-laws.json"
 
-        let private accept (members: (string * CorpusCell) list) = ("verdict", jstr "accept") :: members
+        let internal accept (members: (string * CorpusCell) list) = ("verdict", jstr "accept") :: members
 
-        let private reject (error: string) =
+        let internal reject (error: string) =
             [ "verdict", jstr "reject"; "error", jstr error ]
 
-        /// A cell as the documents write it.
-        let private cellJson (c: Cell) : CorpusCell =
-            match c with
-            | Null -> jobj [ "kind", jstr "null" ]
-            | Int i -> jobj [ "kind", jstr "int"; "text", jstr (string i) ]
-            | Decimal s -> jobj [ "kind", jstr "decimal"; "text", jstr s ]
-            | other -> failwithf "the decimal documents write no %A cell" other
-
-        let private columnErrorClass (e: ColumnError) : string =
+        /// A cell as the documents write it: the decimal documents' and, since Phase 893, the int64
+        /// documents' (an `int64` at its canonical digits).
+        let internal columnErrorClass (e: ColumnError) : string =
             match e with
             | NotJson _ -> "NotJson"
             | MissingField _ -> "MissingField"
@@ -2170,7 +2165,7 @@ module LawVectorExport =
             | Malformed _ -> "Malformed"
             | RaggedColumns _ -> "RaggedColumns"
 
-        let private aggregateErrorClass (e: AggregateError) : string =
+        let internal aggregateErrorClass (e: AggregateError) : string =
             match e with
             | IncompatibleAggType _ -> "IncompatibleAggType"
             | AggregateOverflow _ -> "AggregateOverflow"
@@ -2333,7 +2328,7 @@ module LawVectorExport =
 
         /// A codec outcome as these vectors record it: the canonical bytes, or the refusal's class
         /// (`NotJson` for a parse refusal, whichever parse fault it was).
-        let private codecCells (o: ColumnOracle.Outcome) : CorpusCell =
+        let internal codecCells (o: ColumnOracle.Outcome) : CorpusCell =
             match o with
             | Ok canonical -> jobj (accept [ "canonical", jstr canonical ])
             | Error cls -> jobj (reject (cls.Split('/')[0]))
@@ -2427,7 +2422,7 @@ module LawVectorExport =
                           ColumnOracle.encode codecCells t
                           |> VectorOracle.admit Map.empty ("encode-" + name)
                       | other -> failwithf "the decimal column for encode-%s did not build: %A" name other
-                    Input = [ "cells", jarr (cells |> List.map cellJson) ]
+                    Input = [ "cells", jarr (cells |> List.map QueryGrants.cellJson) ]
                     Expected =
                       match source cells |> Result.bind ColumnCodec.tryEncode with
                       | Ok text -> accept [ "canonical", jstr text ]
@@ -2436,7 +2431,9 @@ module LawVectorExport =
                   { Id = "aggregate-" + name
                     Case = "aggregate"
                     Model = None
-                    Input = [ "fn", jstr (aggFnTag fn); "cells", jarr (cells |> List.map cellJson) ]
+                    Input =
+                      [ "fn", jstr (aggFnTag fn)
+                        "cells", jarr (cells |> List.map QueryGrants.cellJson) ]
                     Expected =
                       match aggregate fn cells with
                       | Ok cell -> accept [ "token", jstr (Cell.token cell) ]
@@ -2464,6 +2461,191 @@ module LawVectorExport =
             CorpusFile.render
                 { Head =
                     [ "family", jstr "decimal"
+                      "kitVersion", jstr stamp
+                      "description", jstr description ]
+                  Items = "vectors"
+                  Rows = allVectors () |> List.map renderVector }
+
+        let render () : string = renderAt (kitVersion ())
+
+    // -----------------------------------------------------------------------
+    //  the 64-bit integer's documents (Phase 893)
+    // -----------------------------------------------------------------------
+    //  An `int64` crosses the wire as the JSON string of its canonical decimal digits, and every
+    //  host holds every value in [-2^63, 2^63-1] exactly: under Fable an `int64` is a BigInt, on
+    //  every other host a 64-bit integer. These vectors are the authored inputs a host mirrors: the
+    //  text's reader, the codec over an int64 column (and over a decimal column an int64 widens
+    //  into), and `Column.aggregate` over one. Written as the decimal documents are, with their
+    //  helpers.
+
+    module Int64s =
+
+        let fileName = "int64-laws.json"
+
+        /// A one-column int64 document (column `c`) whose `values` array is `values`, raw JSON.
+        let document (values: string list) : string =
+            "{\"schema\":[{\"name\":\"c\",\"type\":\"int64\"}],\"columns\":{\"c\":{\"values\":["
+            + String.concat "," values
+            + "],\"validity\":["
+            + (values |> List.map (fun _ -> "true") |> String.concat ",")
+            + "]}}}"
+
+        /// The one-column document of type `ty` over `cells`, or the construction's refusal.
+        let source (ty: ColumnType) (cells: Cell list) : Result<DataSource, ColumnError> =
+            Column.ofCells "c" ty cells
+            |> Result.map (fun col ->
+                Embedded
+                    { Schema = [ Field.create "c" ty ]
+                      Columns = [ col ] })
+
+        /// `Column.aggregate` over an int64 column `c` holding `cells`.
+        let aggregate (fn: AggFn) (cells: Cell list) : Result<Cell, AggregateError> =
+            match Column.ofCells "c" Int64Type cells with
+            | Ok col -> Column.aggregate fn col
+            | Error e -> failwithf "int64 column c did not build: %A" e
+
+        // ---- the authored inputs ----
+
+        /// `Int64Text.tryParse`: the bounds, a value past 2^53, and every refused form.
+        let canonicalInputs: (string * string) list =
+            [ "max", "9223372036854775807"
+              "min", "-9223372036854775808"
+              "past-2-53", "9007199254740993"
+              "zero", "0"
+              "negative", "-42"
+              "refused-past-max", "9223372036854775808"
+              "refused-past-min", "-9223372036854775809"
+              "refused-twenty-digits", "10000000000000000000"
+              "refused-negative-zero", "-0"
+              "refused-leading-zero", "007"
+              "refused-leading-plus", "+1"
+              "refused-lone-minus", "-"
+              "refused-empty", ""
+              "refused-leading-space", " 1"
+              "refused-point", "1.0"
+              "refused-exponent", "1e3"
+              "refused-hex", "0x10"
+              "refused-separator-underscore", "1_000"
+              "refused-arabic-indic-digit", "\u0661" ]
+
+        /// The codec's decode: `values` arrays, raw JSON. Only a canonical text is read.
+        let decodeInputs: (string * string list) list =
+            [ "extremes", [ "\"9223372036854775807\""; "\"-9223372036854775808\""; "\"0\"" ]
+              "past-2-53", [ "\"9007199254740993\""; "\"-9007199254740993\"" ]
+              "refuses-past-max", [ "\"9223372036854775808\"" ]
+              "refuses-past-min", [ "\"-9223372036854775809\"" ]
+              "refuses-leading-zero", [ "\"007\"" ]
+              "refuses-negative-zero", [ "\"-0\"" ]
+              "refuses-plus", [ "\"+1\"" ]
+              "refuses-integer-token", [ "42" ]
+              "refuses-bool", [ "true" ] ]
+
+        /// The codec's guarded encode: an int64 column (an `Int` widened into it), a decimal column an
+        /// `Int64` widens into, and the refused retypes.
+        let encodeInputs: (string * ColumnType * Cell list) list =
+            [ "extremes", Int64Type, [ Int64 System.Int64.MaxValue; Null; Int64 System.Int64.MinValue; Int 7 ]
+              "into-decimal", DecimalType, [ Int64 System.Int64.MinValue; Decimal "0.5"; Null ]
+              "refuses-float", Int64Type, [ Float 1.0 ]
+              "refuses-into-float", FloatType, [ Int64 1L ]
+              "refuses-into-int", IntType, [ Int64 1L ] ]
+
+        /// `Column.aggregate` over an int64 column: values a double cannot hold exactly.
+        let aggregateColumn: Cell list =
+            [ Int64 System.Int64.MaxValue
+              Int64 9007199254740993L
+              Null
+              Int64 -9007199254740993L
+              Int64 System.Int64.MinValue
+              Int64 9007199254740993L
+              Int 7 ]
+
+        let aggregateInputs: (string * AggFn * Cell list) list =
+            [ "sum", Sum, [ Int64 9007199254740993L; Int64 1L; Int64 -3L; Null ]
+              "sum-at-max", Sum, [ Int64(System.Int64.MaxValue - 1L); Int64 1L ]
+              "sum-returns-within", Sum, [ Int64 System.Int64.MaxValue; Int64 -1L; Int64 1L ]
+              "sum-past-max", Sum, [ Int64 System.Int64.MaxValue; Int64 1L ]
+              "sum-past-min", Sum, [ Int64 System.Int64.MinValue; Int64 -2L ]
+              "min", Min, aggregateColumn
+              "max", Max, aggregateColumn
+              "count", Count, aggregateColumn
+              "count-distinct", CountDistinct, aggregateColumn
+              "mean", Mean, aggregateColumn
+              "median", Median, aggregateColumn
+              "stddev", StdDev, aggregateColumn ]
+
+        // ---- the vectors, computed by calling the kit ----
+
+        let internal allVectors () : Vector list =
+            [ for name, text in canonicalInputs ->
+                  { Id = "canonical-" + name
+                    Case = "canonical"
+                    Model = None
+                    Input = [ "text", jstr text ]
+                    Expected =
+                      match Int64Text.tryParse text with
+                      | Some i -> Decimals.accept [ "canonical", jstr (string i) ]
+                      | None -> Decimals.reject "notInt64" }
+              for name, values in decodeInputs ->
+                  let doc = document values
+
+                  { Id = "decode-" + name
+                    Case = "codecDecode"
+                    Model =
+                      ColumnOracle.decode ColumnOracle.CodecRow Decimals.codecCells doc
+                      |> VectorOracle.admit Map.empty ("decode-" + name)
+                    Input = [ "document", jstr doc ]
+                    Expected =
+                      match ColumnCodec.decode doc with
+                      | Ok src -> Decimals.accept [ "canonical", jstr (ColumnCodec.encode src) ]
+                      | Error e -> Decimals.reject (Decimals.columnErrorClass e) }
+              for name, ty, cells in encodeInputs ->
+                  { Id = "encode-" + name
+                    Case = "codecEncode"
+                    Model =
+                      match source ty cells with
+                      | Ok(Embedded t) ->
+                          ColumnOracle.encode Decimals.codecCells t
+                          |> VectorOracle.admit Map.empty ("encode-" + name)
+                      | _ -> None
+                    Input =
+                      [ "type", jstr (ColumnType.tag ty)
+                        "cells", jarr (cells |> List.map QueryGrants.cellJson) ]
+                    Expected =
+                      match source ty cells |> Result.bind ColumnCodec.tryEncode with
+                      | Ok text -> Decimals.accept [ "canonical", jstr text ]
+                      | Error e -> Decimals.reject (Decimals.columnErrorClass e) }
+              for name, fn, cells in aggregateInputs ->
+                  { Id = "aggregate-" + name
+                    Case = "aggregate"
+                    Model = None
+                    Input =
+                      [ "fn", jstr (Decimals.aggFnTag fn)
+                        "cells", jarr (cells |> List.map QueryGrants.cellJson) ]
+                    Expected =
+                      match aggregate fn cells with
+                      | Ok cell -> Decimals.accept [ "token", jstr (Cell.token cell) ]
+                      | Error e -> Decimals.reject (Decimals.aggregateErrorClass e) } ]
+
+        let private description =
+            "The 64-bit integer (Phase 893): authored inputs over every behaviour a host mirrors, each `expected` "
+            + "computed by calling the pinned kit. No seed: nothing is drawn. Every vector expects `verdict` accept or "
+            + "reject; a reject names its class. Every value in [-2^63, 2^63-1] is held exactly. `canonical` reads "
+            + "`text` and expects the same text back: an optional '-', ASCII digits with no leading zero, never '-0', "
+            + "inside the range; anything else is `notInt64`. `codecDecode` decodes a one-column int64 `document` and "
+            + "expects its canonical re-encoding; an int64 is a JSON string of its canonical digits on the wire, and a "
+            + "text out of shape or out of range is a `MalformedShape`, a JSON number a `TypeMismatch`. `codecEncode` "
+            + "builds column `c` of `type` from `cells` ({kind, text}; a null cell has no text) and expects the "
+            + "guarded encode's canonical bytes: an int widens into int64 and an int64 into decimal, and an int64 "
+            + "into float or int is a `TypeMismatch`. `aggregate` folds `fn` over an int64 column and expects the "
+            + "result cell's token (`l:` an int64, `i:` an int, `f:` a float): Sum is exact and refuses a total past "
+            + "64 bits as `AggregateOverflow`, Min and Max return the winning cell, Count and CountDistinct an int, "
+            + "and Mean, Median and StdDev (the population form) read each value at its nearest double."
+
+        /// Rendered with an explicit `kitVersion`, as `Decimals.renderAt` is.
+        let renderAt (stamp: string) : string =
+            CorpusFile.render
+                { Head =
+                    [ "family", jstr "int64"
                       "kitVersion", jstr stamp
                       "description", jstr description ]
                   Items = "vectors"
@@ -2752,6 +2934,9 @@ module LawVectorExport =
     let decimalPath (corpusDir: string) : string =
         Path.Combine(familyDir corpusDir, Decimals.fileName)
 
+    let int64Path (corpusDir: string) : string =
+        Path.Combine(familyDir corpusDir, Int64s.fileName)
+
     let fieldPath (corpusDir: string) : string =
         Path.Combine(familyDir corpusDir, Fields.fileName)
 
@@ -2788,7 +2973,9 @@ module LawVectorExport =
           documentPath corpusDir, Documents.renderAt stamp
           argumentPath corpusDir, Arguments.renderAt stamp
           queryGrantPath corpusDir, QueryGrants.renderAt stamp
-          queryDeclarationPath corpusDir, QueryDeclarations.renderAt stamp ]
+          queryDeclarationPath corpusDir, QueryDeclarations.renderAt stamp
+          // Phase 893 — appended, so every earlier file keeps its place.
+          int64Path corpusDir, Int64s.renderAt stamp ]
 
     /// Every law file under `corpusDir`, stamped with this kit's own version.
     let emitted (corpusDir: string) : (string * string) list = emittedAt (kitVersion ()) corpusDir

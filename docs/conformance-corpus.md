@@ -20,6 +20,7 @@ conformance/
   laws/field-laws.json         the schema field's documents (`render laws`, since Phase 427)
   laws/propagation-laws.json   the propagation vectors (`render laws`, since Phase 538)
   laws/capability-gate-laws.json the registry's gate, decision context and grant as data (`render laws`, since Phase 650; no corpus copy yet)
+  laws/int64-laws.json         the 64-bit integer's documents (`render laws`, since Phase 893; no corpus copy yet)
   laws/manifest.json           the law families' own index + per-host adoption (`render laws`, since Phase 564; never the corpus's laws/manifest.json)
   apply/skeleton-apply.json    the skeleton-op apply contract (`render apply`)
   apply/manifest.json          the apply family's own index + per-host adoption (`render apply`)
@@ -52,6 +53,7 @@ is read from this repository's own `conformance/`:
 | `decimal` | `laws/decimal-laws.json` | AUTHORED documents — inputs chosen to reach every behaviour DECISIONS.md D72 pins, each answer computed by the kit; no seed |
 | `fieldLaws` | `laws/field-laws.json` | AUTHORED documents — the schema field's canonical bytes, decode and refusals (Phase 427); no seed |
 | `propagationLaws` | `laws/propagation-laws.json` | a DRAWN family — the cases `propagationEvalLaws` draws from its seed, by the families' own generator, each answer computed by calling `Fuaran.Core.Propagation` (Phase 538) |
+| `int64` | `laws/int64-laws.json` | AUTHORED documents — the int64 text's reader, the codec over an int64 column and the column an int64 widens into, and the aggregates (Phase 893, DECISIONS.md D311); no seed; in this repository's corpus only |
 | `capabilityGateLaws` | `laws/capability-gate-laws.json` | AUTHORED documents over a DECLARED gate table — a grant's identity, the named decisions and the dispatch outcomes (Phase 650); no seed; in this repository's corpus only (below) |
 
 #### The `capabilityGateLaws` family: what a port must reproduce
@@ -96,6 +98,19 @@ resolves to nothing counting `0`. The four cases:
 The corpus carries the file's first copy, its `laws/manifest.json` row and the producer record (fuaran#2328);
 `LawVectorExport.manifestRows` lists the row, so `render laws <corpus dir>` and the asked manifest leg
 check it like the other three.
+
+#### The `int64` family: what a host must reproduce
+
+A host that mirrors the 64-bit integer (`ColumnType.Int64Type`, `Cell.Int64`, `Int64Text`) certifies against
+`laws/int64-laws.json`, read as the `decimal` family is read: `id`, `case`, `input`, `expected`, and a `reject`
+naming its class. `canonical` reads `text` and answers it back, or `notInt64` for anything that is not an optional
+`-` and ASCII digits with no leading zero, never `-0`, inside [-2^63, 2^63-1]. `codecDecode` decodes a one-column
+int64 document: a value is the JSON string of its canonical digits, a JSON number is a `TypeMismatch` and a text
+out of shape or range a `MalformedShape`. `codecEncode` builds column `c` of `type` from `cells` (an `int` widens
+into `int64`, an `int64` into `decimal`; an `int64` into `float` or `int` is a `TypeMismatch`). `aggregate` answers
+the result cell's token: `Sum` exact (`l:`), refused as `AggregateOverflow` past 64 bits; `Count` an `i:`; the
+float statistics at each value's nearest double. Under Fable an `int64` is a BigInt; a host holds every value
+exactly.
 
 #### The `decimal` family: what a host must reproduce
 
@@ -758,6 +773,7 @@ is red:
 | `laws/decimal-laws.json` | `DecimalText` | `decimal-text-differential` | 49 of 75 (`canonical`, `compare`, `add`) |
 | `laws/decimal-laws.json` | `WireColumn` | `column-codec-differential` | 7 of 75 (`codecDecode`, `codecEncode`) |
 | `laws/field-laws.json` | `WireColumn` | `field-codec-differential` | 24 of 43 (`fieldEncode`, `codecDecode`) |
+| `laws/int64-laws.json` | `WireColumn` | `column-codec-differential` | 11 of 45 (`codecDecode`, and the `codecEncode` vectors whose column builds) |
 | `laws/capability-laws.json` | `Capability` | `capability-differential` | 96 of 144 (`validateArgs`, `invocationKey`, `declarationRefused`) |
 | `laws/capability-gate-laws.json` | `Capability` | `capability-differential` | 14 of 41 (`invocationIdentity`, `grantCovers`) |
 | `apply/skeleton-apply.json` | `TreeOps` | `tree-differential` | 25 of 25 |

@@ -30,6 +30,7 @@ module Fuaran.Core.ParityVectors
 
 open Fuaran.Core
 open Fuaran.Core.ParityQueryDeclarationRows
+open Fuaran.Core.ParityInt64Rows
 
 /// A non-ASCII input spanning the UTF-8 length classes: 2-byte (e-acute), 3-byte (CJK), and a
 /// surrogate pair (U+1F600). Written as escapes rather than literal characters so the vectors do
@@ -251,20 +252,6 @@ let private decToFloat (s: string) : string =
     match DecimalText.tryToFloat s with
     | Some f -> FloatLayout.canonical f
     | None -> "refused"
-
-/// A codec refusal's class. Exhaustive, so a case added to `ColumnError` is a build error here rather
-/// than a row that reads `<other>`.
-let private columnErrorClass (e: ColumnError) : string =
-    match e with
-    | NotJson _ -> "NotJson"
-    | MissingField _ -> "MissingField"
-    | MalformedShape _ -> "MalformedShape"
-    | UnknownType _ -> "UnknownType"
-    | TypeMismatch _ -> "TypeMismatch"
-    | LengthMismatch _ -> "LengthMismatch"
-    | NonFiniteFloat _ -> "NonFiniteFloat"
-    | Malformed _ -> "Malformed"
-    | RaggedColumns _ -> "RaggedColumns"
 
 /// `ColumnCodec.tryEncode`'s answer over a one-column decimal source: `ok:<canonical bytes>`, or
 /// `refused:<class>`. A cell outside the decimal type is refused by `Column.ofCells` since Phase
@@ -996,6 +983,7 @@ let private documentOf (text: string) : string =
     | Some canonical -> asciiOr canonical
     | None -> "none"
 
+
 /// The named table: `(label, value)` pairs, each value computed by calling a public surface
 /// and ASCII by construction. Only the first part of what `lines` emits — the hash and
 /// sanitiser sweeps follow it there — and its order is part of the comparison.
@@ -1617,6 +1605,8 @@ let vectors: (string * string) list =
     @ queryDeclarationRows
     // Phase 617 — appended after every earlier row, so each keeps its place.
     @ weightedRows
+    // Phase 893 — appended after every earlier row, so each keeps its place.
+    @ int64Rows
 
 /// The hash SWEEP's inputs — absorbed from the retired `tests/hash-parity-probe` (Phase 217), so the
 /// arithmetic cases that separate the two pipelines are run on every cross-pipeline check rather

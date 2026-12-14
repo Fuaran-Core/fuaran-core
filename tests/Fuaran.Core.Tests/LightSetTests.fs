@@ -45,7 +45,8 @@ let private computeCellToken (c: Cell) : string option =
     | Date s -> Some("d:" + s)
     | Timestamp s -> Some("t:" + s)
     | Null -> Some "n:"
-    | Decimal _ -> None
+    | Decimal _
+    | Int64 _ -> None
 
 let private units (codes: int list) : string =
     codes |> List.map (fun c -> string (char c)) |> String.concat ""

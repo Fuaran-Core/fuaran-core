@@ -113,6 +113,8 @@ type column_type =
   | DateType
   | TimestampType : time_unit -> column_type
   | DecimalType
+  (* Phase 893 — appended. *)
+  | Int64Type
 
 (* F#: `Cell`. A float crosses as an opaque carrier — the seam reads its TYPE and hands the
    carrier to the float renderer, and nothing else. A decimal's carrier is its text, which is
@@ -122,7 +124,8 @@ type column_type =
    this module does not model and `Temporal.fst` does; the seam reads the unit as the cell's type
    and the text as its payload, and the oracle host computes the unit from the text at the edge.
    The F# declares `Decimal` after `Null`, so that the published cases keep their tags; the order
-   of the cases is nothing any clause here reads. *)
+   of the cases is nothing any clause here reads. An `int64` (Phase 893) crosses as its canonical
+   decimal text, the payload the F# writes for it (`string v`), so the model carries that text. *)
 type cell =
   | Int       : int -> cell
   | Float     : string -> cell
@@ -132,6 +135,7 @@ type cell =
   | Timestamp : time_unit -> string -> cell
   | Null      : cell
   | Decimal   : string -> cell
+  | Int64     : string -> cell
 
 (* F#: `HostEffect`. *)
 type host_effect =
@@ -243,6 +247,7 @@ let cell_type (c:cell) : Tot (option column_type) =
   | Date _ -> Some DateType
   | Timestamp u _ -> Some (TimestampType u)
   | Decimal _ -> Some DecimalType
+  | Int64 _ -> Some Int64Type
   | Null -> None
 
 (* F#: `Effect.determinismTag` — the canonical label of a set: `"deterministic"` for the empty set,
@@ -299,6 +304,7 @@ let cell_tag (c:cell) : Tot string =
   | Date _ -> "d"
   | Timestamp _ _ -> "t"
   | Decimal _ -> "m"
+  | Int64 _ -> "l"
   | Null -> "n"
 
 (* F#: `Query.cellFields`, second component — the cell's scalar rendering. *)
@@ -311,6 +317,7 @@ let cell_payload (rn:renderers) (c:cell) : Tot string =
   | Date v -> v
   | Timestamp _ v -> v
   | Decimal v -> v
+  | Int64 v -> v
   | Null -> ""
 
 (* F#: `List.sortBy fst`'s insertion step — a STABLE sort, so a binding lands before the first
@@ -392,14 +399,17 @@ let rec param_names (ps:list query_param) : Tot (list string) =
   | [] -> []
   | p :: t -> p.p_name :: param_names t
 
-(* F#: `ColumnType.widens` — THE widening lattice (Phase 295): the identity, or one of the two
-   lossless promotions, `int` into `float` and `int` into `decimal`. A cell of type `from` fills a
+(* F#: `ColumnType.widens` — THE widening lattice (Phase 295): the identity, or one of the
+   lossless promotions, `int` into `float` and `int` into `decimal`, and (Phase 893) `int` into
+   `int64` and `int64` into `decimal`. A cell of type `from` fills a
    parameter of type `target` exactly when it widens; until Phase 295 the seam asked type
    equality, refusing an `int` for a `float` parameter the column codec reads it into. *)
 let widens (from target:column_type) : Tot bool =
   match from, target with
   | TimestampType a, TimestampType b -> unit_widens a b
-  | _ -> from = target || (from = IntType && target = FloatType) || (from = IntType && target = DecimalType)
+  | _ ->
+    from = target || (from = IntType && target = FloatType) || (from = IntType && target = DecimalType)
+    || (from = IntType && target = Int64Type) || (from = Int64Type && target = DecimalType)
 
 (* F#: `validateParams`'s local `checkArgs` — step 1, in the caller's arg order. *)
 let rec check_args (ps:list query_param) (declared:list string) (a:arguments)
@@ -2442,6 +2452,7 @@ let column_tag (t:column_type) : Tot string =
   | TimestampType Microseconds -> "timestamp_us"
   | TimestampType Nanoseconds -> "timestamp_ns"
   | DecimalType -> "decimal"
+  | Int64Type -> "int64"
 
 (* F#: `ColumnType.all |> List.map (fun t -> ColumnType.tag t, t)` looked up — `QueryWire.columnTypeOf`'s
    table. *)
@@ -2456,6 +2467,7 @@ let column_of_tag (s:string) : Tot (option column_type) =
   else if s = "timestamp_ms" then Some (TimestampType Milliseconds)
   else if s = "timestamp_us" then Some (TimestampType Microseconds)
   else if s = "timestamp_ns" then Some (TimestampType Nanoseconds)
+  else if s = "int64" then Some Int64Type
   else None
 
 let column_tag_roundtrip (t:column_type) : Lemma (column_of_tag (column_tag t) == Some t) = ()

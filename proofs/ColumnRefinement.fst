@@ -138,6 +138,9 @@ type column_data (num flt: eqtype) =
   | Dates      : values:list int -> mask:validity -> column_data num flt
   | Timestamps : u:time_unit -> values:list int -> fraction:option (list int) -> mask:validity -> column_data num flt
   | Decimals   : values:list (list ch) -> mask:validity -> column_data num flt
+  (* Phase 893: an `int64` vector, each element read as its canonical decimal text — the form
+     `WireColumn` carries an `int64` in (its header), so no integer enters the extraction. *)
+  | Int64s     : values:list (list ch) -> mask:validity -> column_data num flt
 
 (* F#: `ColumnData.Type` — the case. *)
 let data_type (#num #flt: eqtype) (d: column_data num flt) : Tot column_type =
@@ -149,6 +152,7 @@ let data_type (#num #flt: eqtype) (d: column_data num flt) : Tot column_type =
   | Dates _ _ -> DateType
   | Timestamps u _ _ _ -> TimestampType u
   | Decimals _ _ -> DecimalType
+  | Int64s _ _ -> Int64Type
 
 (* F#: `ColumnData.Validity`. *)
 let data_mask (#num #flt: eqtype) (d: column_data num flt) : Tot validity =
@@ -160,6 +164,7 @@ let data_mask (#num #flt: eqtype) (d: column_data num flt) : Tot validity =
   | Dates _ v -> v
   | Timestamps _ _ _ v -> v
   | Decimals _ v -> v
+  | Int64s _ v -> v
 
 (* F#: `List.length xs` as a list — the count the extraction cannot carry, written as the shape
    `same_len` compares (the header's "counts"). *)
@@ -178,6 +183,7 @@ let data_len (#num #flt: eqtype) (d: column_data num flt) : Tot (list unit) =
   | Dates xs _ -> units xs
   | Timestamps _ xs _ _ -> units xs
   | Decimals xs _ -> units xs
+  | Int64s xs _ -> units xs
 
 (* The mask is the values' length — what `Table.validate`'s clause (e) names first when it is not
    (`LengthMismatch`), and the premise under which the map is a bijection. *)
@@ -190,6 +196,7 @@ let data_wf (#num #flt: eqtype) (d: column_data num flt) : Tot bool =
   | Dates xs v -> same_len xs v
   | Timestamps _ xs _ v -> same_len xs v
   | Decimals xs v -> same_len xs v
+  | Int64s xs v -> same_len xs v
 
 (* F#: `Column = { Name; Data }`; `Column.Type` is `Data.Type`. *)
 type typed_column (num flt: eqtype) = {
@@ -263,6 +270,7 @@ let to_cells (#num #flt: eqtype) (c: typed_column num flt) : Tot (list (cell num
   | Dates xs v -> cells_of date_cell xs v
   | Timestamps u xs f v -> cells_of (ts_cell u) (pairs xs f) v
   | Decimals xs v -> cells_of Decimal xs v
+  | Int64s xs v -> cells_of Int64 xs v
 
 (* THE REFINEMENT MAP. The typed column as the list column `WireColumn` models: its name, the type
    its case carries, and its cells. *)
@@ -302,7 +310,8 @@ let cell_at (#num #flt: eqtype) (i: nat) (c: typed_column num flt) : Tot (cell n
      | Strs xs _ -> (match nth xs i with Some x -> Str x | None -> Null)
      | Dates xs _ -> (match nth xs i with Some x -> date_cell x | None -> Null)
      | Timestamps u xs f _ -> (match nth (pairs xs f) i with Some p -> ts_cell u p | None -> Null)
-     | Decimals xs _ -> (match nth xs i with Some x -> Decimal x | None -> Null))
+     | Decimals xs _ -> (match nth xs i with Some x -> Decimal x | None -> Null)
+     | Int64s xs _ -> (match nth xs i with Some x -> Int64 x | None -> Null))
 
 (* The indexed read IS the list read: at every row the vector has, `cell i c` is the i-th of
    `toCells c`. (A present row past the vector's end is production's out-of-range read, which the
@@ -337,6 +346,7 @@ let cell_at_is_nth_to_cells (#num #flt: eqtype) (c: typed_column num flt) (i: na
   | Dates xs v -> cells_of_nth (date_cell #num #flt) xs v i
   | Timestamps u xs f v -> cells_of_nth (ts_cell #num #flt u) (pairs xs f) v i
   | Decimals xs v -> cells_of_nth (Decimal #num #flt) xs v i
+  | Int64s xs v -> cells_of_nth (Int64 #num #flt) xs v i
 
 (* ======================================================================================
    2. `Column.ofCells` (F#: `storageOfCells` — `outside`, the per-type `pick`, `fill`) and
@@ -403,6 +413,15 @@ let pick_timestamp (#num #flt: eqtype) (u: time_unit) (c: cell num flt) : Tot (p
 let pick_decimal (#num #flt: eqtype) (h: host num flt) (c: cell num flt) : Tot (picked (list ch)) =
   match c with
   | Decimal s -> Fits s
+  | Int i -> Fits (h.int_text i)
+  (* Phase 893: an `int64` widens into a decimal as its digits. *)
+  | Int64 s -> Fits s
+  | _ -> outside c
+
+(* F#: the `Int64Type` row's `OfCell` (Phase 893) — an `Int64`, or an `Int` widened. *)
+let pick_int64 (#num #flt: eqtype) (h: host num flt) (c: cell num flt) : Tot (picked (list ch)) =
+  match c with
+  | Int64 s -> Fits s
   | Int i -> Fits (h.int_text i)
   | _ -> outside c
 
@@ -489,6 +508,10 @@ let storage_of_cells (#num #flt: eqtype) (h: host num flt) (name: list ch) (ty: 
       (match fill name ty dec_zero (pick_decimal h) cs with
        | Good (xs, m) -> Good (Decimals xs m)
        | Bad e -> Bad e)
+  | Int64Type ->
+      (match fill name ty [zero_ch] (pick_int64 h) cs with
+       | Good (xs, m) -> Good (Int64s xs m)
+       | Bad e -> Bad e)
 
 (* F#: `Column.ofCells`. *)
 let of_cells (#num #flt: eqtype) (h: host num flt) (name: list ch) (ty: column_type)
@@ -547,6 +570,7 @@ let data_eq (#num #flt: eqtype) (d e: column_data num flt) : Tot bool =
   | Timestamps ux xs fx vx, Timestamps uy ys fy vy ->
       ux = uy && present_equal xs vx ys vy && same_fraction (units xs) vx fx fy
   | Decimals xs vx, Decimals ys vy -> present_equal xs vx ys vy
+  | Int64s xs vx, Int64s ys vy -> present_equal xs vx ys vy
   | _ -> false
 
 (* F#: the record's structural `=` over `Column`: the name, and `Data.Equals`. *)
@@ -575,6 +599,9 @@ let rec first_present_bad (#a: Type) (bad: a -> bool) (xs: list a) (v: validity)
    `not (isCanonical s)` for the three texts. *)
 let not_finite (#num #flt: eqtype) (h: host num flt) (f: flt) : Tot bool = not (h.finite f)
 let not_canonical (s: list ch) : Tot bool = not (is_canonical s)
+(* Phase 893: the model's int64 element is text, so its scan asks the text's form; production's
+   `int64` vector holds no other, and its row refuses nothing. *)
+let not_int64 (s: list ch) : Tot bool = not (is_int64_text s)
 (* Phase 422: `not (TemporalText.isDayInRange d)` and `not (isInstantInRange u second fraction)`. *)
 let day_out (d: int) : Tot bool = not (is_day_in_range d)
 let instant_out (u: time_unit) (p: int & int) : Tot bool = not (is_instant_in_range u (fst p) (snd p))
@@ -602,6 +629,8 @@ let first_uncarriable_t (#num #flt: eqtype) (h: host num flt) (c: typed_column n
          if first_present_bad (not_finite h) xs v then Some (NonFiniteFloat c.col_name) else None
      | Decimals xs v ->
          if first_present_bad not_canonical xs v then Some MalformedShape else None
+     | Int64s xs v ->
+         if first_present_bad not_int64 xs v then Some MalformedShape else None
      | Dates xs v ->
          if first_present_bad day_out xs v then Some MalformedShape else None
      | Timestamps u xs f v ->
@@ -733,7 +762,8 @@ let column_json_t (#num #flt: eqtype) (h: host num flt) (c: typed_column num flt
      | Strs xs v -> values_json_t h StringType JStr xs v
      | Dates xs v -> values_json_t h DateType date_json xs v
      | Timestamps u xs f v -> values_json_t h (TimestampType u) (ts_json u) (pairs xs f) v
-     | Decimals xs v -> values_json_t h DecimalType JStr xs v) in
+     | Decimals xs v -> values_json_t h DecimalType JStr xs v
+     | Int64s xs v -> values_json_t h Int64Type JStr xs v) in
   JObj [ (values_key, JArr values);
          (validity_key, JArr (validity_json_t (data_len c.col_data) (col_mask c))) ]
 
@@ -829,6 +859,7 @@ let to_cells_length (#num #flt: eqtype) (c: typed_column num flt)
   | Dates xs v -> cells_of_length (date_cell #num #flt) xs v; units_length xs
   | Timestamps u xs f v -> cells_of_length (ts_cell #num #flt u) (pairs xs f) v; pairs_length xs f; units_length xs
   | Decimals xs v -> cells_of_length (Decimal #num #flt) xs v; units_length xs
+  | Int64s xs v -> cells_of_length (Int64 #num #flt) xs v; units_length xs
 
 (* ---- 5b. THEOREM `to_cells_of_cells`: `toCells (ofCells n ty cs)` is `norm_cells ty cs` ----
 
@@ -897,6 +928,10 @@ let pick_timestamp_agrees (#num #flt: eqtype) (h: host num flt) (u: time_unit) (
 [@@ noextract_to "FSharp"]
 let pick_decimal_agrees (#num #flt: eqtype) (h: host num flt) (c: cell num flt)
   : Lemma (ensures pick_agrees h DecimalType (pick_decimal h) Decimal c) = ()
+
+[@@ noextract_to "FSharp"]
+let pick_int64_agrees (#num #flt: eqtype) (h: host num flt) (c: cell num flt)
+  : Lemma (ensures pick_agrees h Int64Type (pick_int64 h) Int64 c) = ()
 #pop-options
 
 (* The timestamp arm hands its fractions to `normalFraction`, which may drop them to `None`: that
@@ -980,6 +1015,9 @@ let to_cells_of_cells (#num #flt: eqtype) (h: host num flt) (name: list ch) (ty:
   | DecimalType ->
       FStar.Classical.forall_intro (pick_decimal_agrees h);
       fill_cells_of h name ty dec_zero (pick_decimal h) Decimal cs
+  | Int64Type ->
+      FStar.Classical.forall_intro (pick_int64_agrees h);
+      fill_cells_of h name ty [zero_ch] (pick_int64 h) Int64 cs
 
 (* ---- and WHEN it builds: exactly when no present cell is outside the column's type ---- *)
 
@@ -1050,6 +1088,10 @@ let pick_timestamp_outside (#num #flt: eqtype) (u: time_unit) (c: cell num flt)
 [@@ noextract_to "FSharp"]
 let pick_decimal_outside (#num #flt: eqtype) (h: host num flt) (c: cell num flt)
   : Lemma (ensures pick_outside DecimalType (pick_decimal h) c) = ()
+
+[@@ noextract_to "FSharp"]
+let pick_int64_outside (#num #flt: eqtype) (h: host num flt) (c: cell num flt)
+  : Lemma (ensures pick_outside Int64Type (pick_int64 h) c) = ()
 #pop-options
 
 [@@ noextract_to "FSharp"]
@@ -1094,6 +1136,9 @@ let of_cells_good_iff (#num #flt: eqtype) (h: host num flt) (name: list ch) (ty:
   | DecimalType ->
       FStar.Classical.forall_intro (pick_decimal_outside h);
       fill_good_iff name ty dec_zero (pick_decimal h) cs
+  | Int64Type ->
+      FStar.Classical.forall_intro (pick_int64_outside h);
+      fill_good_iff name ty [zero_ch] (pick_int64 h) cs
 
 (* `WireColumn`'s clause (e) asks `outside` before anything else and the canonical form after, so
    a list column it passes is one every cell of fits and every temporal text of reads. *)
@@ -1395,6 +1440,7 @@ let of_cells_to_cells (#num #flt: eqtype) (h: host num flt) (c: typed_column num
        | Good (ps, m) -> rebuilt_timestamps_eq #num #flt u xs f v ps
        | Bad _ -> ())
   | Decimals xs v -> all_present_always xs v; fill_cells_of_inverts c.col_name DecimalType dec_zero (pick_decimal h) (Decimal #num #flt) always xs v
+  | Int64s xs v -> all_present_always xs v; fill_cells_of_inverts c.col_name Int64Type [zero_ch] (pick_int64 h) (Int64 #num #flt) always xs v
 
 (* The absent rows hold the type's zero — `absentSlot`'s value, which is what `ofCells` and decode
    write there. *)
@@ -1407,6 +1453,7 @@ let zeroed_col (#num #flt: eqtype) (h: host num flt) (c: typed_column num flt) :
   | Dates xs v -> zeroed 0 xs v
   | Timestamps _ xs f v -> zeroed (0, 0) (pairs xs f) v
   | Decimals xs v -> zeroed dec_zero xs v
+  | Int64s xs v -> zeroed [zero_ch] xs v
 
 (* The fraction vector is in Phase 422's normal form: `None` for a seconds column and where no
    present row has a fraction, else the vector, of the seconds' length — what `ofCells` and decode
@@ -1441,6 +1488,7 @@ let of_cells_to_cells_exact (#num #flt: eqtype) (h: host num flt) (c: typed_colu
       fill_cells_of_inverts c.col_name (TimestampType u) (0, 0) (pick_timestamp #num #flt u) (ts_cell #num #flt u) (instant_in u) (pairs xs f) v;
       pairs_apart xs f
   | Decimals xs v -> all_present_always xs v; fill_cells_of_inverts c.col_name DecimalType dec_zero (pick_decimal h) (Decimal #num #flt) always xs v
+  | Int64s xs v -> all_present_always xs v; fill_cells_of_inverts c.col_name Int64Type [zero_ch] (pick_int64 h) (Int64 #num #flt) always xs v
 #pop-options
 
 (* Every column `ofCells` builds is well-formed and zeroed — so the exact form covers it. *)
@@ -1515,6 +1563,7 @@ let of_cells_wf_zeroed (#num #flt: eqtype) (h: host num flt) (name: list ch) (ty
        | Good (ps, m) -> timestamps_built_normal u ps m
        | Bad _ -> ())
   | DecimalType -> fill_wf_zeroed name ty dec_zero (pick_decimal h) cs
+  | Int64Type -> fill_wf_zeroed name ty [zero_ch] (pick_int64 h) cs
 
 (* WELL-FORMEDNESS IS NEEDED, exhibited: a one-element int column with an EMPTY mask reads its one
    row as absent, and `ofCells` of that hands back a mask of one bit — not the column's mask, so not
@@ -1647,6 +1696,10 @@ let float_scan (#num #flt: eqtype) (h: host num flt) (name: list ch) (x: flt)
 let decimal_scan (#num #flt: eqtype) (h: host num flt) (name: list ch) (x: list ch)
   : Lemma (ensures scan_agrees h name DecimalType (Decimal #num #flt) not_canonical MalformedShape x) = ()
 
+[@@ noextract_to "FSharp"]
+let int64_scan (#num #flt: eqtype) (h: host num flt) (name: list ch) (x: list ch)
+  : Lemma (ensures scan_agrees h name Int64Type (Int64 #num #flt) not_int64 MalformedShape x) = ()
+
 (* The date scan: `date_text` is canonical exactly on the range (`Temporal.date_text_canonical`). *)
 [@@ noextract_to "FSharp"]
 let date_scan (#num #flt: eqtype) (h: host num flt) (name: list ch) (x: int)
@@ -1716,6 +1769,10 @@ let first_uncarriable_agree (#num #flt: eqtype) (h: host num flt) (c: typed_colu
       FStar.Classical.forall_intro (decimal_scan #num #flt h n);
       all_present_always xs v;
       first_uncarriable_scan h n DecimalType Decimal not_canonical MalformedShape always xs v
+  | Int64s xs v ->
+      FStar.Classical.forall_intro (int64_scan #num #flt h n);
+      all_present_always xs v;
+      first_uncarriable_scan h n Int64Type Int64 not_int64 MalformedShape always xs v
   | Dates xs v ->
       FStar.Classical.forall_intro (date_scan #num #flt h n);
       all_present_always xs v;
@@ -1929,6 +1986,9 @@ let timestamp_wrap (#num #flt: eqtype) (h: host num flt) (u: time_unit) (p: int 
 [@@ noextract_to "FSharp"]
 let decimal_wrap (#num #flt: eqtype) (h: host num flt) (x: list ch)
   : Lemma (ensures wrap_agrees h DecimalType (Decimal #num #flt) (JStr #num #flt) x) = ()
+[@@ noextract_to "FSharp"]
+let int64_wrap (#num #flt: eqtype) (h: host num flt) (x: list ch)
+  : Lemma (ensures wrap_agrees h Int64Type (Int64 #num #flt) (JStr #num #flt) x) = ()
 #pop-options
 
 (* The column: one case at a time. Well-formedness is NOT needed — both walks run the values'
@@ -1967,6 +2027,10 @@ let column_json_agree (#num #flt: eqtype) (h: host num flt) (c: typed_column num
       FStar.Classical.forall_intro (decimal_wrap #num #flt h);
       values_json_agree h DecimalType Decimal JStr xs v;
       validity_json_agree #(list ch) #num #flt Decimal xs v
+  | Int64s xs v ->
+      FStar.Classical.forall_intro (int64_wrap #num #flt h);
+      values_json_agree h Int64Type Int64 JStr xs v;
+      validity_json_agree #(list ch) #num #flt Int64 xs v
 
 [@@ noextract_to "FSharp"]
 let placeholder_agree (#num #flt: eqtype) (n: list ch) (cs: list (typed_column num flt))
@@ -2037,6 +2101,7 @@ let norm_cells_vacuous (#num #flt: eqtype) (h: host num flt) (c: typed_column nu
   | Dates xs v -> norm_cells_fixed h DateType date_cell xs v
   | Timestamps u xs f v -> norm_cells_fixed h (TimestampType u) (ts_cell u) (pairs xs f) v
   | Decimals xs v -> norm_cells_fixed h DecimalType Decimal xs v
+  | Int64s xs v -> norm_cells_fixed h Int64Type Int64 xs v
 
 (* The normal form of a typed table: one column per schema entry, the table's own column of that
    name (the placeholder where there is none, which `validate` never lets through). Nothing is

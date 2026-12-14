@@ -773,7 +773,7 @@ let whereOrderByTests =
 
           testCase "a literal of every column type round-trips with the bytes the column codec writes (Phase 514)"
           <| fun _ ->
-              // One column of each of the ten types, an equality on each: the literal's bytes are the
+              // One column of each of the eleven types, an equality on each: the literal's bytes are the
               // column codec's one-cell writer's, and they read back through its one-cell reader.
               let literals =
                   [ IntType, Int -7, "-7"
@@ -791,7 +791,8 @@ let whereOrderByTests =
                     "\"2026-01-01T00:00:01.000125Z\""
                     TimestampType TimeUnit.Nanoseconds,
                     Timestamp "2026-01-01T00:00:01.000000125Z",
-                    "\"2026-01-01T00:00:01.000000125Z\"" ]
+                    "\"2026-01-01T00:00:01.000000125Z\""
+                    Int64Type, Int64 9007199254740993L, "\"9007199254740993\"" ]
 
 
               Expect.equal
@@ -1362,7 +1363,7 @@ let private queryRefusals528: (string * string) list =
       "{\"$type\":\"policyRefused\",\"allowed\":[],\"policy\":\"p\",\"reason\":\"r\"}",
       "unknown $type 'policyRefused'; expected one of 'noSuchQuery', 'duplicateQuery', 'unknownParam', 'paramTypeMismatch', 'requiredParamsUnbound', 'sourceNotResolved', 'executionFailed', 'timeout', 'requiredParamsNull', 'duplicateParam', 'queryPolicyRefused', 'queryApprovalRequired', 'unreadableArgs', 'unknownColumn', 'predicateTypeMismatch', 'predicateNotApplicable', 'illFormedLiteral', 'duplicateSortColumn', 'predicateNotHonoured', 'orderNotHonoured', 'illFormedSource'"
       "{\"$type\":\"paramTypeMismatch\",\"name\":\"p\",\"expected\":\"int\",\"got\":\"blob\"}",
-      "unknown value 'blob'; expected one of 'int', 'float', 'bool', 'string', 'date', 'timestamp', 'decimal', 'timestamp_ms', 'timestamp_us', 'timestamp_ns'"
+      "unknown value 'blob'; expected one of 'int', 'float', 'bool', 'string', 'date', 'timestamp', 'decimal', 'timestamp_ms', 'timestamp_us', 'timestamp_ns', 'int64'"
       "{\"$type\":\"predicateNotApplicable\",\"predicate\":\"like\",\"column\":\"c\",\"columnType\":\"string\"}",
       "unknown value 'like'; expected one of 'equalTo', 'greaterThan', 'atLeast', 'lessThan', 'atMost', 'contains', 'isNull', 'isNotNull'"
       "{\"$type\":\"unreadableArgs\",\"error\":{\"code\":\"Nope\",\"path\":[],\"expected\":\"e\",\"message\":\"m\"}}",
@@ -1397,8 +1398,8 @@ let private shapeRefusals528: (string * string * string * string) list =
       "OutOfRange at $[\"where\"][1][\"value\"]: out of range: the filter on column 'revenue' compares with a value a float column cannot carry; expected a float value"
       "\"type\":\"float\",\"value\"",
       "\"type\":\"blob\",\"value\"",
-      "UnknownTag at $[\"where\"][1][\"type\"]: unknown value 'blob'; expected one of 'int', 'float', 'bool', 'string', 'date', 'timestamp', 'decimal', 'timestamp_ms', 'timestamp_us', 'timestamp_ns'",
-      "UnknownTag at $[\"where\"][1][\"type\"]: unknown value 'blob'; expected one of 'int', 'float', 'bool', 'string', 'date', 'timestamp', 'decimal', 'timestamp_ms', 'timestamp_us', 'timestamp_ns'"
+      "UnknownTag at $[\"where\"][1][\"type\"]: unknown value 'blob'; expected one of 'int', 'float', 'bool', 'string', 'date', 'timestamp', 'decimal', 'timestamp_ms', 'timestamp_us', 'timestamp_ns', 'int64'",
+      "UnknownTag at $[\"where\"][1][\"type\"]: unknown value 'blob'; expected one of 'int', 'float', 'bool', 'string', 'date', 'timestamp', 'decimal', 'timestamp_ms', 'timestamp_us', 'timestamp_ns', 'int64'"
       "\"direction\":\"descending\"",
       "\"direction\":\"down\"",
       "UnknownTag at $[\"orderBy\"][0][\"direction\"]: unknown case 'down' of enum 'SortDirection'; expected one of 'ascending', 'descending'",
@@ -1582,7 +1583,7 @@ let seamBaselineTests528 =
                   (QueryCodec.decodeDetailedWith ReadPolicy.Strict doc
                    |> Result.mapError DecodeError.render)
                   (Error
-                      "UnknownTag at $[\"params\"][0][\"type\"]: unknown value 'blob'; expected one of 'int', 'float', 'bool', 'string', 'date', 'timestamp', 'decimal', 'timestamp_ms', 'timestamp_us', 'timestamp_ns'")
+                      "UnknownTag at $[\"params\"][0][\"type\"]: unknown value 'blob'; expected one of 'int', 'float', 'bool', 'string', 'date', 'timestamp', 'decimal', 'timestamp_ms', 'timestamp_us', 'timestamp_ns', 'int64'")
                   "the earlier-read fault wins"
 
           testCase "the query seam's captured journal is pinned, and a pinned journal replays to the same answers"

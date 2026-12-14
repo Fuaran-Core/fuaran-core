@@ -96,7 +96,9 @@
            makes an `Int` in a decimal column decode at all.
          * `int_floats_finite` — the float of an int is finite. It is what lets the widened cell
            through the `validate` decode ends in.
-       Both are facts about .NET's `Int32`, true of every one of its values, and sampled by the
+         * `int_text_int64` (Phase 893) — the decimal text of an int is canonical int64 text. It is
+           what makes an `Int` in an int64 column decode.
+       All three are facts about .NET's `Int32`, true of every one of its values, and sampled by the
        differential rather than proved here. Section 8 shows each is NECESSARY, not merely
        convenient: a host where one fails is a host where the round trip is an error.
 
@@ -112,6 +114,14 @@
        theorems still need of it only what they needed before: `validate` and `decodeCell` ask the
        same predicate of the same text, and a unit's reading is the coarsest unit widened
        (`Temporal.unit_of_coarsest`), which is what makes a validated timestamp decode.
+
+     - THE 64-BIT INTEGER IS TEXT (Phase 893). An `int64` crosses the wire as the JSON string of
+       its canonical decimal digits, and the model carries it as that text: `Int64 s`, with
+       `is_int64_text` the shape (an optional `-`, then `0` or digits with no leading zero, and no `-0`) and the range (the magnitude, by
+       length and then digit by digit, against the two bounds' digits). No integer enters the
+       extraction. Production holds an `int64` and writes `string i`; that the two agree — the
+       text of every `int64` is canonical, and every canonical text is one `int64`'s — is the
+       bridge's, sampled by the differential, exactly as `int_text` is for an `Int32`.
 
      - THE DECIMAL CANONICALISER IS MODELLED, not abstracted, because it is trimming and no
        arithmetic: `parts`, `render` and `tryCanonical` clause for clause over the character
@@ -186,6 +196,8 @@ type column_type =
   | DateType
   | TimestampType : u:time_unit -> column_type
   | DecimalType
+  (* Phase 893 — appended, so every earlier case keeps its place. *)
+  | Int64Type
 
 (* F#: `Cell`, in declaration order — `Decimal` after `Null`, as production has it so that every
    case published before it kept its tag. Text is a character list, as it is everywhere in
@@ -199,6 +211,8 @@ type cell (num flt: eqtype) =
   | Timestamp : s:list ch -> cell num flt
   | Null      : cell num flt
   | Decimal   : s:list ch -> cell num flt
+  (* Phase 893 — an `int64`, as its canonical decimal text (see the header). *)
+  | Int64     : s:list ch -> cell num flt
 
 (* F#: `{ Name: string; Type: ColumnType; Cells: Cell list }`. `type` is a keyword here. *)
 type column (num flt: eqtype) = {
@@ -311,13 +325,14 @@ let tag (t: column_type) : Tot (list ch) =
   | TimestampType Nanoseconds -> app timestamp_tag [CPlain "_"; CPlain "n"; CPlain "s"]
   | DecimalType ->
       [CHexCh HDd; CHexCh HDe; CHexCh HDc; CPlain "i"; CPlain "m"; CHexCh HDa; CPlain "l"]
+  | Int64Type -> [CPlain "i"; CPlain "n"; CPlain "t"; CHexCh HD6; CHexCh HD4]
 
 (* F#: `ColumnType.all`, in its order — which is `ofTag`'s search order. The three sub-second
    timestamp types are APPENDED after `DecimalType` (Phase 422), so the enumeration keeps its
-   earlier prefix in its earlier order. *)
+   earlier prefix in its earlier order, and `Int64Type` after them (Phase 893). *)
 let all_types : list column_type =
   [IntType; FloatType; BoolType; StringType; DateType; TimestampType Seconds; DecimalType;
-   TimestampType Milliseconds; TimestampType Microseconds; TimestampType Nanoseconds]
+   TimestampType Milliseconds; TimestampType Microseconds; TimestampType Nanoseconds; Int64Type]
 
 (* F#: `List.tryFind (fun t -> tag t = s)`. *)
 let rec find_tag (s: list ch) (ts: list column_type) : Tot (option column_type) (decreases ts) =
@@ -328,9 +343,10 @@ let rec find_tag (s: list ch) (ts: list column_type) : Tot (option column_type) 
 (* F#: `ColumnType.ofTag`. *)
 let of_tag (s: list ch) : Tot (option column_type) = find_tag s all_types
 
-(* F#: `ColumnType.widens`, clause for clause: `Int -> Float`, `Int -> Decimal`, a coarser
-   timestamp unit into a finer one (`TimeUnit.widens`, Phase 422), else the identity (production
-   compares `ordinal`s, which is the identity). *)
+(* F#: `ColumnType.widens`, clause for clause: `Int -> Float`, `Int -> Decimal`, `Int -> Int64`
+   and `Int64 -> Decimal` (Phase 893; `Int64 -> Float` is not a widening), a coarser timestamp unit
+   into a finer one (`TimeUnit.widens`, Phase 422), else the identity (production compares `tag`s,
+   which is the identity). *)
 let widens (from target: column_type) : Tot bool =
   match from, target with
   | TimestampType a, TimestampType b -> unit_widens a b
@@ -338,6 +354,8 @@ let widens (from target: column_type) : Tot bool =
       from = target
       || (from = IntType && target = FloatType)
       || (from = IntType && target = DecimalType)
+      || (from = IntType && target = Int64Type)
+      || (from = Int64Type && target = DecimalType)
 
 (* F#: `Cell.typeOf`. *)
 let type_of (#num #flt: eqtype) (c: cell num flt) : Tot (option column_type) =
@@ -351,6 +369,7 @@ let type_of (#num #flt: eqtype) (c: cell num flt) : Tot (option column_type) =
      on; so a timestamp widens into every finer column and a seconds column refuses a fraction. *)
   | Timestamp s -> Some (TimestampType (unit_of s))
   | Decimal _ -> Some DecimalType
+  | Int64 _ -> Some Int64Type
   | Null -> None
 
 (* ======================================================================================
@@ -539,6 +558,103 @@ let try_canonical_is_idempotent (s: list ch)
 let dec_zero_is_canonical () : Lemma (ensures is_canonical dec_zero) =
   assert_norm (is_canonical dec_zero)
 
+(* ---- 2b. THE 64-BIT INTEGER'S TEXT (F#: `Int64Text.isCanonical`; Phase 893) ----
+
+   The shape is an optional `-`, then `0` or digits with no leading zero, and never `-0`; the range is the magnitude against the digits
+   of 9223372036854775807 (a non-negative text) or 9223372036854775808 (a negative one). The
+   magnitude is compared by length and then digit by digit, as production compares it — no number
+   is formed, here or there. *)
+
+(* The ten decimal digits, in order. *)
+let dec_order : list ch =
+  [CHexCh HD0; CHexCh HD1; CHexCh HD2; CHexCh HD3; CHexCh HD4;
+   CHexCh HD5; CHexCh HD6; CHexCh HD7; CHexCh HD8; CHexCh HD9]
+
+(* Does `a` come strictly before `b` in `order`? *)
+let rec comes_before (a b: ch) (order: list ch) : Tot bool (decreases order) =
+  match order with
+  | [] -> false
+  | c :: t -> if c = b then false else if c = a then true else comes_before a b t
+
+(* F#: `String.CompareOrdinal` of two digit strings of one length, `<= 0`. *)
+let rec digits_le (a b: list ch) : Tot bool (decreases a) =
+  match a, b with
+  | [], [] -> true
+  | x :: xt, y :: yt -> if x = y then digits_le xt yt else comes_before x y dec_order
+  | _ -> false
+
+(* Is `a` strictly shorter than `b`? *)
+let rec shorter (#t: Type) (a b: list t) : Tot bool (decreases a) =
+  match a, b with
+  | [], _ :: _ -> true
+  | _ :: at, _ :: bt -> shorter at bt
+  | _ -> false
+
+(* The magnitude of a digit run with no leading zero is at most `bound`'s: shorter, or as long
+   (neither shorter) and not after it digit by digit. *)
+let magnitude_le (a bound: list ch) : Tot bool =
+  shorter a bound || (not (shorter bound a) && digits_le a bound)
+
+(* 9223372036854775807, the largest int64's digits. *)
+let int64_max_digits : list ch =
+  [CHexCh HD9; CHexCh HD2; CHexCh HD2; CHexCh HD3; CHexCh HD3; CHexCh HD7; CHexCh HD2;
+   CHexCh HD0; CHexCh HD3; CHexCh HD6; CHexCh HD8; CHexCh HD5; CHexCh HD4; CHexCh HD7;
+   CHexCh HD7; CHexCh HD5; CHexCh HD8; CHexCh HD0; CHexCh HD7]
+
+(* 9223372036854775808, the smallest int64's magnitude. *)
+let int64_min_digits : list ch =
+  [CHexCh HD9; CHexCh HD2; CHexCh HD2; CHexCh HD3; CHexCh HD3; CHexCh HD7; CHexCh HD2;
+   CHexCh HD0; CHexCh HD3; CHexCh HD6; CHexCh HD8; CHexCh HD5; CHexCh HD4; CHexCh HD7;
+   CHexCh HD7; CHexCh HD5; CHexCh HD8; CHexCh HD0; CHexCh HD8]
+
+(* A digit run with no leading zero, `0` itself admitted. *)
+let no_leading_zero (s: list ch) : Tot bool =
+  match s with
+  | c :: _ :: _ -> c <> zero_ch
+  | _ -> true
+
+(* F#: `Int64Text.isCanonical`. *)
+let is_int64_text (s: list ch) : Tot bool =
+  match s with
+  | [] -> false
+  | c0 :: rest ->
+      if c0 = CMinus then
+        is_digits rest
+        && (match rest with
+            | c :: _ -> c <> zero_ch
+            | [] -> false)
+        && magnitude_le rest int64_min_digits
+      else is_digits s && no_leading_zero s && magnitude_le s int64_max_digits
+
+(* `trim_start` leaves a digit run that does not start with a zero as it is. *)
+[@@ noextract_to "FSharp"]
+let trim_start_keeps (s: list ch)
+  : Lemma (requires (match s with
+                     | c :: _ -> c <> zero_ch
+                     | [] -> True))
+          (ensures trim_start s == s) =
+  match s with
+  | [] -> ()
+  | _ :: _ -> ()
+
+(* CANONICAL INT64 TEXT IS CANONICAL DECIMAL TEXT — so an `int64` widened into a decimal column is
+   a decimal `validate` accepts, and decodes as the text it was written as. *)
+let int64_text_is_canonical (s: list ch)
+  : Lemma (requires is_int64_text s) (ensures is_canonical s) =
+  match s with
+  | c0 :: rest ->
+      if c0 = CMinus then begin
+        split_dot_digits rest;
+        trim_start_keeps rest;
+        app_nil rest
+      end
+      else begin
+        split_dot_digits s;
+        (match s with
+         | [_] -> app_nil s
+         | _ -> trim_start_keeps s; app_nil s)
+      end
+
 (* ======================================================================================
    3. VALIDATE (F#: `Table.firstDuplicate`, `Table.firstUncarriableCell`, `Table.validate`).
 
@@ -635,6 +751,7 @@ let cell_fault (#num #flt: eqtype) (h: host num flt) (cname: list ch) (ty: colum
         (match c with
          | Float f -> if h.finite f then None else Some (NonFiniteFloat cname)
          | Decimal s -> if is_canonical s then None else Some MalformedShape
+         | Int64 s -> if is_int64_text s then None else Some MalformedShape
          | Date s -> if is_canonical_date s then None else Some MalformedShape
          | Timestamp s -> if is_canonical_timestamp s then None else Some MalformedShape
          | _ -> None)
@@ -704,6 +821,7 @@ let absent_slot (#num #flt: eqtype) (h: host num flt) (ty: column_type) : Tot (j
   | DateType -> JStr []
   | TimestampType _ -> JStr []
   | DecimalType -> JStr dec_zero
+  | Int64Type -> JStr [zero_ch]
 
 (* F#: `cellJson`. An `Int` in a float or decimal column is written as THAT type — the two
    widenings — and every other cell is written as-is, whether or not `validate` would take it. *)
@@ -715,6 +833,7 @@ let cell_json (#num #flt: eqtype) (h: host num flt) (ty: column_type) (c: cell n
       (match ty with
        | FloatType -> JFloat (h.to_float i)
        | DecimalType -> JStr (h.int_text i)
+       | Int64Type -> JStr (h.int_text i)
        | _ -> JInt i)
   | Float f -> JFloat f
   | Bool b -> JBool b
@@ -722,6 +841,7 @@ let cell_json (#num #flt: eqtype) (h: host num flt) (ty: column_type) (c: cell n
   | Date s -> JStr s
   | Timestamp s -> JStr s
   | Decimal s -> JStr s
+  | Int64 s -> JStr s
 
 (* F#: `c.Cells |> List.map (cellJson c.Type)`. *)
 let rec values_json (#num #flt: eqtype) (h: host num flt) (ty: column_type)
@@ -878,6 +998,12 @@ let decode_cell (#num #flt: eqtype) (h: host num flt) (cname: list ch) (ty: colu
            (match try_canonical s with
             | Some canonical -> Good (Decimal canonical)
             | None -> Bad MalformedShape)
+       | _ -> Bad (TypeMismatch cname ty))
+  (* F#: the int64 row (Phase 893) — the canonical text of an int64, and nothing else: a text out
+     of shape or out of range is a `MalformedShape`, a JSON number a `TypeMismatch`. *)
+  | Int64Type ->
+      (match v with
+       | JStr s -> if is_int64_text s then Good (Int64 s) else Bad MalformedShape
        | _ -> Bad (TypeMismatch cname ty))
 
 (* F#: `decodeSchemaEntry`. *)
@@ -1064,6 +1190,12 @@ let norm_cell (#num #flt: eqtype) (h: host num flt) (ty: column_type) (c: cell n
       (match ty with
        | FloatType -> Float (h.to_float i)
        | DecimalType -> Decimal (h.int_text i)
+       | Int64Type -> Int64 (h.int_text i)
+       | _ -> c)
+  (* An `int64` in a decimal column comes back the `Decimal` of its digits (Phase 893). *)
+  | Int64 s ->
+      (match ty with
+       | DecimalType -> Decimal s
        | _ -> c)
   | _ -> c
 
@@ -1109,8 +1241,13 @@ let int_text_canonical (#num #flt: eqtype) (h: host num flt) : prop =
 let int_floats_finite (#num #flt: eqtype) (h: host num flt) : prop =
   forall (i: num). h.finite (h.to_float i)
 
+(* F#: `Int64Text.isCanonical (string i)` for every `int` (Phase 893). True of `Int32.ToString()`,
+   whose digits are canonical and whose magnitude is far inside the int64 range. *)
+let int_text_int64 (#num #flt: eqtype) (h: host num flt) : prop =
+  forall (i: num). is_int64_text (h.int_text i)
+
 let host_ok (#num #flt: eqtype) (h: host num flt) : prop =
-  int_text_canonical h /\ int_floats_finite h
+  int_text_canonical h /\ int_floats_finite h /\ int_text_int64 h
 
 (* ======================================================================================
    7. THE TWO THEOREMS, and the list facts they stand on.
@@ -1269,7 +1406,10 @@ let rec validated_entries_ok (#num #flt: eqtype) (h: host num flt) (cs: list (co
 let norm_cell_carriable (#num #flt: eqtype) (h: host num flt) (cn cn': list ch)
                         (ty: column_type) (c: cell num flt)
   : Lemma (requires host_ok h /\ None? (cell_fault h cn ty c))
-          (ensures None? (cell_fault h cn' ty (norm_cell h ty c))) = ()
+          (ensures None? (cell_fault h cn' ty (norm_cell h ty c))) =
+  match c, ty with
+  | Int64 s, DecimalType -> int64_text_is_canonical s
+  | _ -> ()
 
 [@@ noextract_to "FSharp"]
 let rec norm_cells_carriable (#num #flt: eqtype) (h: host num flt) (cn cn': list ch)
@@ -1292,6 +1432,7 @@ let decode_cell_inverts (#num #flt: eqtype) (h: host num flt) (cn cn': list ch)
      widens into `u`, and that is exactly when `try_instant u` reads it (Phase 430). *)
   match c, ty with
   | Timestamp s, TimestampType u -> unit_of_coarsest u s
+  | Int64 s, DecimalType -> int64_text_is_canonical s
   | _ -> ()
 
 [@@ noextract_to "FSharp"]
@@ -1482,6 +1623,7 @@ let of_tag_inverts_tag (ty: column_type) : Lemma (ensures of_tag (tag ty) == Som
   | TimestampType Nanoseconds ->
       assert_norm (of_tag (tag (TimestampType Nanoseconds)) == Some (TimestampType Nanoseconds))
   | DecimalType -> assert_norm (of_tag (tag DecimalType) == Some DecimalType)
+  | Int64Type -> assert_norm (of_tag (tag Int64Type) == Some Int64Type)
 
 (* The member names one object carries are pairwise different — five facts, each by computation. *)
 [@@ noextract_to "FSharp"]
@@ -3216,6 +3358,20 @@ let twins : list twin = [
       decode_cell h [] (TimestampType Milliseconds) (JStr t) = Good (Timestamp t)
       && decode_cell h [] (TimestampType Seconds) (JStr t) = Bad MalformedShape
       && type_of #int #int (Timestamp t) = Some (TimestampType Milliseconds)) };
+  { tname = "int64-text-reads-the-bounds-and-refuses-past-them";
+    tholds = (fun () ->
+      is_int64_text int64_max_digits
+      && is_int64_text (CMinus :: int64_min_digits)
+      && not (is_int64_text int64_min_digits)
+      && not (is_int64_text (CMinus :: [zero_ch]))
+      && not (is_int64_text [zero_ch; CHexCh HD7])
+      && is_int64_text [zero_ch]) };
+  { tname = "widens-int-into-int64-and-int64-into-decimal-only";
+    tholds = (fun () ->
+      widens IntType Int64Type && widens Int64Type DecimalType
+      && not (widens Int64Type FloatType) && not (widens Int64Type IntType)
+      && not (widens DecimalType Int64Type)
+      && of_tag (tag Int64Type) = Some Int64Type) };
   { tname = "field-json-plain-is-the-entry";
     tholds = (fun () ->
       field_json #int #int (field_create [CPlain "x"] IntType)

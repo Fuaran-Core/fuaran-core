@@ -32,7 +32,7 @@ For every row of the claims ladder ([`proofs.json`](../proofs.json)), the eviden
 | `Query` | 34 | `queryDeclarationLaws` (91), `queryGrantLaws` (19), `seamRefusals` (46) | — |
 | `TreeOps` | 19 | `skeletonApply` (25) | `tree.apply`, `dag.fold` |
 | `WireCanon` | 16 | `stringEscape` (38) | `wire.render` |
-| `WireColumn` | 7 | `decimal` (7), `fieldLaws` (24), `codecRefusals` (13) | — |
+| `WireColumn` | 7 | `decimal` (7), `fieldLaws` (24), `int64` (11), `codecRefusals` (13) | — |
 | `WireDecode` | 14 | — | `wire.decode` |
 
 ## Offers, by host premise
