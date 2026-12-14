@@ -335,11 +335,11 @@ let valueCarryingDefaults =
                   // encoder will omit again — which is what makes the round trip closed.
                   Expect.stringContains
                       src
-                      "dDef \"value\" __fs (decSlot dFloat) (Slot.Fixed(0.0))"
+                      "dDef \"value\" __fs (decSlot dFloat) (Slot<_>.Fixed(0.0))"
                       "the decoder restores the payload-carrying default"
 
                   // And the smart constructor fills it, rather than taking it as a parameter.
-                  Expect.stringContains src "Value = Slot.Fixed(0.0)" "the smart constructor fills the default")
+                  Expect.stringContains src "Value = Slot<_>.Fixed(0.0)" "the smart constructor fills the default")
 
           testCase "the generated TypeScript predicate and literal carry the payload" (fun _ ->
               match Gen.typescriptModule refIdl (refIdl.Kinds |> List.map _.Tag) with
