@@ -988,6 +988,14 @@
     },
     {
       "members": [
+        "Idl.Declare.check"
+      ],
+      "class": "measured-elsewhere",
+      "reason": "The declaration check read as a verdict: the one constructor of a checked vocabulary, one analysis with `Declare.errors` (Phase 877); the checked-vocabulary tests hold the two to agree on every committed vocabulary and hold it the only constructor.",
+      "standIn": "tests/Fuaran.Core.Tests/IdlCheckedVocabularyTests.fs"
+    },
+    {
+      "members": [
         "Idl.Declare.wireShapeErrors"
       ],
       "class": "measured-elsewhere",
