@@ -779,3 +779,79 @@ let defaultedTests =
                   match Dflt.decodeNode doc with
                   | Ok node -> Expect.equal (Dflt.encodeNode node) canonical "the compiled module leaves each out"
                   | Error e -> failtestf "the compiled decoder refused %s: %s" doc (Fuaran.Core.DecodeError.render e)) ]
+
+// ---------------------------------------------------------------------------
+// Phase 749 — every vocabulary the declaration check admits emits F# that compiles. Each test
+// below generates a module, compiles it with `dotnet fsi` beside Core's assemblies and, where it
+// matters, runs it: the printed lines are the test's reading of what the compiled module answers.
+// ---------------------------------------------------------------------------
+
+/// Compile (and run) `body` after the module `idl` generates; the lines it prints, or a failure.
+let private compiled (stem: string) (idl: Idl) (body: string) : string list =
+    let decls =
+        emitted (Gen.fsharpModule "Probe749" idl (idl.Kinds |> List.map _.Tag))
+        |> fun m -> m.Replace("module Probe749\n", "")
+
+    let dllRef (name: string) =
+        "#r @\""
+        + System.IO.Path.Combine(System.AppContext.BaseDirectory, name)
+        + "\"\n"
+
+    let fsx =
+        [ "Fuaran.Core.Text.dll"
+          "Fuaran.Core.Wire.dll"
+          "Fuaran.Core.Tree.dll"
+          "Fuaran.Core.Validator.dll" ]
+        |> List.map dllRef
+        |> String.concat ""
+        |> fun refs -> refs + decls + "\n\n" + body + "\n"
+
+    let path =
+        System.IO.Path.Combine(
+            System.IO.Path.GetTempPath(),
+            sprintf "fuaran-749-%s-%s.fsx" stem (System.Guid.NewGuid().ToString("N"))
+        )
+
+    System.IO.File.WriteAllText(path, fsx)
+
+    try
+        match ChildProcess.run (ChildProcess.command "dotnet" ("fsi \"" + path + "\"")) with
+        | Error _ -> skiptest "dotnet not on PATH — the compiled-module check is skipped"
+        | Ok p when p.Exit <> 0 -> failtestf "the module for %s does not compile (fsi %d): %s" stem p.Exit p.Stderr
+        | Ok p ->
+            p.Stdout.Replace("\r\n", "\n").Split('\n')
+            |> Array.filter (fun l -> l <> "")
+            |> List.ofArray
+    finally
+        try
+            System.IO.File.Delete path
+        with _ ->
+            ()
+
+[<Tests>]
+let compiledModuleTests =
+    testList
+        "Phase 749 — the emitted F# compiles"
+        [ testCase
+              "a plain record holding a function-carrying union is tested against its omitted default by a match"
+              (fun _ ->
+                  let fnSig: ClosureSig =
+                      { FSharp = "int -> 'Msg"
+                        TypeScript = "(n: number) => unknown"
+                        Placeholder = "(fun _ -> Unchecked.defaultof<obj>)" }
+
+                  let idl =
+                      { vocabulary
+                            [ kind
+                                  "K"
+                                  [ f "cfg" (TRecord("Cfg", [])) (OmitDefault(VRecord [ "act", VUnion("Idle", []) ])) ] ] with
+                          Unions = [ union "Act" [] [ "Run", [ f "go" (TFn fnSig) Required ]; "Idle", [] ] ]
+                          Records = [ record "Cfg" [] [ f "act" (TUnion("Act", [])) Required ] ] }
+
+                  let lines =
+                      compiled
+                          "omit-plain-record"
+                          idl
+                          "printfn \"%s\" (encodeNode { Id = \"n\"; Kind = NodeKind.K { Cfg = { Act = Act.Idle } } })"
+
+                  Expect.equal lines [ """{"id":"n","kind":{"$type":"K"}}""" ] "the default is left out, by a match") ]

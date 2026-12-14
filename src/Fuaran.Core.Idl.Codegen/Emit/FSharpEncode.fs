@@ -353,10 +353,11 @@ let private encFloat (f: float) : JVal =
                     // holder's own parameter (`Outer<'T>` holding `Tagged<'T>`: FS0043, a missing
                     // `when 'T: equality`), and a closed argument that reaches a closure has none
                     // either. The record literal is a legal pattern ([[fsDefaultLit]]), and a
-                    // match asks nothing of the argument.
+                    // match asks nothing of the argument. Phase 749 — so is a PLAIN record's: one
+                    // holding a union that holds a function has no `=` either (FS0001).
                     | TUnion _
                     | TTuple _
-                    | TRecord(_, _ :: _) -> sprintf "(match %s with | %s -> None | _ -> %s)" src dexpr present
+                    | TRecord _ -> sprintf "(match %s with | %s -> None | _ -> %s)" src dexpr present
                     // fuaran#1080 — a LIST default is tested with `List.isEmpty`, never with
                     // `= []`, and for the same reason the union arm above exists: an element
                     // type that reaches a closure carries no equality, so `SrcSetEntry`
