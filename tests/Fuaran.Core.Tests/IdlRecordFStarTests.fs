@@ -746,3 +746,24 @@ let vectors =
                           facts
                           (sprintf "  assert_norm (Error? (%s.dec_node %s_dr%d))" prefix (prefix.ToLowerInvariant()) i)
                           (sprintf "%s: the decoder is evaluated on the document (%s)" name what))) ]
+
+// ---------------------------------------------------------------------------
+// Phase 749 (D309, citing D305.4) — a member omitted at a numeric default is not modelled: the
+// model's numbers are opaque, so it cannot spell the default the omission is tested against. The
+// target refuses the kind by name; the other backends emit it.
+// ---------------------------------------------------------------------------
+
+[<Tests>]
+let omittedNumericDefaultTests =
+    testList
+        "Phase 749 — the F* target refuses a numeric omitted default by name"
+        [ for t, v, shown in [ TInt, VInt 0, "VInt 0"; TFloat, VFloat 0.0, "VFloat 0.0" ] ->
+              testCase shown (fun _ ->
+                  let idl = vocabulary [ kind "K" [ f "n" t (OmitDefault v) ] ] [] []
+
+                  Expect.stringContains
+                      (refusalOf idl "K")
+                      (sprintf "declared default the opaque numeric model cannot spell: %s (at kind K.n)" shown)
+                      "refused, naming the member"
+
+                  Expect.isOk (Gen.fsharpModule "M" idl [ "K" ]) "the F# module emits it") ]
