@@ -845,34 +845,73 @@ let private int64Doc (s: string) : string =
     sprintf """{"id":"n","kind":{"$type":"K","n":"%s"}}""" s
 
 [<Tests>]
-let compiledModuleTests =
+let plainRecordOmitTests =
     testList
-        "Phase 749 — the emitted F# compiles"
-        [ testCase
-              "a plain record holding a function-carrying union is tested against its omitted default by a match"
-              (fun _ ->
-                  let fnSig: ClosureSig =
-                      { FSharp = "int -> 'Msg"
-                        TypeScript = "(n: number) => unknown"
-                        Placeholder = "(fun _ -> Unchecked.defaultof<obj>)" }
+        "Phase 749 — a plain record's omitted default is tested by `=` where it compares, by a match where not"
+        [ // Phase 749 (D309.4) — a plain record's omitted default is tested by `=` where the record
+          // compares and by a match where it does not, decided by the one analysis (`Decl.compares`).
+          // Each module is compiled and run; the record that does not compare is also one level down.
+          for name, sig', fields, records, literal, test in
+              [ "a record that compares",
+                None,
+                [ f "cfg" (TRecord("Cfg", [])) (OmitDefault(VRecord [ "n", VInt 0 ])) ],
+                [ record "Cfg" [] [ f "n" TInt Required ] ],
+                "Cfg = { N = 0 }",
+                "(if s.Cfg = { N = 0 } then None else "
+                "a record holding a union that holds a message function",
+                Some "int -> 'Msg",
+                [ f "cfg" (TRecord("Cfg", [])) (OmitDefault(VRecord [ "act", VUnion("Idle", []) ])) ],
+                [ record "Cfg" [] [ f "act" (TUnion("Act", [])) Required ] ],
+                "Cfg = { Act = Act.Idle }",
+                "(match s.Cfg with | { Act = Act.Idle } -> None | _ -> "
+                "a record holding a union that holds a plain function",
+                Some "int -> int",
+                [ f "cfg" (TRecord("Cfg", [])) (OmitDefault(VRecord [ "act", VUnion("Idle", []) ])) ],
+                [ record "Cfg" [] [ f "act" (TUnion("Act", [])) Required ] ],
+                "Cfg = { Act = Act.Idle }",
+                "(match s.Cfg with | { Act = Act.Idle } -> None | _ -> "
+                "a record holding a record holding a union that holds a function",
+                Some "int -> int",
+                [ f
+                      "outer"
+                      (TRecord("Outer", []))
+                      (OmitDefault(VRecord [ "cfg", VRecord [ "act", VUnion("Idle", []) ] ])) ],
+                [ record "Outer" [] [ f "cfg" (TRecord("Cfg", [])) Required ]
+                  record "Cfg" [] [ f "act" (TUnion("Act", [])) Required ] ],
+                "Outer = { Cfg = { Act = Act.Idle } }",
+                "(match s.Outer with | { Cfg = { Act = Act.Idle } } -> None | _ -> " ] ->
+              testCase name (fun _ ->
+                  let unions =
+                      match sig' with
+                      | None -> []
+                      | Some s ->
+                          let fnSig: ClosureSig =
+                              { FSharp = s
+                                TypeScript = "(n: number) => unknown"
+                                Placeholder = "(fun _ -> Unchecked.defaultof<_>)" }
+
+                          [ union "Act" [] [ "Run", [ f "go" (TFn fnSig) Required ]; "Idle", [] ] ]
 
                   let idl =
-                      { vocabulary
-                            [ kind
-                                  "K"
-                                  [ f "cfg" (TRecord("Cfg", [])) (OmitDefault(VRecord [ "act", VUnion("Idle", []) ])) ] ] with
-                          Unions = [ union "Act" [] [ "Run", [ f "go" (TFn fnSig) Required ]; "Idle", [] ] ]
-                          Records = [ record "Cfg" [] [ f "act" (TUnion("Act", [])) Required ] ] }
+                      { vocabulary [ kind "K" fields ] with
+                          Unions = unions
+                          Records = records }
+
+                  Expect.stringContains (emitted (Gen.fsharpModule "Probe749" idl [ "K" ])) test "the omit test"
 
                   let lines =
                       compiled
                           "omit-plain-record"
                           idl
-                          "printfn \"%s\" (encodeNode { Id = \"n\"; Kind = NodeKind.K { Cfg = { Act = Act.Idle } } })"
+                          (sprintf "printfn \"%%s\" (encodeNode { Id = \"n\"; Kind = NodeKind.K { %s } })" literal)
 
-                  Expect.equal lines [ """{"id":"n","kind":{"$type":"K"}}""" ] "the default is left out, by a match")
+                  Expect.equal lines [ """{"id":"n","kind":{"$type":"K"}}""" ] "the default is left out") ]
 
-          testCase "the int64 reader converts with no format provider (Fable 5 flags one)" (fun _ ->
+[<Tests>]
+let compiledModuleTests =
+    testList
+        "Phase 749 — the emitted F# compiles"
+        [ testCase "the int64 reader converts with no format provider (Fable 5 flags one)" (fun _ ->
               let template =
                   use s =
                       typeof<GenSupport>.Assembly.GetManifestResourceStream "Templates/fs-wider-decode.fs.txt"

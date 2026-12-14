@@ -480,7 +480,7 @@ module internal Decl =
         (msg: Set<string>)
         (kinds: IdlKind list)
         (projected: Set<string>)
-        : Set<string> =
+        : Set<string> * (IdlType -> bool) =
         let fieldsOf (key: string) : IdlField list option =
             if key = "Node" then
                 Some idl.NodeFields
@@ -600,7 +600,16 @@ module internal Decl =
             let next = granted |> Set.filter (wireFieldsCapable granted)
             if next = granted then granted else fixpoint next
 
-        fixpoint candidates
+        // Phase 749 — the keys, and `capable` over them: whether a value of a type compares.
+        let granted = fixpoint candidates
+        granted, capable granted Set.empty
+
+    /// Phase 749 (D309) — whether a value of type `t` supports F#'s `=` in a module of `idl`: the field
+    /// test [[wireEqualityKeys]] runs, over the declarations it grants custom equality. Every kind is
+    /// read as projected (host source, which the test cannot see), so a type holding a node does not
+    /// compare here: `true` only where `=` compiles whatever projection the module declares.
+    let compares (idl: Idl) : IdlType -> bool =
+        snd (wireEqualityKeys idl (msgCarrying idl) idl.Kinds (idl.Kinds |> List.map _.Tag |> Set.ofList))
 
     // -----------------------------------------------------------------------
     // Node holders — the reached declarations that hold a node at any depth.
@@ -1002,7 +1011,8 @@ module internal Decl =
           Records = records
           Projections = projections
           Msg = msg
-          EqualityCapable = wireEqualityKeys idl msg kinds (projections |> Map.toList |> List.map fst |> Set.ofList)
+          EqualityCapable =
+            fst (wireEqualityKeys idl msg kinds (projections |> Map.toList |> List.map fst |> Set.ofList))
           NodeHolders = nodeHolders unions records
           Obsolete = Annotations.emitsObsolete idl
           Hosted = declaresHostedWhere (fun _ -> true) idl

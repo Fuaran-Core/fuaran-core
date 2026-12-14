@@ -319,6 +319,8 @@ let private encFloat (f: float) : JVal =
     /// `src` is the expression the member's value is read from — `s.Field` in a spec or record
     /// encoder, `n.Field` on the node envelope (fuaran#690), the positional binding in a union case.
     let memberEncPrinter (idl: Idl) : MemberEncPrinter =
+        let compares = lazy (Decl.compares idl)
+
         { Applied = encPrinter
           Key = SourceLit.fsString
           Access = fun recv f -> recv + "." + pascal f.Name
@@ -330,11 +332,13 @@ let private encFloat (f: float) : JVal =
           // ([[fsDefaultLit]]), so the two halves cannot drift apart under a widening like
           // Phase 124's. Phase 749 — in its PATTERN spelling ([[fsDefaultPattern]]), the one reader of
           // it: a pattern cannot qualify a case with its type arguments, as the decoder's restore does.
-          // The `=` arm's literal holds no union case, so there the two spellings are one text.
+          // An `=` test compares with the literal as an EXPRESSION ([[fsDefaultLit]]): a record that
+          // compares may hold a union case, which an expression qualifies.
           OmitAt =
             fun src t d ->
                 fsDefaultPattern idl t d
-                |> Result.map (fun dexpr present ->
+                |> Result.bind (fun p -> fsDefaultLit idl t d |> Result.map (fun e -> p, e))
+                |> Result.map (fun (dexpr, dvalue) present ->
                     match t with
                     // A UNION default is tested by pattern-match, not `=`. fuaran#691: typing a
                     // closure slot gives its owning union a function-typed field, and F#
@@ -355,11 +359,14 @@ let private encFloat (f: float) : JVal =
                     // holder's own parameter (`Outer<'T>` holding `Tagged<'T>`: FS0043, a missing
                     // `when 'T: equality`), and a closed argument that reaches a closure has none
                     // either. The record literal is a legal pattern ([[fsDefaultLit]]), and a
-                    // match asks nothing of the argument. Phase 749 — so is a PLAIN record's: one
-                    // holding a union that holds a function has no `=` either (FS0001).
+                    // match asks nothing of the argument. Phase 749 — so is a PLAIN record's where it
+                    // does not compare ([[Decl.compares]]: one holding a union that holds a function,
+                    // FS0001); one that compares keeps its `=` test below.
+                    | TRecord(_, []) when not (compares.Force () t) ->
+                        sprintf "(match %s with | %s -> None | _ -> %s)" src dexpr present
                     | TUnion _
                     | TTuple _
-                    | TRecord _ -> sprintf "(match %s with | %s -> None | _ -> %s)" src dexpr present
+                    | TRecord(_, _ :: _) -> sprintf "(match %s with | %s -> None | _ -> %s)" src dexpr present
                     // fuaran#1080 — a LIST default is tested with `List.isEmpty`, never with
                     // `= []`, and for the same reason the union arm above exists: an element
                     // type that reaches a closure carries no equality, so `SrcSetEntry`
@@ -385,8 +392,8 @@ let private encFloat (f: float) : JVal =
                                 src
                                 (SourceLit.fsString (Canonical.write Rendering.CrossHost j))
                                 present
-                        | _ -> sprintf "(if %s = %s then None else %s)" src dexpr present
-                    | _ -> sprintf "(if %s = %s then None else %s)" src dexpr present)
+                        | _ -> sprintf "(if %s = %s then None else %s)" src dvalue present
+                    | _ -> sprintf "(if %s = %s then None else %s)" src dvalue present)
           // Phase 539 — a member whose presence condition fails is omitted whatever it holds, as the
           // interpreter omits it.
           When =
