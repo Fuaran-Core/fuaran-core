@@ -137,7 +137,9 @@ if ($useFallbackLoop) {
     }
 } else {
     $global:LASTEXITCODE = 0
-    dotnet run --project tests/Fuaran.Core.Tests --no-build -c $Configuration @testCliArgs
+    # -p:UseAppHost=false makes `dotnet run` evaluate RunCommand=dotnet on the built DLL rather than
+    # starting Fuaran.Core.Tests.exe (which Windows Arm64 power-throttles at ~2x calibration on WireClockLeg).
+    dotnet run --project tests/Fuaran.Core.Tests --no-build -c $Configuration -p:UseAppHost=false @testCliArgs
     $testExit = $LASTEXITCODE
 }
 Remove-Item Env:FUARAN_CORE_SKIP_REPORT -ErrorAction SilentlyContinue
