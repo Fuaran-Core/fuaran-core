@@ -1133,8 +1133,8 @@ operate over the resulting `JVal`, and `Fuaran.Core.OpStream.fromJsonl` ships it
 self-contained line scanner — so a Fable-compiled host can decode, `verifyChain`, and replay
 in-browser without a host-side boundary. `Json.render` and `Json.parse` are inverses over
 canonical wire JSON. The Fuaran wire `JVal` model has no `null`; a bare `null` token is
-rejected by name on decode (and see ["Null-tolerant read"](docs/releases/0.7.0.md#null-tolerant-read-phase-102-070) for the opt-in, read-side-only
-tolerance that lets a foreign document spell an absent member `null` without the model gaining one).
+rejected by name on decode, the four characters alone: from `0.49.0` other text beginning with `n` is `ExpectedToken` "expected 'null'" at its first character (Phase 733). See ["Null-tolerant read"](docs/releases/0.7.0.md#null-tolerant-read-phase-102-070) for the opt-in, read-side-only
+tolerance that lets a foreign document spell an absent member `null` without the model gaining one.
 
 **Enforced, not asserted — in `fuaran-dotnet`, since Phase 217.** This repository runs no Fable
 compiler: the compiler belongs where a Fable toolchain already lives, so the gate that enforces this
