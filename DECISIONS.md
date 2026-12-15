@@ -369,14 +369,18 @@ OpStreamLoad and JsonDocument), re-proves, and the extraction moves `proofs/orac
 **D315.3 — what moved.** Two assertions of "the member null look-ahead reads where it stands" (`{"a":nul}` and
 `{"a":nulL}` under the tolerant policy) now expect `ExpectedToken` at 5; a new test pins the rule under both policies.
 The differential's near-miss table gains six rows (`not a document`, `nul`, `nulx`, `n`, `[nul]`, `nullx`), each
-swept under both policies, so `proofs.json` and `proofs/README.md` state a 108-input table. No conformance vector
-moves: none holds a near miss. The generated TypeScript reader (`Templates/ts-parse-leg.js`) still answers the null
-sentence for any leading `n`: correcting it moves the emitted TypeScript of every vocabulary and the hashes pinned for
-it, and the cross-host refusal law compares the code and the path, which agree (`InvalidJson` at the root).
+swept under both policies, so `proofs.json` and `proofs/README.md` state a 108-input table. The published
+null-tolerance law "a truncated near-miss of the token is not absorbed" (`{"a":nul}`, `Fuaran.Core.Conformance`)
+claimed `NullNotRepresentable` under both policies and moves to `ExpectedToken` under both; it still fails a tolerant
+reader that absorbs `nul`. No JSON vector file under `conformance/` or in the shared corpus holds a near miss. The
+proofs kit's archive carries the `JsonParse` model (`models/JsonParse.fst`), so its sha in `copies.json` moves.
+The generated TypeScript reader (`Templates/ts-parse-leg.js`) still answers the null sentence for any leading `n`:
+correcting it moves the emitted TypeScript of every vocabulary and the hashes pinned for it, and the cross-host refusal law compares the code and the path, which agree (`InvalidJson` at the root).
 
-**Line delta** (git, `e00b58b2` to the commit before this entry): 9 files, +88 −19. The reader +7 −3; the model
-+5 −2 and its extraction +4 −1; the tests +58 −9; the claims' table size +2 −2; `STABILITY.md` +2 −2, folded into
-its existing sentence; the release entry +10.
+**Line delta** (git, `git diff --shortstat origin/main...HEAD` over the phase's commits, this record excluded): 11
+files, +92 −21. The reader +7 −3; the null-tolerance law +1 −1; the model +5 −2 and its extraction +4 −1; the tests
++58 −9; the claims' table size +2 −2; the kit sha +1 −1; `STABILITY.md` +2 −2, folded into its existing sentence;
+the release entry +12.
 
 ## 2026-12-15 — D314: a generated fold visits every value where its bytes start in the canonical document: by ordinal key under `Sorted` and in the encoder's order under `Declared`, a presence-keyed value at the first key its case writes, an inline record's members where its holder walks them (amends D304.1 and D308.2)
 
