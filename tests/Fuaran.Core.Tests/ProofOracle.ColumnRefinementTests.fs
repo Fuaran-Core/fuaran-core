@@ -55,6 +55,9 @@ module private RefinementDiff =
                     mask
                 )
             | Decimals(xs, _) -> ColumnRefinement.Decimals(texts xs, mask)
+            // Phase 893: each int64 as its canonical text, the form the model holds one in.
+            | Int64s(xs, _) ->
+                ColumnRefinement.Int64s(Vector.toArray xs |> List.ofArray |> List.map (string >> canonToChs), mask)
 
         ({ col_name = canonToChs c.Name
            col_data = data }
@@ -115,6 +118,11 @@ module private RefinementDiff =
                 | 0 -> Int(draw 50 - 25), true
                 | 1 -> Decimal "1.50", false
                 | _ -> Decimal(string (draw 2000 - 1000)), false
+            | Int64Type ->
+                match draw 3 with
+                | 0 -> Int(draw 50 - 25), true
+                | 1 -> Int64(int64 (draw 2001 - 1000) * 9007199254740993L), false
+                | _ -> Int64 System.Int64.MinValue, false
 
     /// A present cell `ofCells` refuses: one of a type that does NOT widen into `ty`, and for the
     /// temporal columns (Phase 430) also an instant FINER than the column's unit — refused as the
@@ -137,6 +145,7 @@ module private RefinementDiff =
             | 1, _ -> Timestamp "2026-01-01T00:00:00.50Z"
             | _ -> Int 5
         | DecimalType -> Float 1.5
+        | Int64Type -> Float 1.5
 
     /// The refinement tally: the draws; those `ofCells` built, and refused; the built draws holding
     /// a widened `Int`, and holding a `Null`; the built draws on which the LITERAL bridge —

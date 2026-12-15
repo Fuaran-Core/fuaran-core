@@ -28,6 +28,13 @@ type ColumnType =
     /// carries has exactly the digits it has. A host that maps it to a fixed-scale store type reads
     /// the scale off the data or declares it in its own model.
     | DecimalType
+    /// 64-bit signed integers, tagged `int64` (Phase 893): a key, a count or a position that outgrows
+    /// 32 bits. A value crosses the wire as a JSON STRING of its canonical decimal digits
+    /// (`Int64Text`), never as a number, because a number read by a JavaScript host is a double,
+    /// exact only to 2^53. `Int` cells widen into it, and it widens into `DecimalType`, never into
+    /// `FloatType`, which cannot hold every value. An `int64` `Sum` outside the 64-bit range is
+    /// refused, never wrapped. Declared last, so every case published before it keeps its place.
+    | Int64Type
 
 /// The wire tags of the scalar types and the widening lattice — the one place both the codec and
 /// schema compatibility read "is this retype safe" from.
@@ -46,12 +53,13 @@ module ColumnType =
         | TimestampType TimeUnit.Microseconds -> "timestamp_us"
         | TimestampType TimeUnit.Nanoseconds -> "timestamp_ns"
         | DecimalType -> "decimal"
+        | Int64Type -> "int64"
 
     /// The full closed set of valid type tags — the `UnknownType` enumeration (and the encode order),
     /// and THE order of the scalar set: since Phase 514 there is no second one (a private `ordinal`
     /// spelled the same order again as a match, for `widens`). The three sub-second timestamp units
-    /// (Phase 422) are APPENDED after `DecimalType`, so the enumeration keeps its earlier prefix in its
-    /// earlier order.
+    /// (Phase 422) are APPENDED after `DecimalType`, and `Int64Type` (Phase 893) after them, so the
+    /// enumeration keeps its earlier prefix in its earlier order.
     let all =
         [ IntType
           FloatType
@@ -62,7 +70,8 @@ module ColumnType =
           DecimalType
           TimestampType TimeUnit.Milliseconds
           TimestampType TimeUnit.Microseconds
-          TimestampType TimeUnit.Nanoseconds ]
+          TimestampType TimeUnit.Nanoseconds
+          Int64Type ]
 
     /// The wire tags in `all`'s order — the tags of the `expected` list an `UnknownType` refusal
     /// carries.
@@ -88,12 +97,18 @@ module ColumnType =
     /// `timestamp_ms`, and so on, `TimeUnit.widens`) — the scaling is exact, so the retype is
     /// lossless; a finer unit never widens into a coarser one.
     ///
+    /// `Int → Int64` and `Int64 → Decimal` (Phase 893) are exact, and compose to `Int → Decimal`, which
+    /// already held. `Int64 → Float` is NOT a widening: a float holds every integer only to 2^53, and
+    /// the model does not round in silence. Nothing narrows: `Int64 → Int`, `Float → Int64` and
+    /// `Decimal → Int64` are refused.
+    ///
     /// Read by pattern, not by `=` (Phase 353): a union's `=` is a structural-equality call under
     /// Fable, and `Column.aggregate` asks this once per cell. The identity is `tag`'s — one wire tag
     /// per type, and its match is exhaustive, so a new type cannot silently fail to widen into
     /// itself (Phase 514; a second exhaustive match, `ordinal`, carried it until then).
     let widens (from: ColumnType) (target: ColumnType) : bool =
         match from, target with
-        | IntType, (FloatType | DecimalType) -> true
+        | IntType, (FloatType | DecimalType | Int64Type) -> true
+        | Int64Type, DecimalType -> true
         | TimestampType a, TimestampType b -> TimeUnit.widens a b
         | _ -> tag from = tag target

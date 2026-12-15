@@ -70,6 +70,8 @@ let private genSource (seed: int) : DataSource =
             // Canonical by construction: an integer part as `string` lays it out, and a fraction
             // that does not end in zero.
             | DecimalType -> Decimal(string (pick 2000 - 1000) + "." + string (pick 90) + string (1 + pick 9))
+            // Phase 893: multiples of 2^53 + 1, so most draws are past what a double holds exactly.
+            | Int64Type -> Int64(int64 (pick 2000 - 1000) * 9007199254740993L)
 
     let types =
         [ IntType
@@ -81,7 +83,8 @@ let private genSource (seed: int) : DataSource =
           DecimalType
           TimestampType TimeUnit.Milliseconds
           TimestampType TimeUnit.Microseconds
-          TimestampType TimeUnit.Nanoseconds ]
+          TimestampType TimeUnit.Nanoseconds
+          Int64Type ]
         |> List.filter (fun _ -> pick 2 = 0)
         |> function
             | [] -> [ IntType ]
@@ -646,7 +649,10 @@ let tests =
 
               match Column.aggregate Sum strs with
               | Error(IncompatibleAggType(Sum, StringType, expected)) ->
-                  Expect.equal expected [ IntType; FloatType; DecimalType ] "enumerates numeric types"
+                  Expect.equal
+                      expected
+                      [ IntType; FloatType; DecimalType; Int64Type ]
+                      "enumerates numeric types, int64 appended"
               | other -> failtestf "expected IncompatibleAggType, got %A" other
 
           testCase "Column.aggregate Sum overflow is a named AggregateOverflow"
@@ -870,7 +876,7 @@ let tests =
               | SchemaCompat.Breaking reasons -> Expect.isNonEmpty reasons "float→decimal names a reason"
               | other -> failtestf "expected SchemaCompat.Breaking, got %A" other
 
-          testCase "the type tag set names decimal after the pre-422 types, and the three sub-second units last"
+          testCase "the type tag set names decimal after the pre-422 types, then the three sub-second units, then int64"
           <| fun _ ->
               Expect.equal
                   ColumnType.allTags
@@ -883,8 +889,9 @@ let tests =
                     "decimal"
                     "timestamp_ms"
                     "timestamp_us"
-                    "timestamp_ns" ]
-                  "the closed set, in encode order: Phase 422 appends the units, keeping the earlier prefix"
+                    "timestamp_ns"
+                    "int64" ]
+                  "the closed set, in encode order: Phase 422 appends the units and Phase 893 the int64, each keeping the earlier prefix"
 
               Expect.equal (ColumnType.ofTag "decimal") (Some DecimalType) "the tag resolves"
 
@@ -2133,6 +2140,7 @@ let coreColumnReads (columns: Column list) : unit =
             Option.iter readVector f
         | Strs(xs, _)
         | Decimals(xs, _) -> readVector xs
+        | Int64s(xs, _) -> readVector xs
 
     let table =
         { Schema = columns |> List.map (fun c -> Field.create c.Name c.Type)
@@ -2161,7 +2169,7 @@ let private ownershipFailure (results: LawResult list) : string =
     | [ { Counterexample = Some cx } ] -> cx
     | other -> failtestf "expected the ownership law alone to fail, got %A" other
 
-/// The kit's sample order (`ColumnarSeamLaws.ownershipSample`): i, f, g, b, s, d, t, m — `f` and `g`
+/// The kit's sample order (`ColumnarSeamLaws.ownershipSample`): i, f, g, b, s, d, t, m, l — `f` and `g`
 /// adjacent views of one backing array and one mask array.
 let private sampleColumn (name: string) (columns: Column list) : Column =
     columns |> List.find (fun c -> c.Name = name)
@@ -2367,6 +2375,7 @@ let validityTests =
                       | DateType -> Date "2026-01-01"
                       | TimestampType _ -> Timestamp "2026-01-01T00:00:00Z"
                       | DecimalType -> Decimal "1.5"
+                      | Int64Type -> Int64 9007199254740993L
 
                   match Column.ofCells "c" ty [ present; present ], Column.ofCells "c" ty [ present; Null ] with
                   | Ok full, Ok holed ->
@@ -2405,6 +2414,7 @@ let validityTests =
                       | DateType -> Date "2026-03-04"
                       | TimestampType _ -> Timestamp "2026-03-04T05:06:07Z"
                       | DecimalType -> Decimal "2.5"
+                      | Int64Type -> Int64 -9007199254740993L
 
                   // the first absent row at each position, and a second absent row after it
                   for first in 0..4 do
@@ -3736,7 +3746,8 @@ let oneCellTests =
                     Ok "\"0\""
                     Ok "\"\""
                     Ok "\"\""
-                    Ok "\"\"" ]
+                    Ok "\"\""
+                    Ok "\"0\"" ]
                   "the slots, in ColumnType.all's order" ]
 
 // ---- Phase 611: a date or an instant renders into one string ----
@@ -3837,3 +3848,256 @@ let temporalTextRenderTests =
 
               Expect.equal (TemporalText.dateText TemporalText.MinDay) "0000-01-01" "the first day"
               Expect.equal (TemporalText.dateText TemporalText.MaxDay) "9999-12-31" "the last day" ]
+
+// ---- Phase 893: the 64-bit integer ----
+
+/// A one-column int64 document over `values` (raw JSON), every row present.
+let private int64Document (values: string) : string =
+    let validity = values.Split ',' |> Array.map (fun _ -> "true") |> String.concat ","
+
+    "{\"schema\":[{\"name\":\"c\",\"type\":\"int64\"}],\"columns\":{\"c\":{\"values\":["
+    + values
+    + "],\"validity\":["
+    + validity
+    + "]}}}"
+
+/// The cells of the one column a decode answered.
+let private decodedCells (r: Result<DataSource, ColumnError>) : Cell list =
+    match r with
+    | Ok(Embedded t) -> Column.toCells (List.exactlyOne t.Columns)
+    | other -> failtestf "expected a one-column table, got %A" other
+
+[<Tests>]
+let int64Tests =
+    testList
+        "Column.int64"
+        [ testCase "the tag is int64, appended last, and reads back"
+          <| fun () ->
+              Expect.equal (ColumnType.tag Int64Type) "int64" "the tag"
+              Expect.equal (ColumnType.ofTag "int64") (Some Int64Type) "ofTag"
+              Expect.equal (List.last ColumnType.all) Int64Type "appended after every earlier type"
+              Expect.equal (Cell.typeOf (Int64 5L)) (Some Int64Type) "the cell's type"
+
+          testCase "the extremes, both signs, past 2^53 and a null round-trip byte for byte"
+          <| fun () ->
+              let cells =
+                  [ Int64 System.Int64.MaxValue
+                    Int64 System.Int64.MinValue
+                    Int64 0L
+                    Int64 -1L
+                    Int64 9007199254740993L
+                    Int64 -9007199254740993L
+                    Null ]
+
+              let t: Table =
+                  { Schema = [ Field.create "c" Int64Type ]
+                    Columns = [ mkCol "c" Int64Type cells ] }
+
+              let text = ColumnCodec.encode (Embedded t)
+
+              Expect.equal
+                  text
+                  "{\"columns\":{\"c\":{\"validity\":[true,true,true,true,true,true,false],\"values\":[\"9223372036854775807\",\"-9223372036854775808\",\"0\",\"-1\",\"9007199254740993\",\"-9007199254740993\",\"0\"]}},\"schema\":[{\"name\":\"c\",\"type\":\"int64\"}]}"
+                  "each value is the JSON string of its digits, and the absent slot is \"0\""
+
+              Expect.equal (decodedCells (ColumnCodec.decode text)) cells "decode reads every value back exactly"
+              Expect.equal (ColumnCodec.tryEncode (Embedded t)) (Ok text) "tryEncode accepts it"
+
+          testCase "a text that is not canonical is refused by name"
+          <| fun () ->
+              for bad in
+                  [ "\"+5\""
+                    "\"05\""
+                    "\"-0\""
+                    "\" 5\""
+                    "\"5 \""
+                    "\"1.0\""
+                    "\"1e3\""
+                    "\"\""
+                    "\"0x1F\""
+                    "\"1_000\""
+                    "\"-\"" ] do
+                  match ColumnCodec.decode (int64Document bad) with
+                  | Error(MalformedShape d) ->
+                      Expect.stringContains
+                          d
+                          "canonical decimal text of a signed 64-bit integer"
+                          (bad + " names the form")
+                  | other -> failtestf "%s: expected MalformedShape, got %A" bad other
+
+          testCase "a canonical text out of range is refused by name"
+          <| fun () ->
+              for bad in [ "9223372036854775808"; "-9223372036854775809"; "10000000000000000000" ] do
+                  match ColumnCodec.decode (int64Document ("\"" + bad + "\"")) with
+                  | Error(MalformedShape d) ->
+                      Expect.stringContains d "[-9223372036854775808, 9223372036854775807]" (bad + " names the range")
+                      Expect.stringContains d bad (bad + " names the text")
+                  | other -> failtestf "%s: expected MalformedShape, got %A" bad other
+
+          testCase "a JSON number is refused as a TypeMismatch, never read"
+          <| fun () ->
+              for bad in [ "5"; "-5"; "9007199254740991"; "1.5"; "true" ] do
+                  match ColumnCodec.decode (int64Document bad) with
+                  | Error(TypeMismatch("c", Int64Type, _)) -> ()
+                  | other -> failtestf "%s: expected TypeMismatch, got %A" bad other
+
+              // A number past 2^53 never reaches the column: the parser refuses it first, since no
+              // double holds it, so the one spelling of such a value is its string.
+              match ColumnCodec.decode (int64Document "9007199254740993") with
+              | Error(NotJson _) -> ()
+              | other -> failtestf "an integer past 2^53: expected NotJson, got %A" other
+
+          testCase "Int64Text admits exactly the canonical texts in range"
+          <| fun () ->
+              Expect.equal (Int64Text.tryParse "-9223372036854775808") (Some System.Int64.MinValue) "the minimum"
+              Expect.equal (Int64Text.tryParse "9223372036854775807") (Some System.Int64.MaxValue) "the maximum"
+              Expect.equal (Int64Text.tryParse "9007199254740993") (Some 9007199254740993L) "past 2^53"
+
+              for bad in
+                  [ "9223372036854775808"
+                    "-9223372036854775809"
+                    "-0"
+                    "00"
+                    "+1"
+                    ""
+                    " 1"
+                    "١" ] do
+                  Expect.isNone (Int64Text.tryParse bad) (bad + " is refused")
+
+              Expect.isFalse (Int64Text.isCanonical null) "null is refused"
+
+              for v in [ System.Int64.MinValue; -1L; 0L; 1L; System.Int64.MaxValue ] do
+                  Expect.isTrue (Int64Text.isCanonical (string v)) "the writer's text is canonical"
+
+          testCase "int widens into int64 and int64 into decimal; float is neither"
+          <| fun () ->
+              Expect.isTrue (ColumnType.widens IntType Int64Type) "int -> int64"
+              Expect.isTrue (ColumnType.widens Int64Type DecimalType) "int64 -> decimal"
+              Expect.isTrue (ColumnType.widens Int64Type Int64Type) "the identity"
+              Expect.isTrue (ColumnType.widens IntType DecimalType) "int -> decimal, the composition, still holds"
+
+              for from, target in
+                  [ Int64Type, FloatType
+                    FloatType, Int64Type
+                    Int64Type, IntType
+                    DecimalType, Int64Type
+                    StringType, Int64Type
+                    Int64Type, StringType ] do
+                  Expect.isFalse (ColumnType.widens from target) (sprintf "%A -> %A is refused" from target)
+
+          testCase "a widened cell is held as its target type, and a refused retype is a TypeMismatch"
+          <| fun () ->
+              Expect.equal
+                  (Column.ofCells "c" Int64Type [ Int -7; Int64 9007199254740993L ]
+                   |> Result.map Column.toCells)
+                  (Ok [ Int64 -7L; Int64 9007199254740993L ])
+                  "an Int is held as an Int64"
+
+              Expect.equal
+                  (Column.ofCells "c" DecimalType [ Int64 System.Int64.MinValue ]
+                   |> Result.map Column.toCells)
+                  (Ok [ Decimal "-9223372036854775808" ])
+                  "an Int64 is held as its decimal digits"
+
+              for ty, cell in
+                  [ FloatType, Int64 1L
+                    IntType, Int64 1L
+                    Int64Type, Float 1.0
+                    Int64Type, Decimal "1"
+                    Int64Type, Str "1" ] do
+                  match Column.ofCells "c" ty [ cell ] with
+                  | Error(TypeMismatch("c", t, _)) when t = ty -> ()
+                  | other -> failtestf "%A in a %A column: expected TypeMismatch, got %A" cell ty other
+
+          testCase "the order is exact, int64 against int and decimal, and none against float"
+          <| fun () ->
+              Expect.equal (Cell.compare (Int64 9007199254740993L) (Int64 9007199254740992L)) (Some 1) "past 2^53"
+              Expect.equal (Cell.compare (Int 3) (Int64 3L)) (Some 0) "an int and an int64 of one value"
+              Expect.equal (Cell.compare (Int64 System.Int64.MinValue) (Int 0)) (Some -1) "the minimum"
+
+              Expect.equal
+                  (Cell.compare (Int64 System.Int64.MaxValue) (Decimal "9223372036854775807.5"))
+                  (Some -1)
+                  "against a decimal"
+
+              Expect.equal (Cell.compare (Int64 1L) (Float 1.0)) None "not against a float"
+              Expect.equal (Cell.token (Int64 -12L)) "l:-12" "the token"
+              Expect.notEqual (Cell.token (Int64 1L)) (Cell.token (Int 1)) "an int64 and an int are two values"
+
+          testCase "Sum is exact and refuses past 64 bits, never wrapping"
+          <| fun () ->
+              let col cells = mkCol "c" Int64Type cells
+
+              Expect.equal
+                  (Column.aggregate Sum (col [ Int64 9007199254740993L; Int64 1L; Null ]))
+                  (Ok(Int64 9007199254740994L))
+                  "exact past 2^53"
+
+              Expect.equal
+                  (Column.aggregate Sum (col [ Int64 System.Int64.MaxValue; Int64 -1L; Int64 1L ]))
+                  (Ok(Int64 System.Int64.MaxValue))
+                  "a total that returns within the range"
+
+              Expect.equal (Column.aggregate Sum (col [ Null ])) (Ok Null) "no present value"
+
+              match Column.aggregate Sum (col [ Int64 System.Int64.MaxValue; Int64 1L ]) with
+              | Error(AggregateOverflow d) ->
+                  Expect.equal d "sum overflowed int64: 9223372036854775808" "the exact total"
+              | other -> failtestf "expected the named overflow, got %A" other
+
+              match Column.aggregate Sum (col [ Int64 System.Int64.MinValue; Int64 -1L ]) with
+              | Error(AggregateOverflow d) ->
+                  Expect.equal d "sum overflowed int64: -9223372036854775809" "below the range"
+              | other -> failtestf "expected the named overflow, got %A" other
+
+          testCase "the other aggregates over an int64 column, and an int column's answers unchanged"
+          <| fun () ->
+              let c =
+                  mkCol
+                      "c"
+                      Int64Type
+                      [ Int64 System.Int64.MaxValue
+                        Int64 9007199254740993L
+                        Null
+                        Int64 9007199254740993L
+                        Int64 System.Int64.MinValue ]
+
+              Expect.equal (Column.aggregate Min c) (Ok(Int64 System.Int64.MinValue)) "Min"
+              Expect.equal (Column.aggregate Max c) (Ok(Int64 System.Int64.MaxValue)) "Max"
+              Expect.equal (Column.aggregate Count c) (Ok(Int 4)) "Count is an Int"
+              Expect.equal (Column.aggregate CountDistinct c) (Ok(Int 3)) "CountDistinct is an Int"
+              Expect.equal (Column.aggregate First c) (Ok(Int64 System.Int64.MaxValue)) "First"
+
+              match Column.aggregate Mean (mkCol "c" Int64Type [ Int64 1L; Int64 2L ]) with
+              | Ok(Float f) -> Expect.equal f 1.5 "Mean is a Float"
+              | other -> failtestf "expected a Float mean, got %A" other
+
+              Expect.equal (Column.aggType Sum Int64Type) Int64Type "Sum keeps the type"
+              Expect.equal (Column.aggType Count Int64Type) IntType "Count is int"
+
+              let ints = mkCol "i" IntType [ Int System.Int32.MaxValue; Int 1 ]
+              Expect.equal (Column.aggregate Count ints) (Ok(Int 2)) "an int Count is unchanged"
+
+              match Column.aggregate Sum ints with
+              | Error(AggregateOverflow d) ->
+                  Expect.equal d "sum overflowed int32: 2147483648" "an int Sum still refuses past int32"
+              | other -> failtestf "expected the int32 overflow, got %A" other
+
+              match Column.aggregate Sum (mkCol "s" StringType [ Str "a" ]) with
+              | Error(IncompatibleAggType(Sum, StringType, expected)) ->
+                  Expect.equal expected [ IntType; FloatType; DecimalType; Int64Type ] "int64 is numeric, named last"
+              | other -> failtestf "expected IncompatibleAggType, got %A" other
+
+          testCase "the typed builder and reader, equality and the one-cell reader and writer"
+          <| fun () ->
+              let xs = Vector.ofArray [| 1L; System.Int64.MinValue |]
+              let c = Column.ofInt64s "c" xs AllValid
+              Expect.equal (Column.tryInt64s c) (Some xs) "tryInt64s"
+              Expect.equal (Column.tryInts c) None "not an int column"
+              Expect.equal c (mkCol "c" Int64Type [ Int64 1L; Int64 System.Int64.MinValue ]) "equal by cells"
+              Expect.equal (hash c) (hash (mkCol "c" Int64Type [ Int64 1L; Int64 System.Int64.MinValue ])) "hash agrees"
+              Expect.notEqual c (mkCol "c" Int64Type [ Int64 1L; Int64 System.Int64.MaxValue ]) "a value differs"
+
+              Expect.equal (ColumnCodec.readCell "c" Int64Type (JStr "-12")) (Ok(Int64 -12L)) "readCell"
+              Expect.equal (ColumnCodec.writeCell "c" Int64Type (Int 3)) (Ok(JStr "3")) "writeCell widens an Int"
+              Expect.equal (ColumnCodec.writeCell "c" Int64Type Null) (Ok(JStr "0")) "the absent slot" ]

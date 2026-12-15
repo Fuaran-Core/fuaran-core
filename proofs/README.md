@@ -398,7 +398,7 @@ families credit are credited over nested batches as well as flat ones.
 | Package | Operations | Ladder | Law family | trivial | forward | obsolete | host-seam | measured-elsewhere |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | `Fuaran.Core.AiSurface` | 33 | 0 | 19 | 1 | 0 | 0 | 0 | 13 |
-| `Fuaran.Core.Column` | 129 | 50 | 51 | 3 | 0 | 0 | 0 | 25 |
+| `Fuaran.Core.Column` | 133 | 50 | 53 | 3 | 0 | 0 | 0 | 27 |
 | `Fuaran.Core.Conformance` | 166 | 2 | 108 | 2 | 6 | 0 | 0 | 48 |
 | `Fuaran.Core.ContentAddress` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `Fuaran.Core.Function` | 209 | 54 | 92 | 5 | 0 | 0 | 0 | 58 |
@@ -418,7 +418,7 @@ families credit are credited over nested batches as well as flat ones.
 | `Fuaran.Core.Unit` | 9 | 8 | 0 | 1 | 0 | 0 | 0 | 0 |
 | `Fuaran.Core.Validator` | 65 | 0 | 25 | 3 | 0 | 0 | 0 | 37 |
 | `Fuaran.Core.Wire` | 193 | 116 | 11 | 3 | 4 | 0 | 0 | 59 |
-| **Total** | 1447 | 397 | 435 | 38 | 15 | 0 | 3 | 559 |
+| **Total** | 1451 | 397 | 437 | 38 | 15 | 0 | 3 | 561 |
 <!-- operation-coverage:end -->
 
 ## Exit criteria, with evidence
@@ -5090,11 +5090,11 @@ The rows no model section carries. An `assumed` row is classed in the contract t
 
 - <a id="row-column-int-layouts"></a>**`column-int-layouts`** — `model-bridge` · closes: `permanent` · fuaran-core#306
 
-  THE TWO FACTS ABOUT Int32 the codec's round trip takes as hypotheses: the decimal text of an int is canonical decimal text (`int_text_canonical` — what makes an `Int` in a decimal column decode at all), and the float of an int is finite (`int_floats_finite` — what lets the widened cell through the `validate` decode ends in). Both are true of every Int32 value. Each is shown NECESSARY in the model (`int_text_canonical_is_necessary`, `int_floats_finite_is_necessary`): a host where one fails is a host where the round trip is an error.
+  THE THREE FACTS ABOUT Int32 the codec's round trip takes as hypotheses: the decimal text of an int is canonical decimal text (`int_text_canonical` — what makes an `Int` in a decimal column decode at all), the float of an int is finite (`int_floats_finite` — what lets the widened cell through the `validate` decode ends in), and the decimal text of an int is canonical int64 text (`int_text_int64` — what makes an `Int` in an int64 column decode). All three are true of every Int32 value. The model carries an int64 as its canonical text, so that production's `string i` of every int64 is that text, and every canonical text one int64's, is the same kind of fact, sampled by the same differential. The first two are each shown NECESSARY in the model (`int_text_canonical_is_necessary`, `int_floats_finite_is_necessary`): a host where one fails is a host where the round trip is an error.
 
-  _Assumes:_ the text of an Int32 is canonical decimal text, and the float of an Int32 is finite.
+  _Assumes:_ the text of an Int32 is canonical decimal text and canonical int64 text, the float of an Int32 is finite, and the text of an int64 is its canonical int64 text.
 
-  _Boundary:_ Neither is proved here: the model is parametric in its number carriers, as the canonical renderer's is, and what a host computes about a number is a field of a record. They are only sampled, by `column-codec-differential`; modelling the host's int-to-text and int-to-float layouts would discharge them.
+  _Boundary:_ None is proved here: the model is parametric in its number carriers, as the canonical renderer's is, and what a host computes about a number is a field of a record. They are only sampled, by `column-codec-differential`; modelling the host's int-to-text and int-to-float layouts would discharge them.
 
 - <a id="row-column-codec-abstractions"></a>**`column-codec-abstractions`** — `model-bridge` · closes: `permanent` · fuaran-core#306
 

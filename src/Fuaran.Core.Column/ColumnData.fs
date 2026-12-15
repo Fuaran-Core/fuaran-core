@@ -204,7 +204,8 @@ module internal ColumnStorage =
 ///
 /// A widened cell is held NORMALISED: an `Int` in a float column is the float it widens to, and in
 /// a decimal column the decimal text of its digits, exactly as decode already normalised it; so
-/// `Floats` holds floats only and `Decimals` decimal text only. `Dates` and `Timestamps` hold
+/// `Floats` holds floats only and `Decimals` decimal text only; an `Int` in an int64 column is held as
+/// the `int64` it widens to, and an `Int64` in a decimal column as its digits. `Dates` and `Timestamps` hold
 /// integers (Phase 422, DECISIONS.md D143): a date its day count since 1970-01-01, a timestamp its
 /// floor epoch second as an integer-valued float and, for a sub-second unit, the fraction of that
 /// second scaled to the unit; the cell a reader is handed is the canonical text (`TemporalText`).
@@ -234,6 +235,8 @@ type ColumnData =
     | Timestamps of unit: TimeUnit * seconds: Vector<float> * fraction: Vector<int> option * validity: Validity
     /// A `decimal` column's canonical decimal texts and mask; a widened `Int` is held as its digits.
     | Decimals of values: Vector<string> * validity: Validity
+    /// An `int64` column's values and mask (Phase 893); a widened `Int` is held as its `int64`.
+    | Int64s of values: Vector<int64> * validity: Validity
 
     /// The column type the case carries.
     member this.Type: ColumnType =
@@ -245,6 +248,7 @@ type ColumnData =
         | Dates _ -> DateType
         | Timestamps(u, _, _, _) -> TimestampType u
         | Decimals _ -> DecimalType
+        | Int64s _ -> Int64Type
 
     /// The validity, whatever the case.
     member this.Validity: Validity =
@@ -255,7 +259,8 @@ type ColumnData =
         | Strs(_, v)
         | Dates(_, v)
         | Timestamps(_, _, _, v)
-        | Decimals(_, v) -> v
+        | Decimals(_, v)
+        | Int64s(_, v) -> v
 
     /// The number of rows — the values vector's length.
     member this.Length: int =
@@ -267,6 +272,7 @@ type ColumnData =
         | Timestamps(_, xs, _, _) -> xs.Length
         | Strs(xs, _)
         | Decimals(xs, _) -> xs.Length
+        | Int64s(xs, _) -> xs.Length
 
     /// Equal by their cells (see the type).
     override this.Equals(other: obj) : bool =
@@ -283,6 +289,7 @@ type ColumnData =
                 && ColumnStorage.presentEqual xs vx ys vy
                 && ColumnStorage.sameFraction xs.Length vx fx fy
             | Decimals(xs, vx), Decimals(ys, vy) -> ColumnStorage.presentEqual xs vx ys vy
+            | Int64s(xs, vx), Int64s(ys, vy) -> ColumnStorage.presentEqual xs vx ys vy
             | _ -> false
         | _ -> false
 
@@ -297,6 +304,7 @@ type ColumnData =
             | Dates _ -> 5
             | Timestamps _ -> 6
             | Decimals _ -> 7
+            | Int64s _ -> 8
 
         let body =
             match this with
@@ -308,6 +316,7 @@ type ColumnData =
             | Timestamps(_, xs, _, v) -> ColumnStorage.presentHash xs v
             | Strs(xs, v)
             | Decimals(xs, v) -> ColumnStorage.presentHash xs v
+            | Int64s(xs, v) -> ColumnStorage.presentHash xs v
 
         (tag * 397) ^^^ body
 

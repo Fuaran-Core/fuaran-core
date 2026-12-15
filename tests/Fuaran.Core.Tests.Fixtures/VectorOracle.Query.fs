@@ -39,6 +39,7 @@ let qColToModel (t: ColumnType) : ModelQuery.column_type =
     | DateType -> ModelQuery.DateType
     | TimestampType u -> ModelQuery.TimestampType(qUnitToModel u)
     | DecimalType -> ModelQuery.DecimalType
+    | Int64Type -> ModelQuery.Int64Type
 
 let qCellToModel (c: Cell) : ModelQuery.cell =
     match c with
@@ -52,6 +53,8 @@ let qCellToModel (c: Cell) : ModelQuery.cell =
     // cell's type and the text as its payload (its header says why).
     | Cell.Timestamp v -> ModelQuery.Timestamp(qUnitToModel (TemporalText.unitOf v), v)
     | Cell.Decimal v -> ModelQuery.Decimal v
+    // Phase 893: an int64 crosses as the payload the F# writes for it, `string v`.
+    | Cell.Int64 v -> ModelQuery.Int64(string v)
     | Cell.Null -> ModelQuery.Null
 
 /// A model cell back as production's: the inverse of `qCellToModel` (a float's carrier is its
@@ -65,6 +68,10 @@ let qCellOfModel (c: ModelQuery.cell) : Cell =
     | ModelQuery.Date v -> Cell.Date v
     | ModelQuery.Timestamp(_, v) -> Cell.Timestamp v
     | ModelQuery.Decimal v -> Cell.Decimal v
+    | ModelQuery.Int64 v ->
+        match Int64Text.tryParse v with
+        | Some i -> Cell.Int64 i
+        | None -> failwithf "the model's int64 text %s is not the canonical text of an int64" v
     | ModelQuery.Null -> Cell.Null
 
 let qColOfModel (t: ModelQuery.column_type) : ColumnType =
@@ -76,6 +83,7 @@ let qColOfModel (t: ModelQuery.column_type) : ColumnType =
     | ModelQuery.DateType -> DateType
     | ModelQuery.TimestampType u -> TimestampType(qUnitOfModel u)
     | ModelQuery.DecimalType -> DecimalType
+    | ModelQuery.Int64Type -> Int64Type
 
 // ---- the declaration, its arguments and the renderers as the model reads them (moved here from the
 // query differential in Phase 651, so the exporters and the differential share one bridge) ----

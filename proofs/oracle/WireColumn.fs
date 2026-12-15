@@ -7,6 +7,7 @@ type column_type =
 | DateType
 | TimestampType of Temporal.time_unit
 | DecimalType
+| Int64Type
 
 
 let uu___is_IntType : column_type  ->  Prims.bool = (fun ( projectee  :  column_type ) -> (match (projectee) with
@@ -77,6 +78,15 @@ let uu___is_DecimalType : column_type  ->  Prims.bool = (fun ( projectee  :  col
      false
      end))
 
+
+let uu___is_Int64Type : column_type  ->  Prims.bool = (fun ( projectee  :  column_type ) -> (match (projectee) with
+| Int64Type -> begin
+     true
+     end
+| uu___ -> begin
+     false
+     end))
+
 type cell<'num, 'flt> =
 | Int of 'num
 | Float of 'flt
@@ -86,6 +96,7 @@ type cell<'num, 'flt> =
 | Timestamp of Prims.list<WireCanon.ch>
 | Null
 | Decimal of Prims.list<WireCanon.ch>
+| Int64 of Prims.list<WireCanon.ch>
 
 
 let uu___is_Int = (fun ( projectee  :  cell<'num, 'flt> ) -> (match (projectee) with
@@ -198,6 +209,21 @@ let uu___is_Decimal = (fun ( projectee  :  cell<'num, 'flt> ) -> (match (project
 
 let __proj__Decimal__item__s = (fun ( projectee  :  cell<'num, 'flt> ) -> (match (projectee) with
 | Decimal (s) -> begin
+     s
+     end))
+
+
+let uu___is_Int64 = (fun ( projectee  :  cell<'num, 'flt> ) -> (match (projectee) with
+| Int64 (s) -> begin
+     true
+     end
+| uu___ -> begin
+     false
+     end))
+
+
+let __proj__Int64__item__s = (fun ( projectee  :  cell<'num, 'flt> ) -> (match (projectee) with
+| Int64 (s) -> begin
      s
      end))
 
@@ -616,10 +642,13 @@ let tag : column_type  ->  Prims.list<WireCanon.ch> = (fun ( t  :  column_type )
      end
 | DecimalType -> begin
      (WireCanon.CHexCh (WireCanon.HDd))::(WireCanon.CHexCh (WireCanon.HDe))::(WireCanon.CHexCh (WireCanon.HDc))::(WireCanon.CPlain ("i"))::(WireCanon.CPlain ("m"))::(WireCanon.CHexCh (WireCanon.HDa))::(WireCanon.CPlain ("l"))::[]
+     end
+| Int64Type -> begin
+     (WireCanon.CPlain ("i"))::(WireCanon.CPlain ("n"))::(WireCanon.CPlain ("t"))::(WireCanon.CHexCh (WireCanon.HD6))::(WireCanon.CHexCh (WireCanon.HD4))::[]
      end))
 
 
-let all_types : Prims.list<column_type> = (IntType)::(FloatType)::(BoolType)::(StringType)::(DateType)::(TimestampType (Temporal.Seconds))::(DecimalType)::(TimestampType (Temporal.Milliseconds))::(TimestampType (Temporal.Microseconds))::(TimestampType (Temporal.Nanoseconds))::[]
+let all_types : Prims.list<column_type> = (IntType)::(FloatType)::(BoolType)::(StringType)::(DateType)::(TimestampType (Temporal.Seconds))::(DecimalType)::(TimestampType (Temporal.Milliseconds))::(TimestampType (Temporal.Microseconds))::(TimestampType (Temporal.Nanoseconds))::(Int64Type)::[]
 
 
 let rec find_tag : Prims.list<WireCanon.ch>  ->  Prims.list<column_type>  ->  FStar_Pervasives_Native.option<column_type> = (fun ( s  :  Prims.list<WireCanon.ch> ) ( ts  :  Prims.list<column_type> ) -> (match (ts) with
@@ -644,7 +673,7 @@ let widens : column_type  ->  column_type  ->  Prims.bool = (fun ( from  :  colu
      (Temporal.unit_widens a b)
      end
 | uu___ -> begin
-     (((Prims.op_Equals from target) || ((Prims.op_Equals from IntType) && (Prims.op_Equals target FloatType))) || ((Prims.op_Equals from IntType) && (Prims.op_Equals target DecimalType)))
+     (((((Prims.op_Equals from target) || ((Prims.op_Equals from IntType) && (Prims.op_Equals target FloatType))) || ((Prims.op_Equals from IntType) && (Prims.op_Equals target DecimalType))) || ((Prims.op_Equals from IntType) && (Prims.op_Equals target Int64Type))) || ((Prims.op_Equals from Int64Type) && (Prims.op_Equals target DecimalType)))
      end))
 
 
@@ -669,6 +698,9 @@ let type_of = (fun ( c  :  cell<'num, 'flt> ) -> (match (c) with
      end
 | Decimal (uu___) -> begin
      FStar_Pervasives_Native.Some (DecimalType)
+     end
+| Int64 (uu___) -> begin
+     FStar_Pervasives_Native.Some (Int64Type)
      end
 | Null -> begin
      FStar_Pervasives_Native.None
@@ -893,6 +925,95 @@ let is_canonical : Prims.list<WireCanon.ch>  ->  Prims.bool = (fun ( s  :  Prims
 let dec_zero : Prims.list<WireCanon.ch> = (zero_ch)::[]
 
 
+let dec_order : Prims.list<WireCanon.ch> = (WireCanon.CHexCh (WireCanon.HD0))::(WireCanon.CHexCh (WireCanon.HD1))::(WireCanon.CHexCh (WireCanon.HD2))::(WireCanon.CHexCh (WireCanon.HD3))::(WireCanon.CHexCh (WireCanon.HD4))::(WireCanon.CHexCh (WireCanon.HD5))::(WireCanon.CHexCh (WireCanon.HD6))::(WireCanon.CHexCh (WireCanon.HD7))::(WireCanon.CHexCh (WireCanon.HD8))::(WireCanon.CHexCh (WireCanon.HD9))::[]
+
+
+let rec comes_before : WireCanon.ch  ->  WireCanon.ch  ->  Prims.list<WireCanon.ch>  ->  Prims.bool = (fun ( a  :  WireCanon.ch ) ( b  :  WireCanon.ch ) ( order  :  Prims.list<WireCanon.ch> ) -> (match (order) with
+| [] -> begin
+     false
+     end
+| (c)::t -> begin
+      
+if (Prims.op_Equals c b) then begin
+     false
+     end else begin
+      
+if (Prims.op_Equals c a) then begin
+     true
+     end else begin
+     (comes_before a b t)
+     end
+     end
+     end))
+
+
+let rec digits_le : Prims.list<WireCanon.ch>  ->  Prims.list<WireCanon.ch>  ->  Prims.bool = (fun ( a  :  Prims.list<WireCanon.ch> ) ( b  :  Prims.list<WireCanon.ch> ) -> (match (((a), (b))) with
+| ([], []) -> begin
+     true
+     end
+| ((x)::xt, (y)::yt) -> begin
+      
+if (Prims.op_Equals x y) then begin
+     (digits_le xt yt)
+     end else begin
+     (comes_before x y dec_order)
+     end
+     end
+| uu___ -> begin
+     false
+     end))
+
+
+let rec shorter = (fun ( a  :  Prims.list<'t> ) ( b  :  Prims.list<'t> ) -> (match (((a), (b))) with
+| ([], (uu___)::uu___1) -> begin
+     true
+     end
+| ((uu___)::at, (uu___1)::bt) -> begin
+     (shorter at bt)
+     end
+| uu___ -> begin
+     false
+     end))
+
+
+let magnitude_le : Prims.list<WireCanon.ch>  ->  Prims.list<WireCanon.ch>  ->  Prims.bool = (fun ( a  :  Prims.list<WireCanon.ch> ) ( bound  :  Prims.list<WireCanon.ch> ) -> ((shorter a bound) || ((not ((shorter bound a))) && (digits_le a bound))))
+
+
+let int64_max_digits : Prims.list<WireCanon.ch> = (WireCanon.CHexCh (WireCanon.HD9))::(WireCanon.CHexCh (WireCanon.HD2))::(WireCanon.CHexCh (WireCanon.HD2))::(WireCanon.CHexCh (WireCanon.HD3))::(WireCanon.CHexCh (WireCanon.HD3))::(WireCanon.CHexCh (WireCanon.HD7))::(WireCanon.CHexCh (WireCanon.HD2))::(WireCanon.CHexCh (WireCanon.HD0))::(WireCanon.CHexCh (WireCanon.HD3))::(WireCanon.CHexCh (WireCanon.HD6))::(WireCanon.CHexCh (WireCanon.HD8))::(WireCanon.CHexCh (WireCanon.HD5))::(WireCanon.CHexCh (WireCanon.HD4))::(WireCanon.CHexCh (WireCanon.HD7))::(WireCanon.CHexCh (WireCanon.HD7))::(WireCanon.CHexCh (WireCanon.HD5))::(WireCanon.CHexCh (WireCanon.HD8))::(WireCanon.CHexCh (WireCanon.HD0))::(WireCanon.CHexCh (WireCanon.HD7))::[]
+
+
+let int64_min_digits : Prims.list<WireCanon.ch> = (WireCanon.CHexCh (WireCanon.HD9))::(WireCanon.CHexCh (WireCanon.HD2))::(WireCanon.CHexCh (WireCanon.HD2))::(WireCanon.CHexCh (WireCanon.HD3))::(WireCanon.CHexCh (WireCanon.HD3))::(WireCanon.CHexCh (WireCanon.HD7))::(WireCanon.CHexCh (WireCanon.HD2))::(WireCanon.CHexCh (WireCanon.HD0))::(WireCanon.CHexCh (WireCanon.HD3))::(WireCanon.CHexCh (WireCanon.HD6))::(WireCanon.CHexCh (WireCanon.HD8))::(WireCanon.CHexCh (WireCanon.HD5))::(WireCanon.CHexCh (WireCanon.HD4))::(WireCanon.CHexCh (WireCanon.HD7))::(WireCanon.CHexCh (WireCanon.HD7))::(WireCanon.CHexCh (WireCanon.HD5))::(WireCanon.CHexCh (WireCanon.HD8))::(WireCanon.CHexCh (WireCanon.HD0))::(WireCanon.CHexCh (WireCanon.HD8))::[]
+
+
+let no_leading_zero : Prims.list<WireCanon.ch>  ->  Prims.bool = (fun ( s  :  Prims.list<WireCanon.ch> ) -> (match (s) with
+| (c)::(uu___)::uu___1 -> begin
+     (Prims.op_Less_Greater c zero_ch)
+     end
+| uu___ -> begin
+     true
+     end))
+
+
+let is_int64_text : Prims.list<WireCanon.ch>  ->  Prims.bool = (fun ( s  :  Prims.list<WireCanon.ch> ) -> (match (s) with
+| [] -> begin
+     false
+     end
+| (c0)::rest -> begin
+      
+if (Prims.op_Equals c0 WireCanon.CMinus) then begin
+     (((is_digits rest) && (match (rest) with
+| (c)::uu___ -> begin
+     (Prims.op_Less_Greater c zero_ch)
+     end
+| [] -> begin
+     false
+     end)) && (magnitude_le rest int64_min_digits))
+     end else begin
+     (((is_digits s) && (no_leading_zero s)) && (magnitude_le s int64_max_digits))
+     end
+     end))
+
+
 let rec schema_names : Prims.list<(Prims.list<WireCanon.ch> * column_type)>  ->  Prims.list<Prims.list<WireCanon.ch>> = (fun ( s  :  Prims.list<(Prims.list<WireCanon.ch> * column_type)> ) -> (match (s) with
 | [] -> begin
      []
@@ -1046,6 +1167,14 @@ if (is_canonical s) then begin
      FStar_Pervasives_Native.Some (MalformedShape)
      end
      end
+| Int64 (s) -> begin
+      
+if (is_int64_text s) then begin
+     FStar_Pervasives_Native.None
+     end else begin
+     FStar_Pervasives_Native.Some (MalformedShape)
+     end
+     end
 | Date (s) -> begin
       
 if (Temporal.is_canonical_date s) then begin
@@ -1187,6 +1316,9 @@ let absent_slot = (fun ( h  :  host<'num, 'flt> ) ( ty  :  column_type ) -> (mat
      end
 | DecimalType -> begin
      WireCanon.JStr (dec_zero)
+     end
+| Int64Type -> begin
+     WireCanon.JStr ((zero_ch)::[])
      end))
 
 
@@ -1200,6 +1332,9 @@ let cell_json = (fun ( h  :  host<'num, 'flt> ) ( ty  :  column_type ) ( c  :  c
      WireCanon.JFloat ((h.to_float i))
      end
 | DecimalType -> begin
+     WireCanon.JStr ((h.int_text i))
+     end
+| Int64Type -> begin
      WireCanon.JStr ((h.int_text i))
      end
 | uu___ -> begin
@@ -1222,6 +1357,9 @@ let cell_json = (fun ( h  :  host<'num, 'flt> ) ( ty  :  column_type ) ( c  :  c
      WireCanon.JStr (s)
      end
 | Decimal (s) -> begin
+     WireCanon.JStr (s)
+     end
+| Int64 (s) -> begin
      WireCanon.JStr (s)
      end))
 
@@ -1456,6 +1594,20 @@ if (match ((Temporal.try_instant u s)) with
 | FStar_Pervasives_Native.None -> begin
      Bad (MalformedShape)
      end)
+     end
+| uu___ -> begin
+     Bad (TypeMismatch (cname, ty))
+     end)
+     end
+| Int64Type -> begin
+     (match (v) with
+| WireCanon.JStr (s) -> begin
+      
+if (is_int64_text s) then begin
+     Good (Int64 (s))
+     end else begin
+     Bad (MalformedShape)
+     end
      end
 | uu___ -> begin
      Bad (TypeMismatch (cname, ty))
@@ -1739,6 +1891,18 @@ let norm_cell = (fun ( h  :  host<'num, 'flt> ) ( ty  :  column_type ) ( c  :  c
      end
 | DecimalType -> begin
      Decimal ((h.int_text i))
+     end
+| Int64Type -> begin
+     Int64 ((h.int_text i))
+     end
+| uu___ -> begin
+     c
+     end)
+     end
+| Int64 (s) -> begin
+     (match (ty) with
+| DecimalType -> begin
+     Decimal (s)
      end
 | uu___ -> begin
      c
@@ -2868,7 +3032,7 @@ let h = {to_float = (fun ( i  :  Prims.int ) -> i); int_text = (fun ( uu___1  : 
 in (
 
 let t = (Temporal.instant_text Temporal.Milliseconds (Prims.parse_int "0") (Prims.parse_int "500"))
-in (((Prims.op_Equals (decode_cell h [] (TimestampType (Temporal.Milliseconds)) (WireCanon.JStr (t))) (Good (Timestamp (t)))) && (Prims.op_Equals (decode_cell h [] (TimestampType (Temporal.Seconds)) (WireCanon.JStr (t))) (Bad (MalformedShape)))) && (Prims.op_Equals (type_of (Timestamp (t))) (FStar_Pervasives_Native.Some (TimestampType (Temporal.Milliseconds))))))))})::({Twin.tname = "field-json-plain-is-the-entry"; Twin.tholds = (fun ( uu___  :  unit ) -> (Prims.op_Equals (field_json (field_create ((WireCanon.CPlain ("x"))::[]) IntType)) (WireCanon.JObj ((((name_key), (WireCanon.JStr ((WireCanon.CPlain ("x"))::[]))))::(((type_key), (WireCanon.JStr ((tag IntType)))))::[]))))})::({Twin.tname = "decode-field-reads-a-unit-back"; Twin.tholds = (fun ( uu___  :  unit ) -> (
+in (((Prims.op_Equals (decode_cell h [] (TimestampType (Temporal.Milliseconds)) (WireCanon.JStr (t))) (Good (Timestamp (t)))) && (Prims.op_Equals (decode_cell h [] (TimestampType (Temporal.Seconds)) (WireCanon.JStr (t))) (Bad (MalformedShape)))) && (Prims.op_Equals (type_of (Timestamp (t))) (FStar_Pervasives_Native.Some (TimestampType (Temporal.Milliseconds))))))))})::({Twin.tname = "int64-text-reads-the-bounds-and-refuses-past-them"; Twin.tholds = (fun ( uu___  :  unit ) -> ((((((is_int64_text int64_max_digits) && (is_int64_text ((WireCanon.CMinus)::int64_min_digits))) && (not ((is_int64_text int64_min_digits)))) && (not ((is_int64_text ((WireCanon.CMinus)::(zero_ch)::[]))))) && (not ((is_int64_text ((zero_ch)::(WireCanon.CHexCh (WireCanon.HD7))::[]))))) && (is_int64_text ((zero_ch)::[]))))})::({Twin.tname = "widens-int-into-int64-and-int64-into-decimal-only"; Twin.tholds = (fun ( uu___  :  unit ) -> ((((((widens IntType Int64Type) && (widens Int64Type DecimalType)) && (not ((widens Int64Type FloatType)))) && (not ((widens Int64Type IntType)))) && (not ((widens DecimalType Int64Type)))) && (Prims.op_Equals (of_tag (tag Int64Type)) (FStar_Pervasives_Native.Some (Int64Type)))))})::({Twin.tname = "field-json-plain-is-the-entry"; Twin.tholds = (fun ( uu___  :  unit ) -> (Prims.op_Equals (field_json (field_create ((WireCanon.CPlain ("x"))::[]) IntType)) (WireCanon.JObj ((((name_key), (WireCanon.JStr ((WireCanon.CPlain ("x"))::[]))))::(((type_key), (WireCanon.JStr ((tag IntType)))))::[]))))})::({Twin.tname = "decode-field-reads-a-unit-back"; Twin.tholds = (fun ( uu___  :  unit ) -> (
 
 let f = (with_label ((WireCanon.CPlain ("s"))::[]) (with_unit Unit.km_per_h (field_create ((WireCanon.CPlain ("v"))::[]) FloatType)))
 in (Prims.op_Equals (decode_field (field_json f)) (Good (f)))))})::[]

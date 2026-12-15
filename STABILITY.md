@@ -441,11 +441,11 @@ its public surface carries the same stability commitment as the witness spine, a
 are **conformance-certified**, not asserted. Stable surfaces:
 
 - **The columnar model + wire codec** — the fixed Arrow scalar set (`int` / `float` / `bool` / `string`
-  / `date` / `timestamp`, and from `0.33.0` the exact `decimal`), the validity-mask null model, and `ColumnCodec`'s decode envelope (`ColumnError`, whose cases are stated in the type alone)
+  / `date` / `timestamp`, from `0.33.0` the exact `decimal`, and from `0.48.0` the exact `int64`, Phase 893), the validity-mask null model, and `ColumnCodec`'s decode envelope (`ColumnError`, whose cases are stated in the type alone)
   are the cross-host contract: two hosts encode a column to byte-identical wire (same null / coercion /
   ordering / **canonical-float** semantics — floats route through `Wire.FloatLayout.canonical`, certified
   by `Conformance.canonicalFloatLaws`). Changing the scalar set, the null model, the codec envelope, or
-  a coercion/widening rule is a **major** bump. Since `0.39.0` (Phase 514, DECISIONS.md D178) `ColumnCodec.readCell` / `writeCell` read and write ONE value exactly as decode and encode do at a present row of a column of its type (a predicate's literal and a query argument are carried by them), and what each scalar type does with a value is one internal row per type (`TypeOps`) every per-column walk reads; a one-cell reader or writer that answers other than the codec is breaking.
+  a coercion/widening rule is a **major** bump. Since `0.39.0` (Phase 514, DECISIONS.md D178) `ColumnCodec.readCell` / `writeCell` read and write ONE value exactly as decode and encode do at a present row of a column of its type (a predicate's literal and a query argument are carried by them), and what each scalar type does with a value is one internal row per type (`TypeOps`) every per-column walk reads; a one-cell reader or writer that answers other than the codec is breaking. Since `0.48.0` (Phase 893) an `int64` crosses as the JSON string of its canonical digits and is never read from a JSON number; `int` widens into `int64` and `int64` into `decimal`, and neither widens to or from `float`. Reading an `int64` from a JSON number, or adding a widening to or from it, is breaking.
 - **The typed column storage (Phase 417, `0.37.0`)** — a `Column` is `{ Name; Data }`, its `Data` one
   case of `ColumnData` per column type, each an opaque immutable `Vector<'T>` of values beside a
   `Validity` (Phase 420: `AllValid`, holding no mask, for a column with no absent row, or a `Mask` of one

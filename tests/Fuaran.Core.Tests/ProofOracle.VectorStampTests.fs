@@ -86,6 +86,7 @@ let modelStamps: (string * (string * int)) list =
       "laws/decimal-laws.json", ("DecimalText", 49)
       "laws/decimal-laws.json", ("WireColumn", 7)
       "laws/field-laws.json", ("WireColumn", 24)
+      "laws/int64-laws.json", ("WireColumn", 11)
       "laws/propagation-laws.json", ("Propagation", 73)
       "merge/skeleton-merge.json", ("DagClosure", 12)
       "merge/skeleton-merge.json", ("DagPrimitives", 1)

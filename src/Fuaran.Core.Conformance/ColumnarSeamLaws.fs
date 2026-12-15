@@ -432,8 +432,12 @@ module internal ColumnarSeamLaws =
                 |> Array.choose (TemporalText.tryInstant TimeUnit.Seconds)
                 |> Array.map fst
 
+            // Phase 893: values a double cannot hold, at both ends and past 2^53.
+            let int64s =
+                [| System.Int64.MinValue; -1L; 0L; 9007199254740993L; System.Int64.MaxValue |]
+
             let vector: Vector<float> =
-                match rng.IntBelow 7 with
+                match rng.IntBelow 8 with
                 | 0 ->
                     drawn "int" (fun () -> rng.IntBelow 5 - 2) ((+) 1) Column.ofInts Column.tryInts Int
                     |> Vector.map float
@@ -474,6 +478,15 @@ module internal ColumnarSeamLaws =
                         Column.ofDates
                         Column.tryDates
                         (fun d -> Date(TemporalText.dateText d))
+                    |> Vector.map float
+                | 7 ->
+                    drawn
+                        "int64"
+                        (fun () -> int64s[rng.IntBelow int64s.Length])
+                        (fun x -> if x = System.Int64.MaxValue then 0L else x + 1L)
+                        Column.ofInt64s
+                        Column.tryInt64s
+                        Int64
                     |> Vector.map float
                 | _ ->
                     // Whole-second instants in a column of a drawn unit, so every unit's builder,
@@ -683,6 +696,8 @@ module internal ColumnarSeamLaws =
                    | None -> "")
             | Strs(xs, _)
             | Decimals(xs, _) -> vectorDigest putString xs
+            // Phase 893: an int64 by its canonical digits, which name one value each.
+            | Int64s(xs, _) -> vectorDigest (fun buf (x: int64) -> putString buf (string x)) xs
 
         // An `AllValid` column holds no mask (Phase 420), so there is nothing to write into: its
         // validity reads as one fixed token, and only a `Mask` is hashed.
@@ -771,6 +786,7 @@ module internal ColumnarSeamLaws =
         // compiles as U+FFFD.
         let texts = [| ""; "a"; "é"; string (char 0xD800) |]
         let decimals = [| "0"; "1.5"; "-0.3"; "12.25" |]
+        let int64s = [| System.Int64.MinValue; 9007199254740993L; System.Int64.MaxValue |]
         // Phase 422: days since 1970-01-01, and whole epoch seconds with a millisecond fraction.
         let dates = [| 20454; 10956 |]
         let instants = [| 1767225600.0; 1782147600.0 |]
@@ -792,7 +808,8 @@ module internal ColumnarSeamLaws =
                   (own (Array.init n (fun _ -> pick instants)))
                   (Some(own (Array.init n (fun _ -> rng.IntBelow 1000))))
                   (mask ())
-              Column.ofDecimals "m" (own (Array.init n (fun _ -> pick decimals))) (mask ()) ]
+              Column.ofDecimals "m" (own (Array.init n (fun _ -> pick decimals))) (mask ())
+              Column.ofInt64s "l" (own (Array.init n (fun _ -> pick int64s))) (mask ()) ]
 
         columns, rng.State
 

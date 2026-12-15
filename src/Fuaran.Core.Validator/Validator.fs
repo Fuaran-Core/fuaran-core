@@ -1155,6 +1155,8 @@ module ColumnValidator =
 
                 match c.Data with
                 | Ints(xs, _) -> over (fun i -> ValueSome(float xs[i]))
+                // An int64 is read at its nearest float, as a decimal is below: the bounds are floats.
+                | Int64s(xs, _) -> over (fun i -> ValueSome(float xs[i]))
                 | Floats(xs, _) ->
                     over (fun i ->
                         let f = xs[i]

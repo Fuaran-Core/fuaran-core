@@ -458,7 +458,9 @@ let private expected: (string * string) list =
       // The seam laws at seed 4242, 200 iterations: passed / results, and the digest of each law's
       // statement, verdict and evidence.
       "laws/capabilityLaws", "12/12:992c81ca860f4731a09d44b063cc6176218dbe976a7514cc7965b61ef47b820e"
-      "laws/queryLaws", "13/13:2b1e93a2c0732a3c1d729bf9ea518a2590d1377d21828c297557818fd059cf52"
+      // Phase 893: the parameter-lattice law draws its two types from `ColumnType.all`, which gained `int64`, so the
+      // sample, and with it the digest, moved; every law still holds.
+      "laws/queryLaws", "13/13:cba8e280664791a57f267607060103a872f7736f73d674038ac7480ac6d74610"
       "laws/policyLaws", "15/15:89aa33f6237458904fec75d36f59c079faa58ec393207d60abcb2c5bb669eb8c"
       // Phase 699 — the query declaration family (laws/query-declaration-laws.json), one row per vector: the
       // reader's code at its path, the gate's, registration's, validation's and dispatch's error document without
@@ -628,7 +630,57 @@ let private expected: (string * string) list =
       "weightedAggregate/infinite-weight-refused", "<invalid-weight>"
       "weightedAggregate/one-column-refused", "<refused>"
       "weightedAggregate/unweighted-fn-refused", "<weight-unread>"
-      "weightedAggregate/overflow", "<overflow>" ]
+      "weightedAggregate/overflow", "<overflow>"
+      // Phase 893 — the 64-bit integer: the canonical text and its refusals, the codec on both sides,
+      // the exact sum and its refusal past the range, the order and token beside the int and the
+      // decimal, and the lattice. Each value past 2^53 is one a pipeline reading through a double misses.
+      "int64/canonical/max", "9223372036854775807"
+      "int64/canonical/min", "-9223372036854775808"
+      "int64/canonical/past-2-53", "9007199254740993"
+      "int64/canonical/zero", "0"
+      "int64/canonical/refused-past-max", "refused"
+      "int64/canonical/refused-past-min", "refused"
+      "int64/canonical/refused-twenty-digits", "refused"
+      "int64/canonical/refused-negative-zero", "refused"
+      "int64/canonical/refused-leading-zero", "refused"
+      "int64/canonical/refused-plus", "refused"
+      "int64/canonical/refused-space", "refused"
+      "int64/canonical/refused-point", "refused"
+      "int64/canonical/refused-exponent", "refused"
+      "int64/canonical/refused-hex", "refused"
+      "int64/canonical/refused-underscore", "refused"
+      "int64/canonical/refused-empty", "refused"
+      "int64/canonical/refused-null", "refused"
+      "int64/canonical/refused-arabic-indic-digit", "refused"
+      "int64Codec/encode",
+      @"ok:{""columns"":{""c"":{""validity"":[true,true,false,true,true,true,true],""values"":[""9223372036854775807"",""9007199254740993"",""0"",""-9007199254740993"",""-9223372036854775808"",""9007199254740993"",""7""]}},""schema"":[{""name"":""c"",""type"":""int64""}]}"
+      "int64Codec/encode-into-decimal",
+      @"ok:{""columns"":{""c"":{""validity"":[true,true,false],""values"":[""-9223372036854775808"",""3"",""0""]}},""schema"":[{""name"":""c"",""type"":""decimal""}]}"
+      "int64Codec/encode-refuses-float", "refused:TypeMismatch"
+      "int64Codec/encode-float-refuses-int64", "refused:TypeMismatch"
+      "int64Codec/decode",
+      @"ok:{""columns"":{""c"":{""validity"":[true,true,true,true],""values"":[""9223372036854775807"",""-9223372036854775808"",""9007199254740993"",""0""]}},""schema"":[{""name"":""c"",""type"":""int64""}]}"
+      "int64Codec/decode-refuses-number", "refused:TypeMismatch"
+      "int64Codec/decode-refuses-past-max", "refused:MalformedShape"
+      "int64Codec/decode-refuses-non-canonical", "refused:MalformedShape"
+      "int64Aggregate/sum", "l:9007199254740991"
+      "int64Aggregate/sum-at-max", "l:9223372036854775807"
+      "int64Aggregate/sum-past-max", "<overflow>sum overflowed int64: 9223372036854775808"
+      "int64Aggregate/sum-past-min", "<overflow>sum overflowed int64: -9223372036854775810"
+      "int64Aggregate/sum-returns-within", "l:9223372036854775807"
+      "int64Aggregate/min", "l:-9223372036854775808"
+      "int64Aggregate/max", "l:9223372036854775807"
+      "int64Aggregate/count", "i:6"
+      "int64Aggregate/count-distinct", "i:5"
+      "int64Aggregate/mean", "f:1501199875790166.8"
+      "int64Aggregate/median", "f:4503599627370500"
+      "int64Aggregate/stddev", "f:5.325119925531852E+18"
+      "int64Aggregate/first", "l:9223372036854775807"
+      "int64Aggregate/sum-empty", "n:"
+      "int64Cell/token", "l:-12 i:-12 l:-9223372036854775808"
+      "int64Cell/order", "i:1 l:9007199254740992 l:9007199254740993 l:9223372036854775807 m:9223372036854775807.5"
+      "int64Cell/float-incomparable", "none"
+      "int64Widens/lattice", "11000" ]
 
 /// The families the table must keep covering. A vector set is only as good as what it reaches, and
 /// nothing about a green comparison says the list was not quietly emptied of the hard cases — the
@@ -659,7 +711,12 @@ let private families =
       "decimalCodec/"
       "decimalAggregate/"
       "sample/"
-      "unit/" ]
+      "unit/"
+      "int64/"
+      "int64Codec/"
+      "int64Aggregate/"
+      "int64Cell/"
+      "int64Widens/" ]
 
 /// Phase 677 — the census of the 0.43 runtime families: for each family the slot added or changed,
 /// the row prefixes that reach its value-bearing functions (a decision, a grant, an identity, a rendered

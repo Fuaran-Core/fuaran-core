@@ -4,7 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <IsPackable>true</IsPackable>
     <PackageId>Fuaran.Core.Column</PackageId>
-    <Description>Fuaran.Core.Column — the relational/columnar data strand: a typed, null-aware, Arrow-compatible columnar model (int/float/bool/string/date/timestamp/decimal with a first-class validity mask), schema entries that carry a unit, a label, a description and extension members behind builders, and its canonical wire codec (column-oriented, reusing the Fuaran.Core.Wire canonical-float rules so numeric columns are byte-identical across hosts; decode is Result-typed with the codec error envelope, and refuses a cell outside its column type). No tree-witness coupling, no base node type. FSharp.Core only, Fable-clean on encode and decode.</Description>
+    <Description>Fuaran.Core.Column — the relational/columnar data strand: a typed, null-aware, Arrow-compatible columnar model (int/float/bool/string/date/timestamp/decimal/int64 with a first-class validity mask), schema entries that carry a unit, a label, a description and extension members behind builders, and its canonical wire codec (column-oriented, reusing the Fuaran.Core.Wire canonical-float rules so numeric columns are byte-identical across hosts; decode is Result-typed with the codec error envelope, and refuses a cell outside its column type). No tree-witness coupling, no base node type. FSharp.Core only, Fable-clean on encode and decode.</Description>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="DecimalText.fs" />
@@ -14,6 +14,7 @@
     <Compile Include="Field.fs" />
     <Compile Include="Vector.fs" />
     <Compile Include="ColumnData.fs" />
+    <Compile Include="TypeOps.fs" />
     <Compile Include="Column.fs" />
     <Compile Include="Table.fs" />
     <Compile Include="Schema.fs" />

@@ -296,7 +296,8 @@ module private FieldDiff =
                                   | StringType -> Str(words[rng.Next words.Length])
                                   | DateType -> Date "2026-02-28"
                                   | TimestampType _ -> Timestamp "2026-06-22T17:00:00Z"
-                                  | DecimalType -> Decimal "1.5")
+                                  | DecimalType -> Decimal "1.5"
+                                  | Int64Type -> Int64(int64 r * 9007199254740993L))
 
                       match Column.ofCells f.Name f.Type cells with
                       | Result.Ok c -> c
