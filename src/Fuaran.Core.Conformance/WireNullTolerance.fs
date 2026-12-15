@@ -114,7 +114,7 @@ module WireNullTolerance =
 
           { Name = "a truncated near-miss of the token is not absorbed"
             Json = """{"a":nul}"""
-            Claim = Claim.Rejected(NullNotRepresentable, NullNotRepresentable) }
+            Claim = Claim.Rejected(ExpectedToken, ExpectedToken) }
 
           { Name = "a trailing-garbage near-miss of the token is not absorbed"
             Json = """{"a":nullish}"""
