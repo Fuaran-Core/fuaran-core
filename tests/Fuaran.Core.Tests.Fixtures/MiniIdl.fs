@@ -25,13 +25,12 @@ let miniIdl: Idl =
     { Contracts = []
       Enums =
         [ Declare.enumOf "HeadingVariant" [ "Standard"; "Subtle"; "Display" ]
-          Declare.enumOf "BadgeVariant" [ "Info"; "Success"; "Warning"; "Critical"; "Neutral" ]
-          Declare.enumOf "ButtonVariant" [ "Primary"; "Secondary"; "Ghost"; "Danger" ]
           Declare.enumOf "Emphasis" [ "Normal"; "Strong"; "Subtle" ]
-          Declare.enumOf "ToneVariant" [ "Default"; "Brand"; "Positive"; "Caution"; "Critical" ]
+          Declare.enumOf "ToneVariant" [ "Default"; "Brand"; "Positive"; "Caution"; "Critical"; "Info" ]
+          Declare.enumOf "Appearance" [ "Auto"; "Solid" ]
           Declare.enumOf "StyleWeight" [ "Standard"; "Light"; "Heavy" ]
           Declare.enumOf "Orientation" [ "Horizontal"; "Vertical" ]
-          Declare.enumOf "BoxRole" [ "Dashboard"; "Card"; "Group" ] ]
+          Declare.enumOf "BoxRole" [ "Dashboard"; "Section"; "Group" ] ]
       Unions =
         [ { TagRule = Fuaran.Core.Idl.UnionTagRule.CaseName
             Name = "TextSource"
@@ -279,13 +278,6 @@ let miniIdl: Idl =
                   Aliases = []
                   Keyed = false
                   Presence = None
-                  Annotations = Annotations.Empty }
-                { Name = "variant"
-                  Type = TEnum "BadgeVariant"
-                  Opt = Required
-                  Aliases = []
-                  Keyed = false
-                  Presence = None
                   Annotations = Annotations.Empty } ] }
           { Tag = "Button"
             Category = "Input"
@@ -314,13 +306,6 @@ let miniIdl: Idl =
                   Annotations = Annotations.Empty }
                 { Name = "onClick"
                   Type = TUnion("Action", [])
-                  Opt = Required
-                  Aliases = []
-                  Keyed = false
-                  Presence = None
-                  Annotations = Annotations.Empty }
-                { Name = "variant"
-                  Type = TEnum "ButtonVariant"
                   Opt = Required
                   Aliases = []
                   Keyed = false
@@ -361,13 +346,6 @@ let miniIdl: Idl =
                 { Name = "subtext"
                   Type = TUnion("TextSource", [])
                   Opt = Optional
-                  Aliases = []
-                  Keyed = false
-                  Presence = None
-                  Annotations = Annotations.Empty }
-                { Name = "tone"
-                  Type = TEnum "ToneVariant"
-                  Opt = OmitDefault(VEnum "Default")
                   Aliases = []
                   Keyed = false
                   Presence = None
@@ -463,7 +441,7 @@ let miniIdl: Idl =
                   Annotations = Annotations.Empty }
                 { Name = "role"
                   Type = TEnum "BoxRole"
-                  Opt = Required
+                  Opt = OmitDefault(VEnum "Group")
                   Aliases = []
                   Keyed = false
                   Presence = None
@@ -530,17 +508,43 @@ let miniIdl: Idl =
                   Keyed = false
                   Presence = None
                   Annotations = Annotations.Empty } ] } ]
-      Records = []
+      // The node envelope's semantic style (the corpus's `SemanticStyle`), as far as the
+      // vendored fixtures carry it: a badge's, a button's and a metric's tone and appearance.
+      Records =
+        [ { Name = "SemanticStyle"
+            Params = []
+            Fields =
+              [ { Name = "appearance"
+                  Type = TEnum "Appearance"
+                  Opt = OmitDefault(VEnum "Auto")
+                  Aliases = []
+                  Keyed = false
+                  Presence = None
+                  Annotations = Annotations.Empty }
+                { Name = "tone"
+                  Type = TEnum "ToneVariant"
+                  Opt = OmitDefault(VEnum "Default")
+                  Aliases = []
+                  Keyed = false
+                  Presence = None
+                  Annotations = Annotations.Empty } ]
+            Annotations = Annotations.Empty
+            Inline = false } ]
       Defaults =
         [ { Kind = "Heading"
             Field = "variant"
-            Value = VEnum "Standard" }
-          { Kind = "Button"
-            Field = "variant"
-            Value = VEnum "Primary" } ]
-      // The mini IDL models no node envelope — `Node` stays `{ id, kind }`, which
-      // is also what keeps the Phase 690 generator change provably additive here.
-      NodeFields = []
+            Value = VEnum "Standard" } ]
+      // The mini IDL models a node envelope from the 0.49.0 corpus pin on: one optional
+      // member, `style`, where the corpus carries a node's tone and appearance. A vocabulary
+      // with no envelope is held elsewhere (the second-domain and score vocabularies).
+      NodeFields =
+        [ { Name = "style"
+            Type = TRecord("SemanticStyle", [])
+            Opt = Optional
+            Aliases = []
+            Keyed = false
+            Presence = None
+            Annotations = Annotations.Empty } ]
       Ops = []
       Wire = WireShape.Default
       // Phase 180 — this used to read `HardenPolicy.Default`, which handed the mini
@@ -567,24 +571,28 @@ let private heading1 =
           "variant", VEnum "Standard" ]
     )
 
+/// A node's `style` envelope member, holding the members the fixture sets.
+let private style (members: (string * IdlValue) list) : (string * IdlValue) list = [ "style", VRecord members ]
+
 let private badge1 =
-    VNode("badge-1", "Badge", [ "label", lit "Beta"; "variant", VEnum "Info" ])
+    VNodeEnv("badge-1", style [ "tone", VEnum "Info" ], "Badge", [ "label", lit "Beta" ])
 
 let private btn1 =
-    VNode(
+    VNodeEnv(
         "btn-1",
+        style [ "appearance", VEnum "Solid"; "tone", VEnum "Brand" ],
         "Button",
         [ "disabled", VUnion("State", [ "defaultValue", VBool false; "key", VStr "loading" ]) // Binding<bool>
           "icon", VStr "refresh"
           "label", lit "Refresh"
-          "onClick", VUnion("Chain", [ "ops", VList [] ])
-          "variant", VEnum "Primary" ]
+          "onClick", VUnion("Chain", [ "ops", VList [] ]) ]
     )
 
 /// Metric — also reused as a child of Card and Stack (so the nested nodes are the same value).
 let private metric1 =
-    VNode(
+    VNodeEnv(
         "metric-1",
+        style [ "tone", VEnum "Brand" ],
         "Metric",
         [ "emphasis", VEnum "Normal"
           "format", VUnion("Currency", [ "code", VStr "GBP" ])
@@ -592,7 +600,6 @@ let private metric1 =
           "label", lit "Revenue"
           "value", VUnion("Static", [ "value", VFloat 1234.5 ]) // Binding<float>
           "subtext", lit "vs last month"
-          "tone", VEnum "Brand"
           "trend", VUnion("Static", [ "value", VFloat 0.07 ]) // Binding<float>
           "trendFormat", VUnion("Percent", [ "decimals", VInt 1 ])
           "weight", VEnum "Standard" ]
@@ -611,7 +618,7 @@ let private card1 =
         [ "children", VList [ metric1 ]
           "heading", lit "Insights"
           "layout", flexV
-          "role", VEnum "Card" ]
+          "role", VEnum "Section" ]
     )
 
 let private stack1 =
@@ -654,6 +661,5 @@ let wrongElementType: IdlValue =
         "Button",
         [ "disabled", VUnion("Static", [ "value", VFloat 1.0 ]) // Binding<bool> given a float
           "label", lit "x"
-          "onClick", VUnion("Chain", [ "ops", VList [] ])
-          "variant", VEnum "Primary" ]
+          "onClick", VUnion("Chain", [ "ops", VList [] ]) ]
     )

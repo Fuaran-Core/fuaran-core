@@ -79,11 +79,11 @@ let private postIdl =
     | Error e -> failwithf "fixture setup: %s" e
 
 let private badgeValue (withTooltip: bool) =
-    VNode(
+    VNodeEnv(
         "badge-1",
+        [ "style", VRecord [ "tone", VEnum "Info" ] ],
         "Badge",
         [ "label", VUnion("Literal", [ "text", VStr "Beta" ])
-          "variant", VEnum "Info"
           if withTooltip then
               "tooltip", VStr "a hover hint" ]
     )

@@ -201,8 +201,7 @@ let tests =
                   Expect.isTrue (declares u.Name) (sprintf "missing generated union '%s'" u.Name))
 
           testCase "encoder rejects an authored field absent from the IDL" (fun _ ->
-              let bogus =
-                  VNode("x", "Badge", [ "label", lit "Beta"; "variant", VEnum "Info"; "bogus", VInt 1 ])
+              let bogus = VNode("x", "Badge", [ "label", lit "Beta"; "bogus", VInt 1 ])
 
               match Encode.encode miniIdl bogus with
               | Ok _ -> failtest "expected the encoder to reject an unknown authored field"
@@ -219,16 +218,18 @@ let tests =
                       G.NodeKind.Heading
                           { Level = 2
                             Text = G.TextSource.Literal "Channel performance"
-                            Variant = G.HeadingVariant.Standard } }
+                            Variant = G.HeadingVariant.Standard }
+                    Style = None }
 
               Expect.equal (G.encodeNode heading) (wire "heading-1") "generated encoder byte mismatch for heading-1"
 
               let badge: G.Node<unit> =
                   { Id = "badge-1"
-                    Kind =
-                      G.NodeKind.Badge
-                          { Label = G.TextSource.Literal "Beta"
-                            Variant = G.BadgeVariant.Info } }
+                    Kind = G.NodeKind.Badge { Label = G.TextSource.Literal "Beta" }
+                    Style =
+                      Some
+                          { Appearance = G.Appearance.Auto
+                            Tone = G.ToneVariant.Info } }
 
               Expect.equal (G.encodeNode badge) (wire "badge-1") "generated encoder byte mismatch for badge-1"
 
@@ -240,8 +241,11 @@ let tests =
                           { Disabled = Some(G.Binding.State(false, "loading"))
                             Icon = Some "refresh"
                             Label = G.TextSource.Literal "Refresh"
-                            OnClick = G.Action.Chain []
-                            Variant = G.ButtonVariant.Primary } }
+                            OnClick = G.Action.Chain [] }
+                    Style =
+                      Some
+                          { Appearance = G.Appearance.Solid
+                            Tone = G.ToneVariant.Brand } }
 
               Expect.equal (G.encodeNode button) (wire "btn-1") "generated encoder byte mismatch for btn-1"
 
@@ -254,7 +258,6 @@ let tests =
                     Label = G.TextSource.Literal "Revenue"
                     Value = G.Binding.Static 1234.5
                     Subtext = Some(G.TextSource.Literal "vs last month")
-                    Tone = G.ToneVariant.Brand
                     Trend = Some(G.Binding.Static 0.07)
                     TrendFormat = Some(G.Format.Percent 1)
                     Weight = G.StyleWeight.Standard }
@@ -265,12 +268,18 @@ let tests =
                       G.NodeKind.Box
                           { Children =
                               [ { Id = "metric-1"
-                                  Kind = G.NodeKind.Metric metric }
+                                  Kind = G.NodeKind.Metric metric
+                                  Style =
+                                    Some
+                                        { Appearance = G.Appearance.Auto
+                                          Tone = G.ToneVariant.Brand } }
                                 { Id = "markdown-1"
-                                  Kind = G.NodeKind.Markdown { Text = G.TextSource.Literal "Updated hourly." } } ]
+                                  Kind = G.NodeKind.Markdown { Text = G.TextSource.Literal "Updated hourly." }
+                                  Style = None } ]
                             Heading = None
                             Layout = G.LayoutMode.Flex(G.Orientation.Vertical, false)
-                            Role = G.BoxRole.Group } }
+                            Role = G.BoxRole.Group }
+                    Style = None }
 
               Expect.equal (G.encodeNode stack) (wire "stack-1") "generated encoder byte mismatch for stack-1")
 
@@ -343,7 +352,6 @@ let tests =
                     Label = G.TextSource.Literal "Revenue"
                     Value = G.Binding.Static 1234.5
                     Subtext = Some(G.TextSource.Literal "vs last month")
-                    Tone = G.ToneVariant.Brand
                     Trend = Some(G.Binding.Static 0.07)
                     TrendFormat = Some(G.Format.Percent 1)
                     Weight = G.StyleWeight.Standard }
@@ -354,10 +362,15 @@ let tests =
                       G.NodeKind.Box
                           { Children =
                               [ { Id = "metric-1"
-                                  Kind = G.NodeKind.Metric metric } ]
+                                  Kind = G.NodeKind.Metric metric
+                                  Style =
+                                    Some
+                                        { Appearance = G.Appearance.Auto
+                                          Tone = G.ToneVariant.Brand } } ]
                             Heading = Some(G.TextSource.Literal "Insights")
                             Layout = G.LayoutMode.Flex(G.Orientation.Vertical, false)
-                            Role = G.BoxRole.Card } }
+                            Role = G.BoxRole.Section }
+                    Style = None }
 
               let w = G.nodeWitness
 
@@ -367,7 +380,8 @@ let tests =
               // A leaf kind (no node-bearing fields) reports no children.
               let leaf: G.Node<unit> =
                   { Id = "markdown-1"
-                    Kind = G.NodeKind.Markdown { Text = G.TextSource.Literal "x" } }
+                    Kind = G.NodeKind.Markdown { Text = G.TextSource.Literal "x" }
+                    Style = None }
 
               Expect.isEmpty (w.Children leaf) "a leaf kind has no structural children"
 
@@ -404,10 +418,12 @@ let tests =
                           G.NodeKind.Box
                               { Children =
                                   [ { Id = ""
-                                      Kind = G.NodeKind.Markdown { Text = G.TextSource.Literal "x" } } ]
+                                      Kind = G.NodeKind.Markdown { Text = G.TextSource.Literal "x" }
+                                      Style = None } ]
                                 Heading = None
                                 Layout = G.LayoutMode.Flex(G.Orientation.Vertical, false)
-                                Role = G.BoxRole.Group } }
+                                Role = G.BoxRole.Group }
+                        Style = None }
 
                   let defects = G.runValidator reg tree
                   Expect.equal (List.length defects) 1 "one empty-id defect found via the generated scaffold"
@@ -416,7 +432,8 @@ let tests =
                   // A clean tree yields no defects.
                   let clean: G.Node<unit> =
                       { Id = "root"
-                        Kind = G.NodeKind.Markdown { Text = G.TextSource.Literal "ok" } }
+                        Kind = G.NodeKind.Markdown { Text = G.TextSource.Literal "ok" }
+                        Style = None }
 
                   Expect.isEmpty (G.runValidator reg clean) "no defects over a clean generated tree")
 
@@ -432,22 +449,22 @@ let tests =
                   Expect.equal s.Variant G.HeadingVariant.Standard "variant defaulted to Standard"
               | _ -> failtest "expected a Heading"
 
-              // mkButton: variant defaulted to Primary; the two optionals default to None.
+              // mkButton: the two optionals default to None.
               let b = G.mkButton "b1" (G.TextSource.Literal "Go") (G.Action.Chain [])
 
               match b.Kind with
               | G.NodeKind.Button s ->
-                  Expect.equal s.Variant G.ButtonVariant.Primary "variant defaulted to Primary"
                   Expect.isNone s.Disabled "optional disabled defaults to None"
                   Expect.isNone s.Icon "optional icon defaults to None"
               | _ -> failtest "expected a Button"
 
-              // mkBox: heading defaults to None; children/layout/role are parameters.
-              let st =
-                  G.mkBox "s1" [ h ] (G.LayoutMode.Flex(G.Orientation.Vertical, false)) G.BoxRole.Group
+              // mkBox: heading defaults to None; role is filled from its IDL-declared default
+              // (Group); children and layout are parameters.
+              let st = G.mkBox "s1" [ h ] (G.LayoutMode.Flex(G.Orientation.Vertical, false))
 
               match st.Kind with
               | G.NodeKind.Box s ->
+                  Expect.equal s.Role G.BoxRole.Group "role defaulted to Group"
                   Expect.isNone s.Heading "optional heading defaults to None"
                   Expect.equal (List.length s.Children) 1 "children passed through"
               | _ -> failtest "expected a Box"
