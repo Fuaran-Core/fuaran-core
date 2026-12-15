@@ -89,10 +89,14 @@ module internal FSharpDerive =
         |> Option.defaultValue []
 
     /// The union-case pattern binding every field positionally: `U.Tag(__f0, __f1)`, or `U.Tag`.
-    let private casePattern (u: IdlUnion) (c: IdlUnionCase) =
+    /// Phase 881 — `bind` names the bindings (`__f`, or `__g` for a presence-keyed value a fold enters).
+    let private casePatternOf (bind: string) (u: IdlUnion) (c: IdlUnionCase) =
         match c.Fields with
         | [] -> u.Name + "." + c.Tag
-        | fs -> sprintf "%s.%s(%s)" u.Name c.Tag (fs |> List.mapi (fun i _ -> sprintf "__f%d" i) |> String.concat ", ")
+        | fs ->
+            sprintf "%s.%s(%s)" u.Name c.Tag (fs |> List.mapi (fun i _ -> sprintf "%s%d" bind i) |> String.concat ", ")
+
+    let private casePattern = casePatternOf "__f"
 
     // -----------------------------------------------------------------------
     // Node positions — the keyed walk (emission 2), printed from [[Derive.keyedPlan]].
@@ -772,12 +776,87 @@ module internal FSharpDerive =
     // module named after the union (`Rule.fold`, `Rule.owner`).
     // -----------------------------------------------------------------------
 
+    /// Phase 881 — the encoder's omit-at-default test of a member read from `src`: a wrapper around
+    /// its written piece that writes `None` where the member is at its default. The ONE statement of
+    /// the test: the encoder writes with it ([[FSharpEncode.memberEncPrinter]]) and a fold enters a
+    /// presence-keyed case by it, so the two cannot disagree on which key a value's bytes start at.
+    ///
+    /// It is built from the ONE declared-default literal the decoder restores
+    /// ([[fsDefaultLit]]), so the two halves cannot drift apart under a widening like
+    /// Phase 124's. Phase 749 — in its PATTERN spelling ([[fsDefaultPattern]]), the one reader of
+    /// it: a pattern cannot qualify a case with its type arguments, as the decoder's restore does.
+    /// An `=` test compares with the literal as an EXPRESSION ([[fsDefaultLit]]): a record that
+    /// compares may hold a union case, which an expression qualifies.
+    let omitAt (idl: Idl) : string -> IdlType -> IdlValue -> Result<string -> string, CodegenError> =
+        let compares = lazy (Decl.compares idl)
+
+        fun src t d ->
+            fsDefaultPattern idl t d
+            |> Result.bind (fun p -> fsDefaultLit idl t d |> Result.map (fun e -> p, e))
+            |> Result.map (fun (dexpr, dvalue) present ->
+                match t with
+                // A UNION default is tested by pattern-match, not `=`. fuaran#691: typing a
+                // closure slot gives its owning union a function-typed field, and F#
+                // functions support no equality, so the union stops supporting the
+                // `equality` constraint entirely — `CellFormat.Custom of (obj -> string)`
+                // broke `s.Format = CellFormat.None` for every column. A match is also
+                // simply the better test: it needs no constraint, and reads as what it is.
+                // Phase 124 — this is also why a value-carrying default works at all: the
+                // rendered literal is a legal PATTERN as well as a legal expression.
+                //
+                // Phase 656 — a TUPLE default is tested by pattern-match for the same reason: a
+                // component's literal is a legal pattern ([[LiteralTraversal]] prints its items as
+                // a union literal's members), and a component that reaches a closure has no `=`.
+                //
+                // Phase 732 — a default of a record APPLIED TO ARGUMENTS is tested by
+                // pattern-match too. `=` asks equality of the record's type, which holds only
+                // where every argument has it: inside a generic encoder the argument is the
+                // holder's own parameter (`Outer<'T>` holding `Tagged<'T>`: FS0043, a missing
+                // `when 'T: equality`), and a closed argument that reaches a closure has none
+                // either. The record literal is a legal pattern ([[fsDefaultLit]]), and a
+                // match asks nothing of the argument. Phase 749 — so is a PLAIN record's where it
+                // does not compare ([[Decl.compares]]: one holding a union that holds a function,
+                // FS0001); one that compares keeps its `=` test below.
+                | TRecord(_, []) when not (compares.Force () t) ->
+                    sprintf "(match %s with | %s -> None | _ -> %s)" src dexpr present
+                | TUnion _
+                | TTuple _
+                | TRecord(_, _ :: _) -> sprintf "(match %s with | %s -> None | _ -> %s)" src dexpr present
+                // fuaran#1080 — a LIST default is tested with `List.isEmpty`, never with
+                // `= []`, and for the same reason the union arm above exists: an element
+                // type that reaches a closure carries no equality, so `SrcSetEntry`
+                // (whose `src` is a `Binding`) fails the constraint the moment the
+                // generated encoder is compiled. `List.isEmpty` imposes none, and it is
+                // the better test anyway — it says what it means. (`fsDefaultLit` admits
+                // only the EMPTY list, so there is no non-empty case to answer for.)
+                | TList _ -> sprintf "(if List.isEmpty %s then None else %s)" src present
+                // Phase 539 — the empty-map default, tested as the list one is (`Map.isEmpty`
+                // needs no equality at the value type; [[Decl.literal]] admits only the EMPTY map).
+                | TMap _ -> sprintf "(if Map.isEmpty %s then None else %s)" src present
+                // Phase 656 — the empty set and the empty keyed map, tested as the map is.
+                | TSet _ -> sprintf "(if Set.isEmpty %s then None else %s)" src present
+                | TKeyedMap _ -> sprintf "(if Map.isEmpty %s then None else %s)" src present
+                // Phase 539 — a JSON default is compared as the interpreter compares it, by
+                // canonical bytes, so a value holding the default's members in another order is
+                // still at it.
+                | TJson ->
+                    match d with
+                    | VJson j ->
+                        sprintf
+                            "(if Canonical.write Rendering.CrossHost %s = %s then None else %s)"
+                            src
+                            (SourceLit.fsString (Canonical.write Rendering.CrossHost j))
+                            present
+                    | _ -> sprintf "(if %s = %s then None else %s)" src dvalue present
+                | _ -> sprintf "(if %s = %s then None else %s)" src dvalue present)
+
     /// Phase 748 — the private function folding the record instantiation `t`, in the union's module.
     let private recordFolder (t: IdlType) : string = "__fold_" + Decl.instName t
 
     /// The F# fold over a value: `List.fold` / `Map` folds, the union's own `fold` recursing, a
-    /// record folded by its instantiation's function.
-    let private folder: FoldPrinter =
+    /// record folded by its instantiation's function. Phase 881 — a presence-keyed `u` laid on a
+    /// holder is matched by case, its members bound `__g<i>`.
+    let private folder (idl: Idl) (u: IdlUnion) : FoldPrinter =
         { Self = sprintf "fold folder %s %s"
           List = fun e x s b st -> sprintf "List.fold (fun %s %s -> %s) %s %s" s x b st e
           MapItem = fun _ x -> x
@@ -790,49 +869,90 @@ module internal FSharpDerive =
           Thread =
             fun d _ bodies ->
                 let lets = bodies |> List.mapi (fun i b -> sprintf "let __c%d_%d = %s in" d i b)
-                sprintf "(%s __c%d_%d)" (String.concat " " lets) d (List.length bodies - 1) }
+                sprintf "(%s __c%d_%d)" (String.concat " " lets) d (List.length bodies - 1)
+          Visit = sprintf "folder %s %s"
+          Keyed =
+            fun e f c written body st ->
+                let at (m: IdlField) =
+                    sprintf "__g%d" (c.Fields |> List.findIndex (fun g -> g.Name = m.Name))
+
+                let test (m: IdlField, isWritten) =
+                    match m.Opt with
+                    | OmitDefault d -> omitAt idl (at m) m.Type d |> Result.map (fun w -> w "Some ()")
+                    | _ -> Ok(at m)
+                    |> Result.map ((+) (if isWritten then "Option.isSome " else "Option.isNone "))
+
+                let pat = sprintf "(%s as __e)" (casePatternOf "__g" u c)
+
+                written
+                |> List.map test
+                |> sequenceR
+                |> Result.map (fun tests ->
+                    let guard =
+                        if List.isEmpty tests then
+                            ""
+                        else
+                            " when " + String.concat " && " tests
+
+                    sprintf
+                        "(match %s with %s%s -> %s | _ -> %s)"
+                        e
+                        (if f.Opt = Optional then "Some" + pat else pat)
+                        guard
+                        (body at "__e")
+                        st) }
 
     let private foldDecl (ctx: Decl) (u: IdlUnion) : Result<string, CodegenError> =
         let ut = declT ctx u.Name u.Params
 
+        let folder = folder ctx.Idl u
+
         Derive.foldPlan ctx u
-        |> Result.bind (fun (recursive, reach) ->
-            let arms =
-                recursive
-                |> List.map (fun (c, fs) ->
-                    let byName = fs |> List.map (fun (i, f) -> f.Name, i) |> Map.ofList
-
-                    Derive.foldMembers folder u (List.map snd fs) (fun f -> sprintf "__f%d" byName[f.Name]) "state" 0
-                    |> sprintf "        | %s -> %s" (casePattern u c))
-
+        |> Result.bind (fun (recursive, records) ->
             let wild =
                 if List.length recursive < List.length u.Cases then
                     [ "        | _ -> state" ]
                 else
                     []
 
-            // Phase 748 — each record instantiation holding the union is folded by its own function,
-            // its value typed, so a member is read off the record it is declared on.
-            reach.Records
-            |> List.map (fun (t, fs) ->
-                fsTypeIn ctx.Msg t
-                |> Result.map (fun rt ->
-                    sprintf "\n\n    /// Fold `folder` over every `%s` a `%s` holds, in preorder.\n" u.Name rt
-                    + sprintf
-                        "    and private %s (folder: 'S -> %s -> 'S) (state: 'S) (v: %s) : 'S =\n"
-                        (recordFolder t)
-                        ut
-                        rt
-                    + "        "
-                    + Derive.foldMembers folder u fs (folder.Access "v") "state" 0))
+            recursive
+            |> List.map (fun (c, steps) ->
+                let at (f: IdlField) =
+                    sprintf "__f%d" (c.Fields |> List.findIndex (fun g -> g.Name = f.Name))
+
+                Derive.foldSteps folder u steps at "state" 0
+                |> Result.map (sprintf "        | %s -> %s" (casePattern u c)))
             |> sequenceR
-            |> Result.map (fun records ->
-                sprintf "    /// Fold `folder` over this value and every nested `%s` it holds, in preorder.\n" u.Name
-                + sprintf "    let rec fold (folder: 'S -> %s -> 'S) (state: 'S) (v: %s) : 'S =\n" ut ut
-                + "        let state = folder state v\n\n"
-                + "        match v with\n"
-                + String.concat "\n" (arms @ wild)
-                + String.concat "" records))
+            |> Result.bind (fun arms ->
+                // Phase 748 — each record instantiation holding the union is folded by its own
+                // function, its value typed, so a member is read off the record it is declared on.
+                records
+                |> List.map (fun (t, steps) ->
+                    fsTypeIn ctx.Msg t
+                    |> Result.bind (fun rt ->
+                        Derive.foldSteps folder u steps (folder.Access "v") "state" 0
+                        |> Result.map (fun body ->
+                            sprintf
+                                "\n\n    /// Fold `folder` over every `%s` a `%s` holds, in preorder.\n"
+                                u.Name
+                                rt
+                            + sprintf
+                                "    and private %s (folder: 'S -> %s -> 'S) (state: 'S) (v: %s) : 'S =\n"
+                                (recordFolder t)
+                                ut
+                                rt
+                            + "        "
+                            + body)))
+                |> sequenceR
+                |> Result.map (fun records ->
+                    sprintf
+                        "    /// Fold `folder` over this value and every nested `%s` it holds, in preorder.\n"
+                        u.Name
+                    + sprintf "    let rec fold (folder: 'S -> %s -> 'S) (state: 'S) (v: %s) : 'S =\n" ut ut
+                    + "        let state = folder state v\n\n"
+                    + "        match v with\n"
+                    + String.concat "\n" (arms @ wild)
+                    + String.concat "" records)))
 
     let private projectionDecl (ctx: Decl) (u: IdlUnion) (field: string) : Result<string, CodegenError> =
         let fsType = fsTypeIn ctx.Msg

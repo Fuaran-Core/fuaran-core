@@ -319,8 +319,6 @@ let private encFloat (f: float) : JVal =
     /// `src` is the expression the member's value is read from — `s.Field` in a spec or record
     /// encoder, `n.Field` on the node envelope (fuaran#690), the positional binding in a union case.
     let memberEncPrinter (idl: Idl) : MemberEncPrinter =
-        let compares = lazy (Decl.compares idl)
-
         { Applied = encPrinter
           Key = SourceLit.fsString
           Access = fun recv f -> recv + "." + pascal f.Name
@@ -328,72 +326,8 @@ let private encFloat (f: float) : JVal =
           OptionalVar = fun _ -> "v"
           Optional = sprintf "(%s |> Option.map (fun v -> %s, %s))"
           Absent = "None"
-          // The omit-at-default test, from the ONE declared-default literal the decoder restores
-          // ([[fsDefaultLit]]), so the two halves cannot drift apart under a widening like
-          // Phase 124's. Phase 749 — in its PATTERN spelling ([[fsDefaultPattern]]), the one reader of
-          // it: a pattern cannot qualify a case with its type arguments, as the decoder's restore does.
-          // An `=` test compares with the literal as an EXPRESSION ([[fsDefaultLit]]): a record that
-          // compares may hold a union case, which an expression qualifies.
-          OmitAt =
-            fun src t d ->
-                fsDefaultPattern idl t d
-                |> Result.bind (fun p -> fsDefaultLit idl t d |> Result.map (fun e -> p, e))
-                |> Result.map (fun (dexpr, dvalue) present ->
-                    match t with
-                    // A UNION default is tested by pattern-match, not `=`. fuaran#691: typing a
-                    // closure slot gives its owning union a function-typed field, and F#
-                    // functions support no equality, so the union stops supporting the
-                    // `equality` constraint entirely — `CellFormat.Custom of (obj -> string)`
-                    // broke `s.Format = CellFormat.None` for every column. A match is also
-                    // simply the better test: it needs no constraint, and reads as what it is.
-                    // Phase 124 — this is also why a value-carrying default works at all: the
-                    // rendered literal is a legal PATTERN as well as a legal expression.
-                    //
-                    // Phase 656 — a TUPLE default is tested by pattern-match for the same reason: a
-                    // component's literal is a legal pattern ([[LiteralTraversal]] prints its items as
-                    // a union literal's members), and a component that reaches a closure has no `=`.
-                    //
-                    // Phase 732 — a default of a record APPLIED TO ARGUMENTS is tested by
-                    // pattern-match too. `=` asks equality of the record's type, which holds only
-                    // where every argument has it: inside a generic encoder the argument is the
-                    // holder's own parameter (`Outer<'T>` holding `Tagged<'T>`: FS0043, a missing
-                    // `when 'T: equality`), and a closed argument that reaches a closure has none
-                    // either. The record literal is a legal pattern ([[fsDefaultLit]]), and a
-                    // match asks nothing of the argument. Phase 749 — so is a PLAIN record's where it
-                    // does not compare ([[Decl.compares]]: one holding a union that holds a function,
-                    // FS0001); one that compares keeps its `=` test below.
-                    | TRecord(_, []) when not (compares.Force () t) ->
-                        sprintf "(match %s with | %s -> None | _ -> %s)" src dexpr present
-                    | TUnion _
-                    | TTuple _
-                    | TRecord(_, _ :: _) -> sprintf "(match %s with | %s -> None | _ -> %s)" src dexpr present
-                    // fuaran#1080 — a LIST default is tested with `List.isEmpty`, never with
-                    // `= []`, and for the same reason the union arm above exists: an element
-                    // type that reaches a closure carries no equality, so `SrcSetEntry`
-                    // (whose `src` is a `Binding`) fails the constraint the moment the
-                    // generated encoder is compiled. `List.isEmpty` imposes none, and it is
-                    // the better test anyway — it says what it means. (`fsDefaultLit` admits
-                    // only the EMPTY list, so there is no non-empty case to answer for.)
-                    | TList _ -> sprintf "(if List.isEmpty %s then None else %s)" src present
-                    // Phase 539 — the empty-map default, tested as the list one is (`Map.isEmpty`
-                    // needs no equality at the value type; [[Decl.literal]] admits only the EMPTY map).
-                    | TMap _ -> sprintf "(if Map.isEmpty %s then None else %s)" src present
-                    // Phase 656 — the empty set and the empty keyed map, tested as the map is.
-                    | TSet _ -> sprintf "(if Set.isEmpty %s then None else %s)" src present
-                    | TKeyedMap _ -> sprintf "(if Map.isEmpty %s then None else %s)" src present
-                    // Phase 539 — a JSON default is compared as the interpreter compares it, by
-                    // canonical bytes, so a value holding the default's members in another order is
-                    // still at it.
-                    | TJson ->
-                        match d with
-                        | VJson j ->
-                            sprintf
-                                "(if Canonical.write Rendering.CrossHost %s = %s then None else %s)"
-                                src
-                                (SourceLit.fsString (Canonical.write Rendering.CrossHost j))
-                                present
-                        | _ -> sprintf "(if %s = %s then None else %s)" src dvalue present
-                    | _ -> sprintf "(if %s = %s then None else %s)" src dvalue present)
+          // The omit-at-default test, its one statement shared with the fold ([[FSharpDerive.omitAt]]).
+          OmitAt = FSharpDerive.omitAt idl
           // Phase 539 — a member whose presence condition fails is omitted whatever it holds, as the
           // interpreter omits it.
           When =

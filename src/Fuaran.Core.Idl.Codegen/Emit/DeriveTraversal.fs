@@ -68,7 +68,32 @@ type internal FoldPrinter =
         StepState: int -> int -> string -> string
         /// Several members at depth `d` threaded from `st`, from each member's body in order.
         Thread: int -> string -> string list -> string
+        /// Phase 881 — the folder applied to the value at `e` from state `st`: `Visit st e`.
+        Visit: string -> string -> string
+        /// Phase 881 — the presence-keyed union laid at the field `f` of the holder at `e`, when its
+        /// case is `c` and each listed member is written (`true`) or not: `body memberAt value`, else
+        /// `st`. Whether a member omitted at its default is written is the encoder's own test of it.
+        Keyed:
+            string
+                -> IdlField
+                -> IdlUnionCase
+                -> (IdlField * bool) list
+                -> ((IdlField -> string) -> string -> string)
+                -> string
+                -> Result<string, CodegenError>
     }
+
+/// Phase 881 (DECISIONS.md D312) — one step of a fold over a holder's members, in the order the
+/// values' bytes start in the canonical document.
+[<RequireQualifiedAccess>]
+type internal FoldStep =
+    /// The member `field`, read through the inline records `via` laid on the holder.
+    | Held of via: IdlField list * field: IdlField
+    /// The folder applied to the presence-keyed value at `field` when its case is `case` and each
+    /// listed member is written or not: the value entered at the first key its case writes.
+    | Enter of field: IdlField * case: IdlUnionCase * written: (IdlField * bool) list
+    /// The member `memberField` of the presence-keyed value at `field`, when its case is `case`.
+    | InCase of field: IdlField * case: IdlUnionCase * memberField: IdlField
 
 /// One field's place in a slot enumerator over a declared type.
 type internal SlotPosition =
@@ -245,20 +270,93 @@ module internal Derive =
 
     // ---- a union's fold and projections (emissions 5 and 6) ----
 
-    /// The cases of `u` that hold a value of `u`, with those fields by position, and what the fold
-    /// reads of the records ([[Decl.foldReach]]); refused for a union that does not recurse, which has
-    /// nothing to fold.
+    /// Phase 881 (D312) — keys in the order the canonical writer writes them: ordinal under
+    /// `KeyOrder.Sorted` (`Json.writeRendering`); under `Declared`, as `rank` places them. Stable, so
+    /// a value entered at a key stays before its members at the same key.
+    let private written (idl: Idl) (rank: string -> int) (keys: (string * 'a) list) =
+        match idl.Wire.KeyOrder with
+        | KeyOrder.Declared -> keys |> List.sortBy (fst >> rank)
+        | KeyOrder.Sorted -> keys |> List.sortWith (fun (a, _) (b, _) -> System.String.CompareOrdinal(a, b))
+
+    /// Phase 881 (D312) — the steps of the presence-keyed `u` laid at the holder's field `f`, each at
+    /// its key: the value entered at the first key its case WRITES (a member that may be absent or
+    /// omitted at its default enters it only when written; the case's own key is required, so the
+    /// value is entered once), and each member holding `u` at its own key.
+    let private keyedSteps (idl: Idl) (holds: IdlType -> bool) (f: IdlField) (u: IdlUnion) keyed =
+        let roster = Decl.keyedRoster u
+
+        let rank n =
+            List.tryFindIndex ((=) n) roster |> Option.defaultValue System.Int32.MaxValue
+
+        [ for (k: KeyedCase) in keyed do
+              let c = u.Cases |> List.find (fun c -> c.Tag = k.Case)
+
+              let rec enter before keys =
+                  match keys with
+                  | (n, Some(g: IdlField)) :: rest when g.Opt <> Required ->
+                      (n, FoldStep.Enter(f, c, before @ [ g, true ]))
+                      :: enter (before @ [ g, false ]) rest
+                  | (n, _) :: _ -> [ n, FoldStep.Enter(f, c, before) ]
+                  | [] -> []
+
+              yield!
+                  written
+                      idl
+                      rank
+                      [ for g in c.Fields do
+                            if g.Opt <> HostOnly then
+                                yield g.Name, Some g
+                        for n, _ in k.Synthesised do
+                            yield n, None ]
+                  |> enter []
+
+              for g in c.Fields do
+                  if g.Opt <> HostOnly && holds g.Type then
+                      yield g.Name, FoldStep.InCase(f, c, g) ]
+        |> written idl rank
+
+    /// Phase 881 (D312) — the steps folding a holder's `fields`, each value visited where its bytes
+    /// start in the canonical document: an inline record's members among the holder's (D308.2 as
+    /// amended), a presence-keyed `u` laid on the holder by [[keyedSteps]]. Under `Declared` the
+    /// holder writes its fields as they come.
+    let documentOrder (idl: Idl) (u: IdlUnion) (holds: IdlType -> bool) fields =
+        [ for (f: IdlField) in fields do
+              if f.Opt <> HostOnly then
+                  match Decl.inlineSlot idl f.Type with
+                  | Some(InlineSlot.Record r) ->
+                      for g in r.Fields do
+                          if g.Opt <> HostOnly && holds g.Type then
+                              yield g.Name, FoldStep.Held([ f ], g)
+                  | Some(InlineSlot.Keyed(ku, keyed)) when ku.Name = u.Name -> yield! keyedSteps idl holds f ku keyed
+                  | _ ->
+                      if holds f.Type then
+                          yield f.Name, FoldStep.Held([], f) ]
+        |> written idl (fun _ -> 0)
+        |> List.map snd
+
+    /// The cases of `u` that hold a value of `u` and the record instantiations the fold reads
+    /// ([[Decl.foldReach]]), each with its steps in document order ([[documentOrder]]); an inline
+    /// record is walked by its holder, so has none of its own. A presence-keyed case writes its
+    /// members in its roster's order. Refused for a union that does not recurse: nothing to fold.
     let foldPlan
         (ctx: Decl)
         (u: IdlUnion)
-        : Result<(IdlUnionCase * (int * IdlField) list) list * FoldReach, CodegenError> =
+        : Result<(IdlUnionCase * FoldStep list) list * (IdlType * FoldStep list) list, CodegenError> =
         Decl.foldReach ctx u (u.Cases |> List.collect (fun c -> c.Fields |> List.map _.Type))
         |> Result.bind (fun reach ->
-            let holds (f: IdlField) = Decl.foldHolds reach.Holders u f.Type
+            let steps = documentOrder ctx.Idl u (Decl.foldHolds reach.Holders u)
+            let roster = if Decl.isKeyed u then Decl.keyedRoster u else []
+            let rank (f: IdlField) = List.tryFindIndex ((=) f.Name) roster
+
+            let records =
+                [ for t, fs in reach.Records do
+                      match Decl.inlineSlot ctx.Idl t with
+                      | Some(InlineSlot.Record _) -> ()
+                      | _ -> t, steps fs ]
 
             match
                 u.Cases
-                |> List.map (fun c -> c, c.Fields |> List.indexed |> List.filter (snd >> holds))
+                |> List.map (fun c -> c, c.Fields |> List.sortBy rank |> steps)
                 |> List.filter (fun (_, fs) -> not (List.isEmpty fs))
             with
             | [] ->
@@ -266,7 +364,7 @@ module internal Derive =
                     (sprintf "a fold over '%s', which holds no value of its own type" u.Name)
                     "a fold is derived for a union whose cases contain the union itself"
                     "request the fold over a self-recursive union"
-            | recursive -> Ok(recursive, reach))
+            | recursive -> Ok(recursive, records))
 
     /// The walk folding `u`'s fold over a value of type `t` at `e`, from state `st`, in preorder.
     /// Phase 748 — a record is folded by the function of its instantiation ([[FoldReach]]), which
@@ -288,15 +386,24 @@ module internal Derive =
         | Optional -> p.Optional e d (fold p u f.Type (p.OptionalVar e d) st (d + 1)) st
         | _ -> fold p u f.Type e st d
 
-    /// The state threaded through several members, left to right.
-    and foldMembers (p: FoldPrinter) u (fs: IdlField list) (access: IdlField -> string) (st: string) (d: int) =
-        match fs with
-        | [] -> st
-        | [ f ] -> foldMember p u f (access f) st d
+    /// Phase 881 — the state threaded through a holder's steps ([[FoldStep]]), left to right, each
+    /// member read off the holder by `access`.
+    and foldSteps (p: FoldPrinter) u (steps: FoldStep list) (access: IdlField -> string) (st: string) (d: int) =
+        let one (step: FoldStep) (st: string) (d: int) =
+            match step with
+            | FoldStep.Held([], f) -> Ok(foldMember p u f (access f) st d)
+            | FoldStep.Held(v0 :: via, f) -> Ok(foldMember p u f (List.fold p.Access (access v0) (via @ [ f ])) st d)
+            | FoldStep.Enter(f, c, written) -> p.Keyed (access f) f c written (fun _ value -> p.Visit st value) st
+            | FoldStep.InCase(f, c, m) -> p.Keyed (access f) f c [] (fun at _ -> foldMember p u m (at m) st d) st
+
+        match steps with
+        | [] -> Ok st
+        | [ s ] -> one s st d
         | _ ->
-            fs
-            |> List.mapi (fun i f -> foldMember p u f (access f) (p.StepState d i st) (d + 1))
-            |> p.Thread d st
+            steps
+            |> List.mapi (fun i s -> one s (p.StepState d i st) (d + 1))
+            |> sequenceR
+            |> Result.map (p.Thread d st)
 
     /// The cases of `u` carrying the field `field`, each with its position and declaration, and
     /// whether every case does; refused when none does.

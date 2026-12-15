@@ -564,27 +564,64 @@ module internal TypeScriptDerived =
                             c
                             st
                             (bodies |> List.map (fun b -> sprintf "%s = %s; " c b) |> String.concat "")
-                            c }
+                            c
+                  Visit = sprintf "folder(%s, %s)"
+                  // Phase 881 — the presence-keyed `u`'s members are its holder's at `e`: its case is
+                  // the one `ePick` reads there, and a member omitted at its default is tested by the
+                  // encoder's own predicate ([[tsIsDefault]]).
+                  Keyed =
+                    fun e _ c written body st ->
+                        let at (m: IdlField) = e + "." + m.Name
+
+                        let test (m: IdlField, isWritten) =
+                            match m.Opt with
+                            | OmitDefault d ->
+                                tsIsDefault idl disc (at m) m.Type d
+                                |> Result.map (fun p -> (if isWritten then "!(" else "(") + p + ")")
+                            | _ -> Ok(at m + if isWritten then " !== undefined" else " === undefined")
+
+                        match u.Discrimination with
+                        | UnionDiscrimination.ByPresence keyed ->
+                            written
+                            |> List.map test
+                            |> sequenceR
+                            |> Result.map (fun tests ->
+                                let picked = sprintf "ePick(%s, %s) === %s" e (tsPickRules keyed) (caseLit c)
+                                let value = tsInlineValue (InlineSlot.Keyed(u, keyed)) e
+                                sprintf "(%s ? %s : %s)" (String.concat " && " (picked :: tests)) (body at value) st)
+                        | UnionDiscrimination.Tagged ->
+                            Error(
+                                CodegenError.UnsupportedConstruct(
+                                    sprintf
+                                        "a fold entering '%s' laid on its holder, which is not presence-keyed"
+                                        u.Name,
+                                    "a fold enters only a presence-keyed union laid on its holder (D312)",
+                                    "fold the union where it is held"
+                                )
+                            ) }
 
             Derive.foldPlan ctx u
-            |> Result.map (fun (recursive, reach) ->
-                let arms =
-                    recursive
-                    |> List.map (fun (c, fs) ->
-                        Derive.foldMembers folder u (List.map snd fs) (tsMemberAt idl "v") "state" 0
-                        |> sprintf "      case %s: return %s;" (caseLit c))
+            |> Result.bind (fun (recursive, records) ->
+                let arm (c, steps) =
+                    Derive.foldSteps folder u steps (tsMemberAt idl "v") "state" 0
+                    |> Result.map (sprintf "      case %s: return %s;" (caseLit c))
 
                 // Phase 748 — each record instantiation holding the union is folded by its own
                 // function, declared before the union's object and not exported.
-                let records =
-                    reach.Records
-                    |> List.map (fun (t, fs) ->
+                let record (t, steps) =
+                    Derive.foldSteps folder u steps (tsMemberAt idl "v") "state" 0
+                    |> Result.map (fun body ->
                         sprintf
                             "// Fold `folder` over every `%s` a `%s` holds, in preorder.\n"
                             u.Name
                             (Decl.instName t)
                         + sprintf "const %s = (folder, state, v) =>\n" (recordFolder t)
-                        + sprintf "  %s;\n\n" (Derive.foldMembers folder u fs (tsMemberAt idl "v") "state" 0))
+                        + sprintf "  %s;\n\n" body)
+
+                List.map arm recursive
+                |> sequenceR
+                |> Result.bind (fun arms -> List.map record records |> sequenceR |> Result.map (fun rs -> arms, rs)))
+            |> Result.map (fun (arms, records) ->
 
                 // Phase 722 (D285) — a presence-keyed union's `v` is the object holding it: the folder
                 // takes the union's own members, and a holder carrying no case folds nothing.
