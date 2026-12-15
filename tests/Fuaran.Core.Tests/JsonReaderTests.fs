@@ -1209,13 +1209,56 @@ let inPlace =
                   (Ok(JObj [ "b", JInt 1 ]))
                   "a member null is erased"
 
-              match Json.read tolerant "{\"a\":nul}" with
-              | Error(JsonRefusal.Malformed e) -> Expect.equal e.Kind NullNotRepresentable "a near miss is not erased"
-              | other -> failtestf "accepted or misread %A" other
+              // A near miss is not erased: it is the literal's own refusal, at the literal (Phase 733).
+              for input, why in
+                  [ "{\"a\":nul}", "a near miss is not erased"
+                    "{\"a\":nulL}", "the comparison is ordinal" ] do
+                  match Json.read tolerant input with
+                  | Error(JsonRefusal.Malformed e) ->
+                      Expect.equal (e.Kind, e.Position, e.Message) (ExpectedToken, 5, "expected 'null'") why
+                  | other -> failtestf "accepted or misread %A" other
+          }
 
-              match Json.read tolerant "{\"a\":nulL}" with
-              | Error(JsonRefusal.Malformed e) -> Expect.equal e.Kind NullNotRepresentable "the comparison is ordinal"
-              | other -> failtestf "accepted or misread %A" other
+          test "only the literal null is NullNotRepresentable; other text beginning with n is the literal's own refusal" {
+              // Phase 733: the four characters decide, as they do for `true` and `false`.
+              let answer options input =
+                  match Json.read options input with
+                  | Error(JsonRefusal.Malformed e) -> sprintf "%A @%d %s" e.Kind e.Position e.Message
+                  | other -> sprintf "%A" other
+
+              let strictNull = "null is not representable in the Fuaran wire JVal model"
+
+              let tolerantNull =
+                  strictNull
+                  + ", and this position has no absence to erase it to (only an object-member null is erased)"
+
+              let malformed =
+                  [ "not a document", 0
+                    "nul", 0
+                    "nulx", 0
+                    "n", 0
+                    "nul ", 0
+                    "[nul]", 1
+                    "{\"a\":nul}", 5 ]
+
+              for options in [ ReadOptions.strict; ReadOptions.tolerantOfNull ] do
+                  for input, at in malformed do
+                      Expect.equal
+                          (answer options input)
+                          (sprintf "ExpectedToken @%d expected 'null'" at)
+                          (sprintf "%s is malformed text under %A" input options.Null)
+
+              // Text that starts with the four characters is the literal at that position.
+              for input, at in [ "null", 0; "nullx", 0; "nullable", 0; "[null]", 1 ] do
+                  Expect.equal
+                      (answer ReadOptions.strict input)
+                      (sprintf "NullNotRepresentable @%d %s" at strictNull)
+                      (sprintf "%s, strict" input)
+
+                  Expect.equal
+                      (answer ReadOptions.tolerantOfNull input)
+                      (sprintf "NullNotRepresentable @%d %s" at tolerantNull)
+                      (sprintf "%s, tolerant" input)
           }
 
           test "a number past 2^53 is admitted only as its own float layout, in place" {

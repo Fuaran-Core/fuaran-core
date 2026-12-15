@@ -19,7 +19,7 @@ type JsonErrorKind =
     /// The input ended where a value was due — empty or all-whitespace input included.
     | UnexpectedEndOfInput
     /// A specific token was missing: `:`, `,` or a closing bracket, the quote that opens a member
-    /// key, or the rest of a `true` / `false` literal.
+    /// key, or the rest of a `true` / `false` / `null` literal.
     | ExpectedToken
     /// The input ended inside a string, before its closing quote.
     | UnterminatedString
@@ -1368,8 +1368,12 @@ module Json =
                 // tolerant policy is at a position with NO absence to erase it to (bare root, or an
                 // array element). Say so: a consumer reading the tolerant path's rejection must not
                 // mistake it for the strict policy's blanket refusal, since the remedy is different
-                // (the strict one is fixed by choosing the tolerant policy; this one is not).
-                if tolerateMemberNull then
+                // (the strict one is fixed by choosing the tolerant policy; this one is not). The four
+                // characters decide, as for `true` and `false`: any other text beginning with `n` is the
+                // literal's own refusal at its first character, not a null (Phase 733).
+                if not (literalAt "null") then
+                    fail ExpectedToken "expected 'null'"
+                elif tolerateMemberNull then
                     fail
                         NullNotRepresentable
                         "null is not representable in the Fuaran wire JVal model, and this position has no absence to erase it to (only an object-member null is erased)"
