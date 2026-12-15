@@ -878,51 +878,264 @@ module Declare =
         s
         |> Seq.exists (fun c -> System.Char.IsControl c || c = '\u2028' || c = '\u2029')
 
-    /// **Every well-formedness rule a vocabulary is held to, in one call (Phase 292)** —
-    /// the union of [[wireShapeErrors]], [[enumWireErrors]] and [[hostedWireErrors]] with
-    /// the referential and lexical checks nothing used to make. Empty list ⇒ well-formed.
-    /// Each fault names its OWNER'S PATH (Phase 520) — the declaration at fault, in the
-    /// vocabulary's own lists, which is its path in the `idl.json` it was read from — beside a
-    /// detail naming the rule it breaks.
-    ///
-    /// An `idl.json` is UNTRUSTED input (DECISIONS D95): `Artifact.ofJson` and
-    /// `Proposal.applyDelta` run this and refuse a vocabulary it reports, naming every
-    /// error, so a hand-edited artifact never reaches an emitter. The checks beyond the
-    /// three it unions:
-    ///
-    /// - **references** — every `TEnum` / `TRecord` / `TUnion` name resolves, every union and
-    ///   every record is applied to as many type arguments as it declares parameters, and a `TVar`
-    ///   names a parameter of the union whose case declares it or of the record that declares it
-    ///   (Phase 732), so none reaches the wire unsubstituted;
-    /// - **cases** (Phase 713) — an enum or a union declares at least one case: one with none has
-    ///   no value, so a slot of its type could never be written or read, and it is refused here,
-    ///   by its name, rather than where something first samples it;
-    /// - **duplicates** — kind tags, op tags, type names (enums, unions and records share
-    ///   one namespace in every generated host), case tags, a union's or a record's type
-    ///   parameters, field names
-    ///   within one owner, and default entries;
-    /// - **defaults** — an `OmitDefault` value, and an [[IdlDefault]] addressing a declared
-    ///   field, are values the GUARDED encoder writes at the slot's type (Phase 520: checked
-    ///   through the encoder's own guarded renderer, so "fits" means "encodes to wire its decoder
-    ///   reads" — a map default carrying one key twice is refused HERE, at its path, not at the
-    ///   first `encode`); an `OmitDefault` whose slot's type mentions a type variable is checked
-    ///   at every instantiation of its declaration the vocabulary reaches, and refused at the
-    ///   declaration naming the instantiation (Phase 732);
-    /// - **slots** — a `HostOnly` field is a `TFn`; a declared transparent case carries
-    ///   exactly one field, and that field cannot encode to an object, at its declaration
-    ///   or at any instantiation of its union;
-    /// - **the envelope** — `id` is reserved in every shape and `kind` beside it under
-    ///   [[NodeEnvelopeShape.NestedKind]], where an envelope field of either name emitted a
-    ///   duplicate key or an undecodable node;
-    /// - **inherited member names** (Phase 348) — no field anywhere is named `__proto__` or
-    ///   any other member every JavaScript object carries (`constructor`, `toString`, …);
-    /// - **text** — every emitted NAME is an identifier; a category and a deprecation's
-    ///   replacement, message and version are single-line text; and no declared string is
-    ///   ill-formed UTF-16. A `Doc` (Phase 255) is free prose and may span lines.
-    ///
-    /// A field-less kind or record is well-formed: a marker carries its meaning in its tag. A
-    /// case-less enum or union is not: it has no tag to carry.
-    let errors (idl: Idl) : VocabularyFault list =
+    /// Phase 750 — every type expression a vocabulary declares, at its path and named as its refusals
+    /// name it (`kind 'K', field 'x'`): each field of a kind, an op, a record, a union's case and the
+    /// node envelope, and each argument and result of a contract's method. What the nesting bound
+    /// ([[TypeDepth]]) is measured over, in this order.
+    /// Every field a vocabulary declares, at its path, named as its refusals name it, and beside the
+    /// record (`true`) or union declaring it, where one does: each field of a kind, an op, a record, a
+    /// union's case and the node envelope.
+    let private fieldSites (idl: Idl) : (PathSegment list * string * IdlField * (bool * string) option) list =
+        let fieldsOf owner declaring (fieldAt: int -> PathSegment list) (fields: IdlField list) =
+            fields
+            |> List.mapi (fun j f -> fieldAt j, sprintf "%s, field '%s'" owner f.Name, f, declaring)
+
+        [ for i, k in List.indexed idl.Kinds do
+              yield! fieldsOf (sprintf "kind '%s'" k.Tag) None (kindField i) k.Fields
+          for i, o in List.indexed idl.Ops do
+              yield! fieldsOf (sprintf "op '%s'" o.Tag) None (opField i) o.Fields
+          for i, r in List.indexed idl.Records do
+              yield! fieldsOf (sprintf "record '%s'" r.Name) (Some(true, r.Name)) (recordField i) r.Fields
+          for i, u in List.indexed idl.Unions do
+              for c, case in List.indexed u.Cases do
+                  yield!
+                      fieldsOf
+                          (sprintf "union '%s' case '%s'" u.Name case.Tag)
+                          (Some(false, u.Name))
+                          (caseField i c)
+                          case.Fields
+          yield! fieldsOf "the node envelope" None envelopeField idl.NodeFields ]
+
+    let internal typeSites (idl: Idl) : (PathSegment list * string * IdlType) list =
+        [ for path, at, f, _ in fieldSites idl do
+              path @ [ key "type" ], at, f.Type
+          for i, c in List.indexed idl.Contracts do
+              for j, m in List.indexed c.Methods do
+                  let at = sprintf "method '%s'" (Contract.methodName c.Name m.Id)
+                  let mAt = [ key "contracts"; item i; key "methods"; item j ]
+
+                  for k, a in List.indexed m.Arguments do
+                      mAt @ [ key "arguments"; item k; key "type" ], sprintf "%s: argument '%s'" at a.Name, a.Type
+
+                  match m.Result with
+                  | Some t -> mAt @ [ key "result" ], at + ": its result", t
+                  | None -> () ]
+
+
+
+    /// Phase 750 — the first type deeper than [[TypeDepth.limit]] at which the encoder reads a part of
+    /// the literal `v` at `t`, if one is. A reference's members are read at its arguments, so a literal
+    /// that descends through a declaration growing its own argument (`G<T> { next: G<list<T>> }`) is read
+    /// at a type deeper at each level: this follows the encoder's descent, without recursion, and stops
+    /// at the first type past the bound, before anything deeper is built. A type variable stands for as
+    /// many levels as `bound` gives it ([[TypeDepth.under]]).
+    let private literalPastLimit (idl: Idl) (bound: string -> int) (t: IdlType) (v: IdlValue) : IdlType option =
+        let work = System.Collections.Generic.Stack<IdlType * IdlValue>()
+
+        let measured =
+            System.Collections.Generic.Dictionary<IdlType, int>(HashIdentity.Reference)
+
+        let mutable found = None
+
+        let depth (t: IdlType) =
+            match measured.TryGetValue t with
+            | true, d -> d
+            | false, _ ->
+                let d = TypeDepth.under bound t
+                measured[t] <- d
+                d
+
+        let members (fields: IdlField list) (authored: (string * IdlValue) list) =
+            for f in fields do
+                match authored |> List.tryFind (fun (n, _) -> n = f.Name) with
+                | Some(_, x) when x <> VAbsent -> work.Push((f.Type, x))
+                | _ -> ()
+
+        work.Push((t, v))
+
+        while found.IsNone && work.Count > 0 do
+            let t, v = work.Pop()
+
+            if depth t > TypeDepth.limit then
+                found <- Some t
+            else
+                match WireForm.ofType idl t, v with
+                | WireForm.Union u, VUnion(tag, fields) ->
+                    match u.Binding, u.Decl.CaseByWireTag tag with
+                    | Some binding, Some c -> members (WireForm.caseFields binding c) fields
+                    | _ -> ()
+                | WireForm.Record r, VRecord fields ->
+                    match r.Binding with
+                    | Some binding -> members (WireForm.recordFields binding r.Decl) fields
+                    | None -> ()
+                | WireForm.Kind, VUnion(tag, fields)
+                | WireForm.Node, VNode(_, tag, fields)
+                | WireForm.Node, VNodeEnv(_, _, tag, fields) ->
+                    match IdlLookup.tryKind idl tag with
+                    | Some k -> members k.Fields fields
+                    | None -> ()
+                | WireForm.Op, VUnion(tag, fields) ->
+                    match idl.Ops |> List.tryFind (fun o -> o.Tag = tag) with
+                    | Some o -> members o.Fields fields
+                    | None -> ()
+                | WireForm.Map inner, VMap entries ->
+                    for _, x in entries do
+                        work.Push((inner, x))
+                | WireForm.List inner, VList xs
+                | WireForm.Set inner, VList xs ->
+                    for x in xs do
+                        work.Push((inner, x))
+                | WireForm.Tuple components, VList xs when List.length xs = List.length components ->
+                    for c, x in List.zip components xs do
+                        work.Push((c, x))
+                | WireForm.KeyedMap(k, inner), VList pairs ->
+                    for pair in pairs do
+                        match pair with
+                        | VList [ key; x ] ->
+                            work.Push((k, key))
+                            work.Push((inner, x))
+                        | _ -> ()
+                | _ -> ()
+
+        found
+
+    /// Phase 750 — each declared type expression that nests deeper than [[TypeDepth.limit]], refused
+    /// at its path ([[typeSites]]), measured without recursion. The first rule [[errors]] asks, and
+    /// the one the sampler and the artifact's writer ask before they walk a vocabulary no check
+    /// admitted.
+    let internal nestingFaults (idl: Idl) : VocabularyFault list =
+        [ for path, at, t in typeSites idl do
+              if TypeDepth.measure t > TypeDepth.limit then
+                  fault path (TypeDepth.refusal at None) ]
+
+    /// The types every instantiation walk starts from: the wire members of each owner that declares
+    /// no type parameter (a kind, an op, the node envelope, a union or a record declaring none) and
+    /// each contract method's arguments and result.
+    let private instantiationRoots (idl: Idl) : IdlType list =
+        let wire = Instantiations.wire.Members
+
+        [ for k in idl.Kinds @ idl.Ops do
+              yield! wire k.Fields
+          yield! wire idl.NodeFields
+          for u in idl.Unions do
+              if List.isEmpty u.Params then
+                  yield! u.Cases |> List.collect (fun c -> wire c.Fields)
+          for r in idl.Records do
+              if List.isEmpty r.Params then
+                  yield! wire r.Fields ]
+        |> List.map _.Type
+        |> fun owned ->
+            owned
+            @ (idl.Contracts
+               |> List.collect _.Methods
+               |> List.collect (fun m -> (m.Arguments |> List.map _.Type) @ Option.toList m.Result))
+
+    /// Phase 750 — a member of a generic declaration whose type nests deeper than [[TypeDepth.limit]]
+    /// at an instantiation the vocabulary reaches ([[Instantiations.pastLimitIn]]), refused at the
+    /// member's path, naming the declaration and the instantiation. Asked only where every declared
+    /// type is within the limit, and only of a vocabulary that declares a parameter.
+    let private instantiationNestingFaults (idl: Idl) (depths: Lazy<Instantiations.ArgumentDepths>) =
+        let generic =
+            idl.Unions |> List.exists (fun u -> not u.Params.IsEmpty)
+            || idl.Records |> List.exists (fun r -> not r.Params.IsEmpty)
+
+        if not generic then
+            []
+        else
+            match Instantiations.pastLimitIn (depths.Force()) with
+            | None -> []
+            | Some past ->
+                let isIt (f: IdlField) =
+                    LanguagePrimitives.PhysicalEquality f.Type past.Member
+
+                let spelled = past.At |> Option.map Instantiations.spellAbbreviated
+
+                let found =
+                    match Instantiations.named past.Declaration with
+                    | "union", name ->
+                        idl.Unions
+                        |> List.tryFindIndex (fun u -> u.Name = name)
+                        |> Option.bind (fun i ->
+                            let u = idl.Unions[i]
+
+                            u.Cases
+                            |> List.indexed
+                            |> List.tryPick (fun (c, case) ->
+                                case.Fields
+                                |> List.tryFindIndex isIt
+                                |> Option.map (fun j ->
+                                    caseField i c j @ [ key "type" ],
+                                    sprintf "union '%s' case '%s', field '%s'" u.Name case.Tag case.Fields[j].Name)))
+                    | _, name ->
+                        idl.Records
+                        |> List.tryFindIndex (fun r -> r.Name = name)
+                        |> Option.bind (fun i ->
+                            let r = idl.Records[i]
+
+                            r.Fields
+                            |> List.tryFindIndex isIt
+                            |> Option.map (fun j ->
+                                recordField i j @ [ key "type" ],
+                                sprintf "record '%s', field '%s'" r.Name r.Fields[j].Name))
+
+                match found with
+                | Some(path, at) ->
+                    [ fault
+                          path
+                          (TypeDepth.refusal
+                              at
+                              (spelled |> Option.orElse (Some "an instantiation the vocabulary reaches"))) ]
+                | None -> [ fault [] (TypeDepth.refusal past.Declaration spelled) ]
+
+    /// Phase 750 — each literal the encoder would read at a type past the bound ([[literalPastLimit]]),
+    /// refused at its path: an omit-at-default value at its field's declared type, and a declared default
+    /// at its slot's. A parameter stands for the deepest argument the vocabulary gives it
+    /// ([[Instantiations.parameterDepth]]); a literal read through a parameter, at the argument, is
+    /// read by the rule that judges it at each instantiation.
+    let private literalNestingFaults (idl: Idl) (depths: Lazy<Instantiations.ArgumentDepths>) =
+        let what = "the omit-at-default value"
+
+        let bound (declaring: (bool * string) option) =
+            match declaring with
+            | Some(isRecord, name) -> Instantiations.parameterDepth (depths.Force()) isRecord name
+            | None -> fun _ -> 1
+
+        [ for path, at, f, declaring in fieldSites idl do
+              match f.Opt with
+              | OmitDefault d when (literalPastLimit idl (bound declaring) f.Type d).IsSome ->
+                  fault (path @ [ key "optionality"; key "default" ]) (TypeDepth.literalRefusal at what None)
+              | _ -> ()
+          for i, d in List.indexed idl.Defaults do
+              let owner =
+                  if d.Kind = "" then
+                      Some idl.NodeFields
+                  else
+                      IdlLookup.tryKind idl d.Kind |> Option.map _.Fields
+
+              match owner |> Option.bind (List.tryFind (fun f -> f.Name = d.Field)) with
+              | Some f when (literalPastLimit idl (fun _ -> 1) f.Type d.Value).IsSome ->
+                  let at =
+                      if d.Kind = "" then
+                          sprintf "default for envelope field '%s'" d.Field
+                      else
+                          sprintf "default for '%s.%s'" d.Kind d.Field
+
+                  fault [ key "defaults"; item i; key "value" ] (TypeDepth.literalRefusal at "the value" None)
+              | _ -> () ]
+
+    /// Phase 750 — the nesting bound as the check asks it, first of all its rules: each declared type
+    /// deeper than [[TypeDepth.limit]], or, where none is, the first member of a generic declaration that
+    /// passes it at an instantiation the vocabulary reaches, and each literal read at a type past it.
+    /// Also asked by the sampler before it draws.
+    let internal nestingGate (idl: Idl) : VocabularyFault list =
+        match nestingFaults idl with
+        | [] ->
+            let depths = lazy (Instantiations.argumentDepths idl (instantiationRoots idl))
+            instantiationNestingFaults idl depths @ literalNestingFaults idl depths
+        | deep -> deep
+
+    /// The rules below the nesting bound, over a vocabulary whose types are all within it ([[errors]]).
+    let private boundedErrors (idl: Idl) : VocabularyFault list =
         let unionOf (n: string) = IdlLookup.tryUnion idl n
 
         let transparentField (u: UnionForm) : IdlField option =
@@ -942,6 +1155,10 @@ module Declare =
 
         // At an instantiation, the same answer as the verdict's reason, told from an encoder's refusal.
         let notCanonicalWhy = "not canonical: "
+
+        // At an instantiation, the verdict's reason where reading the literal there needs a type past the
+        // nesting bound ([[literalPastLimit]]): the refusal is the bound's own.
+        let readPastLimit = "read past the nesting bound"
 
         // Whether `t` names a type parameter. Each type object is asked once per check, so a type
         // shared in memory (an instantiation's argument, placed at each position that names its
@@ -1393,8 +1610,7 @@ module Declare =
 
         // The analysis both instantiation rules read, of what a value on the wire holds: found once
         // per check, and only where a rule has a member to judge.
-        let wireAnalysis =
-            lazy (Instantiations.analyse (Instantiations.ofIdl Instantiations.wire idl))
+        let wireAnalysis = lazy (Instantiations.analysedAt Instantiations.wire idl)
 
         // How many instantiations the walks of this check have read, both rules' and every depth's
         // together, each kind of walk against [[Instantiations.stepLimit]].
@@ -1421,28 +1637,9 @@ module Declare =
         /// read [[Instantiations.stepLimit]] instantiations short of its declaration, is refused in
         /// a sentence of its own, never admitted unjudged.
         let overInstantiations (what: string) (asked: Asked list) : VocabularyFault list =
-            let wire = Instantiations.wire.Members
-
-            let roots =
-                [ for k in idl.Kinds @ idl.Ops do
-                      yield! wire k.Fields
-                  yield! wire idl.NodeFields
-                  for u in idl.Unions do
-                      if List.isEmpty u.Params then
-                          yield! u.Cases |> List.collect (fun c -> wire c.Fields)
-                  for r in idl.Records do
-                      if List.isEmpty r.Params then
-                          yield! wire r.Fields ]
-                |> List.map _.Type
-                |> fun owned ->
-                    owned
-                    @ (idl.Contracts
-                       |> List.collect _.Methods
-                       |> List.collect (fun m -> (m.Arguments |> List.map _.Type) @ Option.toList m.Result))
-
             Instantiations.judgeAtParameters
                 (wireAnalysis.Force())
-                roots
+                (instantiationRoots idl)
                 mentionsVar
                 stepsRead
                 (asked |> List.map _.Judged)
@@ -1502,20 +1699,26 @@ module Declare =
                                       fun cut binding ->
                                           let at = TypeParams.substitute binding f.Type
 
-                                          match Encode.renderValue idl at d with
-                                          // Phase 723 — and is canonical there ([[dropped]]): which
-                                          // member holds a condition can be the instantiation's to say.
-                                          | Ok _ ->
-                                              match dropped idl at d with
-                                              | Some found ->
-                                                  Instantiations.Verdict.Fails(notCanonicalWhy + droppedText found)
-                                              | None -> Instantiations.Verdict.Fits
-                                          | Error m when cut && m = Encode.unsubstituted "" ->
-                                              Instantiations.Verdict.Undecided
-                                          | Error m -> Instantiations.Verdict.Fails m }
+                                          match literalPastLimit idl (fun _ -> 1) at d with
+                                          | Some _ -> Instantiations.Verdict.Fails readPastLimit
+                                          | None ->
+
+                                              match Encode.renderValue idl at d with
+                                              // Phase 723 — and is canonical there ([[dropped]]): which
+                                              // member holds a condition can be the instantiation's to say.
+                                              | Ok _ ->
+                                                  match dropped idl at d with
+                                                  | Some found ->
+                                                      Instantiations.Verdict.Fails(notCanonicalWhy + droppedText found)
+                                                  | None -> Instantiations.Verdict.Fits
+                                              | Error m when cut && m = Encode.unsubstituted "" ->
+                                                  Instantiations.Verdict.Undecided
+                                              | Error m -> Instantiations.Verdict.Fails m }
                                 Refusal =
                                   fun instantiation why ->
-                                      if why.StartsWith(notCanonicalWhy, System.StringComparison.Ordinal) then
+                                      if why = readPastLimit then
+                                          TypeDepth.literalRefusal name "the omit-at-default value" (Some instantiation)
+                                      elif why.StartsWith(notCanonicalWhy, System.StringComparison.Ordinal) then
                                           sprintf
                                               "%s: the omit-at-default value is not canonical at the instantiation %s: %s"
                                               name
@@ -1956,32 +2159,72 @@ module Declare =
                       (sprintf "harden policy: union '%s' declares more than one transparent case" name)
 
           // Phase 644 — contracts. The names a method's types use are held to the vocabulary as a
-          // field's are; the contract's own rules are `Contract.faults`, each a named refusal.
-          for i, c in List.indexed idl.Contracts do
-              for j, m in List.indexed c.Methods do
-                  let at = sprintf "method '%s'" (Contract.methodName c.Name m.Id)
-                  let mAt = [ key "contracts"; item i; key "methods"; item j ]
-
-                  for k, a in List.indexed m.Arguments do
-                      yield!
-                          typeErrors
-                              (mAt @ [ key "arguments"; item k; key "type" ])
-                              (sprintf "%s: argument '%s'" at a.Name)
-                              (Binder.DeclaresNone "a contract's method")
-                              a.Type
-
-                  match m.Result with
-                  | Some t ->
-                      yield!
-                          typeErrors
-                              (mAt @ [ key "result" ])
-                              (at + ": its result")
-                              (Binder.DeclaresNone "a contract's method")
-                              t
-                  | None -> ()
+          // field's are; the contract's own rules are `Contract.faults`, each a named refusal. A method's
+          // types are the sites under `contracts` ([[typeSites]]).
+          for path, at, t in typeSites idl do
+              if List.head path = key "contracts" then
+                  yield! typeErrors path at (Binder.DeclaresNone "a contract's method") t
 
           for path, f in Contract.faults idl do
               fault path (ContractFault.describe f) ]
+
+    /// **Every well-formedness rule a vocabulary is held to, in one call (Phase 292)** —
+    /// the union of [[wireShapeErrors]], [[enumWireErrors]] and [[hostedWireErrors]] with
+    /// the referential and lexical checks nothing used to make. Empty list ⇒ well-formed.
+    /// Each fault names its OWNER'S PATH (Phase 520) — the declaration at fault, in the
+    /// vocabulary's own lists, which is its path in the `idl.json` it was read from — beside a
+    /// detail naming the rule it breaks.
+    ///
+    /// An `idl.json` is UNTRUSTED input (DECISIONS D95): `Artifact.ofJson` and
+    /// `Proposal.applyDelta` run this and refuse a vocabulary it reports, naming every
+    /// error, so a hand-edited artifact never reaches an emitter. The checks beyond the
+    /// three it unions:
+    ///
+    /// - **references** — every `TEnum` / `TRecord` / `TUnion` name resolves, every union and
+    ///   every record is applied to as many type arguments as it declares parameters, and a `TVar`
+    ///   names a parameter of the union whose case declares it or of the record that declares it
+    ///   (Phase 732), so none reaches the wire unsubstituted;
+    /// - **cases** (Phase 713) — an enum or a union declares at least one case: one with none has
+    ///   no value, so a slot of its type could never be written or read, and it is refused here,
+    ///   by its name, rather than where something first samples it;
+    /// - **duplicates** — kind tags, op tags, type names (enums, unions and records share
+    ///   one namespace in every generated host), case tags, a union's or a record's type
+    ///   parameters, field names
+    ///   within one owner, and default entries;
+    /// - **defaults** — an `OmitDefault` value, and an [[IdlDefault]] addressing a declared
+    ///   field, are values the GUARDED encoder writes at the slot's type (Phase 520: checked
+    ///   through the encoder's own guarded renderer, so "fits" means "encodes to wire its decoder
+    ///   reads" — a map default carrying one key twice is refused HERE, at its path, not at the
+    ///   first `encode`); an `OmitDefault` whose slot's type mentions a type variable is checked
+    ///   at every instantiation of its declaration the vocabulary reaches, and refused at the
+    ///   declaration naming the instantiation (Phase 732);
+    /// - **slots** — a `HostOnly` field is a `TFn`; a declared transparent case carries
+    ///   exactly one field, and that field cannot encode to an object, at its declaration
+    ///   or at any instantiation of its union;
+    /// - **the envelope** — `id` is reserved in every shape and `kind` beside it under
+    ///   [[NodeEnvelopeShape.NestedKind]], where an envelope field of either name emitted a
+    ///   duplicate key or an undecodable node;
+    /// - **inherited member names** (Phase 348) — no field anywhere is named `__proto__` or
+    ///   any other member every JavaScript object carries (`constructor`, `toString`, …);
+    /// - **text** — every emitted NAME is an identifier; a category and a deprecation's
+    ///   replacement, message and version are single-line text; and no declared string is
+    ///   ill-formed UTF-16. A `Doc` (Phase 255) is free prose and may span lines.
+    ///
+    /// A field-less kind or record is well-formed: a marker carries its meaning in its tag. A
+    /// case-less enum or union is not: it has no tag to carry.
+    ///
+    /// **Nesting first (Phase 750, DECISIONS.md D316).** Before any other rule walks a type, every
+    /// declared type expression is measured without recursion, and one deeper than
+    /// [[TypeDepth.limit]] is refused at its path; where none is, a member of a generic declaration
+    /// that passes the limit at an instantiation the vocabulary reaches is refused, naming the
+    /// instantiation. Either refusal is the check's whole answer, so no later rule, and no generator
+    /// handed what the check admits, walks a type past the limit. A rule added below may rely on it:
+    /// every type it is given, declared or built by substituting an instantiation's arguments, nests
+    /// at most [[TypeDepth.limit]] levels.
+    let errors (idl: Idl) : VocabularyFault list =
+        match nestingGate idl with
+        | [] -> boundedErrors idl
+        | deep -> deep
 
     /// The declaration check as the one constructor of a [[CheckedIdl]] (Phase 877, DECISIONS.md D310): the
     /// vocabulary, admitted, or every fault [[errors]] names. One analysis: `check` is `errors` read as a

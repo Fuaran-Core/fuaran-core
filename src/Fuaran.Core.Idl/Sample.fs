@@ -79,15 +79,25 @@ module Sample =
 
     let private refuse (at: string) (reason: string) : 'a = raise (Unsampleable(at, reason))
 
-    /// How far below the depth floor a draw may go before the type is declared to have no
-    /// finite value. The floor arms terminate every vocabulary with a leaf kind well above
-    /// this; what reaches it is a cycle no floor arm can break (a record whose required
-    /// field is itself, a domain with no leaf kind), which used to overflow the stack.
+    /// How far below the depth floor a draw may go before it is refused. The floor arms terminate
+    /// every vocabulary with a leaf kind well above this; what reaches it is a cycle no floor arm can
+    /// break (a record whose required field is itself, a domain with no leaf kind), which used to
+    /// overflow the stack, or a chain of required members longer than this, whose value is finite
+    /// and deeper than the sampler draws.
     let private bottom = -24
+
+    /// Why a draw that reached [[bottom]] is refused: true of a type with no finite value and of one
+    /// whose shallowest value lies deeper than that.
+    let private tooDeepToDraw =
+        sprintf
+            "every draw at the depth floor recurses %d levels deeper: it has no finite value, or none within that depth"
+            -bottom
 
     /// The sampler's generator position — `ConfRng.T`'s xorshift32 state, held mutably because
     /// the sampler threads one stream through a recursion that returns values, not states.
-    type private Rng = { mutable State: uint32 }
+    /// `Strict` (Phase 750) draws at the depth floor in the strict mode a draw refused in the
+    /// ordinary one is drawn again in ([[trySampleNodes]]).
+    type private Rng = { mutable State: uint32; Strict: bool }
 
     /// `ConfRng.ofSeed`: the kernel's seed (`Xorshift32`, Phase 388 — the one body both read).
     ///
@@ -96,7 +106,9 @@ module Sample =
     /// and a body naming it that the F# optimiser copied into a Release-built caller of this package
     /// would fail there with `MethodAccessException`.
     [<MethodImpl(MethodImplOptions.NoInlining)>]
-    let private ofSeed (seed: int) : Rng = { State = Xorshift32.seeded seed }
+    let private ofSeed (seed: int) : Rng =
+        { State = Xorshift32.seeded seed
+          Strict = false }
 
     /// `ConfRng.next`: advance, and answer the top 31 bits of the new state.
     [<MethodImpl(MethodImplOptions.NoInlining)>]
@@ -221,9 +233,52 @@ module Sample =
     let private misapplied (args: IdlType list) (pars: string list) : string =
         sprintf "it is applied to %d type argument(s) and declares %d" (List.length args) (List.length pars)
 
+    /// Phase 750 — whether a value of `t` can be drawn within `budget` declarations entered, at the
+    /// depth floor in strict mode: a collection drawn empty, a record whose required members can, a
+    /// union one of whose cases can. Read off the declarations as written (a type variable can), and
+    /// bounded by the budget rather than by a set of what was entered, so it stops however the
+    /// declarations recurse; each declaration is asked once at each budget.
+    let private drawableWithin (idl: Idl) (budget: int) (t: IdlType) : bool =
+        let known =
+            System.Collections.Generic.Dictionary<string * int, bool>(HashIdentity.Structural)
+
+        let rec within (budget: int) (t: IdlType) : bool =
+            let declared (key: string) (fieldLists: IdlField list list option) =
+                budget > 0
+                && (match known.TryGetValue((key, budget)) with
+                    | true, answer -> answer
+                    | false, _ ->
+                        let answer =
+                            fieldLists
+                            |> Option.forall (
+                                List.exists (List.forall (fun f -> f.Opt <> Required || within (budget - 1) f.Type))
+                            )
+
+                        known[(key, budget)] <- answer
+                        answer)
+
+            match t with
+            | TTuple components -> components |> List.forall (within budget)
+            | TRecord(n, _) ->
+                declared
+                    ("record " + n)
+                    (idl.Records
+                     |> List.tryFind (fun r -> r.Name = n)
+                     |> Option.map (fun r -> [ r.Fields ]))
+            | TUnion(n, _) ->
+                declared
+                    ("union " + n)
+                    (idl.Unions
+                     |> List.tryFind (fun u -> u.Name = n)
+                     |> Option.map (fun u -> u.Cases |> List.map _.Fields))
+            | THosted { Wire = Some w } -> within budget w
+            | _ -> true
+
+        within budget t
+
     let rec private sampleType (idl: Idl) (r: Rng) (depth: int) (t: IdlType) : IdlValue =
         if depth < bottom then
-            refuse (sprintf "%A" t) "it has no finite value — every draw at the depth floor recurses"
+            refuse (sprintf "%A" t) tooDeepToDraw
 
         // Phase 513 — the draw switches on the type's wire form ([[WireForm.ofType]]), the same
         // lowering the encoder writes and the decoder reads, so what is drawn is what they agree on.
@@ -294,9 +349,21 @@ module Sample =
         | WireForm.Union u ->
             // At the depth floor prefer a nullary case when one exists, so a
             // recursive union terminates rather than being truncated.
+            // In strict mode (Phase 750), failing a nullary case, prefer the cases whose required
+            // members can be drawn within the depth left below the floor.
             let candidates =
                 if depth <= 0 then
                     match u.Decl.Cases |> List.filter (fun c -> List.isEmpty c.Fields) with
+                    | [] when r.Strict ->
+                        match
+                            u.Decl.Cases
+                            |> List.filter (fun c ->
+                                c.Fields
+                                |> List.forall (fun f ->
+                                    f.Opt <> Required || drawableWithin idl (depth - bottom) f.Type))
+                        with
+                        | [] -> u.Decl.Cases
+                        | finite -> finite
                     | [] -> u.Decl.Cases
                     | nullary -> nullary
                 else
@@ -360,6 +427,10 @@ module Sample =
                 // floor-safe vocabulary's seeded stream byte-identical.
                 | Optional when depth <= 0 && WireForm.reachesNodeAtFloor idl Set.empty f.Type -> VAbsent
                 | OmitDefault d when depth <= 0 && WireForm.reachesNodeAtFloor idl Set.empty f.Type -> d
+                // Phase 750 — in strict mode every optional member at the floor is absent, and every
+                // omit-at-default member at its default, drawing nothing.
+                | Optional when depth <= 0 && r.Strict -> VAbsent
+                | OmitDefault d when depth <= 0 && r.Strict -> d
                 // Sample BOTH sides of every presence rule: an optional that is
                 // sometimes absent, and an omit-when-default that sits at its
                 // default often enough to exercise the omission path.
@@ -461,6 +532,34 @@ module Sample =
                     |> Seq.truncate (max 0 count)
                     |> Seq.toList
 
-                Ok [ for tag in tags -> sampleNode idl r 3 tag ]
+                // Phase 750 — a node whose draw is refused is drawn again from the generator position
+                // its draw started at, in strict mode; one strict mode refuses too keeps the first
+                // refusal. A draw that succeeds is never drawn again, so every stream that draws
+                // today draws the same values.
+                let draw (tag: string) =
+                    let start = r.State
+
+                    try
+                        sampleNode idl r 3 tag
+                    with Unsampleable _ as refused ->
+                        let strict = { State = start; Strict = true }
+
+                        match
+                            (try
+                                Some(sampleNode idl strict 3 tag)
+                             with Unsampleable _ ->
+                                 None)
+                        with
+                        | Some v ->
+                            r.State <- strict.State
+                            v
+                        | None -> raise refused
+
+                match Declare.nestingGate idl with
+                | deep :: _ ->
+                    Error
+                        { At = "the type at " + DecodePath.render deep.At
+                          Reason = deep.Detail }
+                | [] -> Ok [ for tag in tags -> draw tag ]
             with Unsampleable(at, reason) ->
                 Error { At = at; Reason = reason }

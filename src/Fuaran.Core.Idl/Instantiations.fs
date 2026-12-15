@@ -335,8 +335,13 @@ module internal Instantiations =
 
         nodes |> List.filter (fun n -> expanding.Contains componentOf[n]) |> Set.ofList
 
+    /// How many analyses this process has built (Phase 750): read by the suite's pin that a check
+    /// and the generators after it build each analysis once ([[analysedAt]]), and by nothing else.
+    let mutable analysesBuilt = 0
+
     /// The analysis of one reading.
     let analyse (reading: Reading<'T>) : Analysis<'T> =
+        analysesBuilt <- analysesBuilt + 1
         // The argument positions a value reaches: a parameter a member holds outside every
         // reference, or inside an argument position that is itself held. The least set closed
         // under that rule, found as Horn clauses are (W. Dowling and J. Gallier, "Linear-time
@@ -1053,11 +1058,44 @@ module internal Instantiations =
     let oversized: string =
         sprintf "more than %d nodes across the instantiations of the vocabulary's generic declarations" sizeLimit
 
+    /// The analyses asked for last, one per walk, each beside the declaration lists it was built from.
+    /// Replaced whole, never changed in place, so a reader on another thread reads either list, each
+    /// entry right for its own declarations ([[IdlLookup]]'s rule).
+    let private lastAnalysed: (Walk * IdlUnion list * IdlRecord list * Analysis<IdlType>) list ref =
+        ref []
+
+    /// The analysis of `walk` over `idl`'s declarations (Phase 750), built once for a vocabulary and
+    /// read again wherever the same declarations are asked about: by the declaration check and then by
+    /// every generator entry handed the vocabulary it admitted. Keyed by the IDENTITY of the vocabulary's
+    /// union and record lists, the only parts a reading reads ([[ofIdl]]). Each caller is handed its
+    /// own table of interned types, the one part of an analysis a question writes to, so callers on
+    /// two threads share nothing they change.
+    let analysedAt (walk: Walk) (idl: Idl) : Analysis<IdlType> =
+        let same (w: Walk, unions: IdlUnion list, records: IdlRecord list, _) =
+            LanguagePrimitives.PhysicalEquality w walk
+            && LanguagePrimitives.PhysicalEquality unions idl.Unions
+            && LanguagePrimitives.PhysicalEquality records idl.Records
+
+        match lastAnalysed.Value |> List.tryFind same with
+        | Some(_, _, _, analysis) ->
+            { analysis with
+                Interner = Interner analysis.Reading.Split }
+        | None ->
+            let analysis = analyse (ofIdl walk idl)
+
+            lastAnalysed.Value <-
+                (walk, idl.Unions, idl.Records, analysis)
+                :: (lastAnalysed.Value
+                    |> List.filter (fun (w, _, _, _) -> not (LanguagePrimitives.PhysicalEquality w walk)))
+
+            { analysis with
+                Interner = Interner analysis.Reading.Split }
+
     /// Every instantiation a walk over `idl` reaches from `roots`, each as the reference it is,
     /// or why an entry that prints each one cannot: they are infinitely many ([[describe]]), more
     /// than [[limit]] ([[exceeds]]), or more than [[sizeLimit]] nodes to print ([[oversized]]).
     let reached (walk: Walk) (idl: Idl) (roots: IdlType list) : Result<IdlType list, string> =
-        match closure (analyse (ofIdl walk idl)) roots with
+        match closure (analysedAt walk idl) roots with
         | Closure.Finite(_, printed) when printed > int64 sizeLimit -> Error oversized
         | Closure.Finite(all, _) -> Ok(all |> List.map applies)
         | Closure.Infinite g -> Error(describe g)
@@ -1069,6 +1107,246 @@ module internal Instantiations =
         match reached walk idl roots with
         | Ok _ -> None
         | Error why -> Some why
+
+    // -----------------------------------------------------------------------
+    // How deep an instantiation nests (Phase 750, DECISIONS.md D316).
+    // -----------------------------------------------------------------------
+
+    /// A member whose type nests past [[TypeDepth.limit]] at an instantiation of its declaration: the
+    /// declaration's key, the member's type as declared, and the instantiation, where one was found.
+    type PastLimit =
+        { Declaration: string
+          Member: IdlType
+          At: IdlType option }
+
+    /// The references written in `t`, each one at its arguments, those written inside an argument
+    /// and inside a hosted slot's declared wire form included ([[written]]).
+    let private writtenIn (t: IdlType) : (string * IdlType list) list =
+        let found = ResizeArray<string * IdlType list>()
+        let mutable work = [ t ]
+
+        while not work.IsEmpty do
+            let t = work.Head
+            work <- work.Tail
+
+            match t with
+            | Data
+            | Parameter _
+            | Tree -> ()
+            | Element inner -> work <- inner :: work
+            | Parts parts -> work <- parts @ work
+            | Reference(record, n, args) ->
+                found.Add((if record then recordKey n else unionKey n), args)
+                work <- args @ work
+            | Hosted h -> work <- Option.toList h.Wire @ work
+
+        List.ofSeq found
+
+    /// The deepest argument each parameter position of each declaration takes, from the roots, as
+    /// [[pastLimitIn]] finds it, with the declarations it leaves to the walks that read in classes.
+    type ArgumentDepths =
+        private
+            { Declarations: Map<string, Declaration<IdlType>>
+              Entered: Map<string, (string * IdlType list) list>
+              FromRoots: (string * IdlType list) list
+              Deepest: System.Collections.Generic.Dictionary<string * int, int>
+              Unbounded: System.Collections.Generic.HashSet<string>
+              ReachedOnce: System.Collections.Generic.HashSet<string> }
+
+    /// The levels each parameter of `declaration` stands for at the deepest argument it takes: one where
+    /// it takes none.
+    let private boundIn (depths: ArgumentDepths) (declaration: string) : string -> int =
+        let pars = depths.Declarations[declaration].Params
+
+        fun p ->
+            match List.tryFindIndex ((=) p) pars with
+            | Some i ->
+                match depths.Deepest.TryGetValue((declaration, i)) with
+                | true, d -> d
+                | false, _ -> 1
+            | None -> 1
+
+    /// The deepest argument each parameter position takes, from `roots` ([[pastLimitIn]] says how).
+    let argumentDepths (idl: Idl) (roots: IdlType list) : ArgumentDepths =
+        let declarations = (ofIdl written idl).Declarations
+
+        let arity (declaration: string, args: IdlType list) =
+            match Map.tryFind declaration declarations with
+            | Some d -> d.Params.Length = args.Length
+            | None -> false
+
+        let entered =
+            declarations
+            |> Map.map (fun _ d -> d.Members |> List.collect writtenIn |> List.filter arity)
+
+        let fromRoots = roots |> List.collect writtenIn |> List.filter arity
+
+        let deepest =
+            System.Collections.Generic.Dictionary<string * int, int>(HashIdentity.Structural)
+
+        let passes =
+            System.Collections.Generic.Dictionary<string * int, int>(HashIdentity.Structural)
+
+        let growing = System.Collections.Generic.HashSet<string>()
+        let reachedOnce = System.Collections.Generic.HashSet<string>()
+        let queue = System.Collections.Generic.Queue<string>()
+
+        let positions =
+            declarations |> Map.toSeq |> Seq.sumBy (fun (_, d) -> d.Params.Length)
+
+        let offer (bound: string -> int) (target: string, args: IdlType list) =
+            let mutable deeper = false
+
+            for j, a in List.indexed args do
+                let d = TypeDepth.under bound a
+
+                match deepest.TryGetValue((target, j)) with
+                | true, before when before >= d -> ()
+                | _ ->
+                    let n =
+                        match passes.TryGetValue((target, j)) with
+                        | true, n -> n + 1
+                        | false, _ -> 1
+
+                    passes[(target, j)] <- n
+                    deepest[(target, j)] <- d
+                    deeper <- true
+
+                    if n > 2 * positions + 2 then
+                        growing.Add target |> ignore
+
+            if (reachedOnce.Add target || deeper) && not (growing.Contains target) then
+                queue.Enqueue target
+
+        for r in fromRoots do
+            offer (fun _ -> 1) r
+
+        while queue.Count > 0 do
+            let d = queue.Dequeue()
+
+            if not (growing.Contains d) then
+                let pars = declarations[d].Params
+
+                let bound p =
+                    match List.tryFindIndex ((=) p) pars with
+                    | Some i ->
+                        match deepest.TryGetValue((d, i)) with
+                        | true, found -> found
+                        | false, _ -> 1
+                    | None -> 1
+
+                for r in entered[d] do
+                    offer bound r
+
+        // Every declaration a growing one reaches, through what it enters.
+        let unbounded = System.Collections.Generic.HashSet<string>(growing)
+        let frontier = System.Collections.Generic.Queue<string>(growing)
+
+        while frontier.Count > 0 do
+            for target, _ in entered[frontier.Dequeue()] do
+                if unbounded.Add target then
+                    frontier.Enqueue target
+
+        { Declarations = declarations
+          Entered = entered
+          FromRoots = fromRoots
+          Deepest = deepest
+          Unbounded = unbounded
+          ReachedOnce = reachedOnce }
+
+    /// The levels each parameter of the record (`isRecord`) or union `name` stands for where the
+    /// roots reach it, at the deepest argument it takes there; one where the declaration is not
+    /// reached, or has no finite set of instantiations ([[pastLimitIn]]).
+    let parameterDepth (depths: ArgumentDepths) (isRecord: bool) (name: string) : string -> int =
+        let key = if isRecord then recordKey name else unionKey name
+
+        if depths.ReachedOnce.Contains key && not (depths.Unbounded.Contains key) then
+            boundIn depths key
+        else
+            fun _ -> 1
+
+    /// The first member of a generic declaration whose type, at an instantiation the roots reach,
+    /// nests deeper than [[TypeDepth.limit]]: two types within it, a declaration's member and an
+    /// argument, can pass it together. `None` where none does.
+    ///
+    /// Every reference written in a wire member is followed ([[written]]), so what any generator
+    /// names is held to the limit as what a document holds is. The deepest argument each parameter
+    /// position takes is found as a longest path is (R. Bellman, "On a routing problem", 1958), by a
+    /// worklist, from the depths of the arguments and never from the arguments built: a member's
+    /// depth at an instantiation is its depth with each parameter standing for its argument's
+    /// ([[TypeDepth.under]]), and the deepest is reached at each parameter's deepest argument. A
+    /// position still deepening after as many passes as there are positions lies on or past a cycle
+    /// that grows its argument (`G<T> { next: G<list<T>> }`): its declaration has no finite set of
+    /// instantiations, and it and every declaration it reaches are left to the walks that read
+    /// arguments in classes, never built here. Where a member passes the limit, the instantiation
+    /// named is the first found breadth-first in which one does, each one built only from arguments
+    /// within the limit; past [[limit]] generic instantiations the declaration and member are named
+    /// without one.
+    let pastLimitIn (depths: ArgumentDepths) : PastLimit option =
+        let declarations = depths.Declarations
+        let entered = depths.Entered
+        let fromRoots = depths.FromRoots
+        let unbounded = depths.Unbounded
+        let reachedOnce = depths.ReachedOnce
+        let boundIn = boundIn depths
+
+        let pastAt (declaration: string) (bound: string -> int) : IdlType option =
+            declarations[declaration].Members
+            |> List.tryFind (fun m -> TypeDepth.under bound m > TypeDepth.limit)
+
+        let first =
+            reachedOnce
+            |> Seq.filter (fun d -> not (unbounded.Contains d) && not declarations[d].Params.IsEmpty)
+            |> Seq.tryPick (fun d -> pastAt d (boundIn d) |> Option.map (fun m -> d, m))
+
+        match first with
+        | None -> None
+        | Some(declaration, m) ->
+            // The instantiation to name: breadth-first from the roots, each built only from arguments
+            // within the limit, so each is safe to build and to spell.
+            let seen =
+                System.Collections.Generic.HashSet<string * IdlType list>(HashIdentity.Structural)
+
+            let order = System.Collections.Generic.Queue<string * IdlType list>()
+            let mutable generic = 0
+            let mutable found = None
+
+            let visit (declaration: string, args: IdlType list) =
+                if not (unbounded.Contains declaration) && seen.Add((declaration, args)) then
+                    if not args.IsEmpty then
+                        generic <- generic + 1
+
+                    order.Enqueue((declaration, args))
+
+            fromRoots |> List.iter visit
+
+            while order.Count > 0 && found.IsNone && generic <= limit do
+                let declaration, args = order.Dequeue()
+                let d = declarations[declaration]
+                let binding = Map.ofList (List.zip d.Params args)
+                let depths = binding |> Map.map (fun _ a -> TypeDepth.measure a)
+
+                let bound p =
+                    depths |> Map.tryFind p |> Option.defaultValue 1
+
+                match pastAt declaration bound with
+                | Some m ->
+                    found <-
+                        Some
+                            { Declaration = declaration
+                              Member = m
+                              At = Some(applies (declaration, args)) }
+                | None ->
+                    for inner, innerArgs in entered[declaration] do
+                        visit (inner, innerArgs |> List.map (TypeParams.substitute binding))
+
+            match found with
+            | Some past -> Some past
+            | None ->
+                Some
+                    { Declaration = declaration
+                      Member = m
+                      At = None }
 
     // -----------------------------------------------------------------------
     // The walk the declaration check's two instantiation rules share (Phase 732).

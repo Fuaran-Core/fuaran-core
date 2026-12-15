@@ -21,6 +21,7 @@ attribute Fuaran.Core.Idl.NodeEnvelopeShape RequireQualifiedAccess
 attribute Fuaran.Core.Idl.ProposalModule RequireQualifiedAccess
 attribute Fuaran.Core.Idl.ScalarText RequireQualifiedAccess
 attribute Fuaran.Core.Idl.SourceLit RequireQualifiedAccess
+attribute Fuaran.Core.Idl.TypeDepth RequireQualifiedAccess
 attribute Fuaran.Core.Idl.TypeParams RequireQualifiedAccess
 attribute Fuaran.Core.Idl.UnionDiscrimination RequireQualifiedAccess
 attribute Fuaran.Core.Idl.UnionTagRule RequireQualifiedAccess
@@ -158,6 +159,7 @@ field Fuaran.Core.Idl.ProposalOwner+Tags.OwnerKind : System.Int32 (literal)
 field Fuaran.Core.Idl.ProposalOwner+Tags.OwnerOp : System.Int32 (literal)
 field Fuaran.Core.Idl.ProposalOwner+Tags.OwnerRecord : System.Int32 (literal)
 field Fuaran.Core.Idl.ProposalOwner+Tags.OwnerUnionCase : System.Int32 (literal)
+field Fuaran.Core.Idl.TypeDepth.limit : System.Int32 (literal)
 field Fuaran.Core.Idl.UnionDiscrimination+Tags.ByPresence : System.Int32 (literal)
 field Fuaran.Core.Idl.UnionDiscrimination+Tags.Tagged : System.Int32 (literal)
 field Fuaran.Core.Idl.UnionTagRule+Tags.CaseName : System.Int32 (literal)
@@ -248,6 +250,7 @@ method Fuaran.Core.Idl.SourceLit.tsKey(System.String) : System.String
 method Fuaran.Core.Idl.SourceLit.tsString(System.String) : System.String
 method Fuaran.Core.Idl.SourceLit.tsStringSingle(System.String) : System.String
 method Fuaran.Core.Idl.TransparentUnion.tag(Fuaran.Core.Idl.HardenPolicy, Fuaran.Core.Idl.IdlUnion) : Microsoft.FSharp.Core.FSharpOption`1<System.String>
+method Fuaran.Core.Idl.TypeDepth.measure(Fuaran.Core.Idl.IdlType) : System.Int32
 method Fuaran.Core.Idl.TypeParams.bind(Fuaran.Core.Idl.IdlUnion, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Idl.IdlType>) : Microsoft.FSharp.Core.FSharpOption`1<Microsoft.FSharp.Collections.FSharpMap`2<System.String, Fuaran.Core.Idl.IdlType>>
 method Fuaran.Core.Idl.TypeParams.bindRecord(Fuaran.Core.Idl.IdlRecord, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Idl.IdlType>) : Microsoft.FSharp.Core.FSharpOption`1<Microsoft.FSharp.Collections.FSharpMap`2<System.String, Fuaran.Core.Idl.IdlType>>
 method Fuaran.Core.Idl.TypeParams.substitute(Microsoft.FSharp.Collections.FSharpMap`2<System.String, Fuaran.Core.Idl.IdlType>, Fuaran.Core.Idl.IdlType) : Fuaran.Core.Idl.IdlType
@@ -533,6 +536,7 @@ type Fuaran.Core.Idl.Sanitize (module)
 type Fuaran.Core.Idl.ScalarText (module)
 type Fuaran.Core.Idl.SourceLit (module)
 type Fuaran.Core.Idl.TransparentUnion (module)
+type Fuaran.Core.Idl.TypeDepth (module)
 type Fuaran.Core.Idl.TypeParams (module)
 type Fuaran.Core.Idl.UnionDiscrimination (union)
 type Fuaran.Core.Idl.UnionDiscrimination+ByPresence (type)

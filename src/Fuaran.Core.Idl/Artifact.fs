@@ -1590,6 +1590,142 @@ module Artifact =
             Write = fun (identity, idl) -> c.Write(identity, canonicalise idl)
             ReadAll = readAll }
 
+    /// Phase 750 — the levels a type object nests, read off the parsed document as the decoded type's
+    /// [[TypeDepth.measure]] reads it: a type object is one level, and each type object it holds (a
+    /// list's or a set's `of`, a map's `values`, a keyed map's `keys` and `values`, a tuple's `of`
+    /// items, a reference's `args`, a hosted slot's `wire`) one level below it. Iterative, so a
+    /// document as deep as the JSON reader admits is measured without exhausting the stack.
+    let private nestingOfJson (t: JVal) : int =
+        let mutable deepest = 0
+        let mutable work = [ t, 1 ]
+
+        while not work.IsEmpty do
+            let t, level = work.Head
+            work <- work.Tail
+
+            if level > deepest then
+                deepest <- level
+
+            match t with
+            | JObj members ->
+                let at (name: string) =
+                    members |> List.tryPick (fun (k, v) -> if k = name then Some v else None)
+
+                let items (name: string) =
+                    match at name with
+                    | Some(JArr items) -> items
+                    | _ -> []
+
+                let held =
+                    match at "$type" with
+                    | Some(JStr("list" | "set")) -> Option.toList (at "of")
+                    | Some(JStr "map") -> Option.toList (at "values")
+                    | Some(JStr "keyedMap") -> Option.toList (at "keys") @ Option.toList (at "values")
+                    | Some(JStr "tuple") -> items "of"
+                    | Some(JStr("record" | "union")) -> items "args"
+                    | Some(JStr "hosted") ->
+                        match at "wire" with
+                        | Some(JObj _ as w) -> [ w ]
+                        | _ -> []
+                    | _ -> []
+
+                for h in held do
+                    work <- (h, level + 1) :: work
+            | _ -> ()
+
+        deepest
+
+    /// Phase 750 — each type object of a parsed `idl.json` that nests deeper than [[TypeDepth.limit]],
+    /// refused BEFORE the document is decoded, at the path and in the words the declaration check
+    /// refuses the decoded type with ([[Declare.nestingFaults]]): the decoder reads a type by
+    /// recursion, so a document the JSON reader admits could otherwise exhaust the stack before the
+    /// check is reached. The sites are the check's, in its order.
+    let private nestingRefusals (root: JVal) : DecodeError list =
+        let at (name: string) (v: JVal) =
+            match v with
+            | JObj members -> members |> List.tryPick (fun (k, x) -> if k = name then Some x else None)
+            | _ -> None
+
+        let items (name: string) (v: JVal) =
+            match at name v with
+            | Some(JArr xs) -> xs
+            | _ -> []
+
+        let text (name: string) (v: JVal) =
+            match at name v with
+            | Some(JStr s) -> s
+            | _ -> ""
+
+        let key = PathSegment.Key
+        let item = PathSegment.Index
+
+        let fieldsOf (owner: string) (path: PathSegment list) (v: JVal) =
+            [ for j, f in List.indexed (items "fields" v) do
+                  match at "type" f with
+                  | Some t ->
+                      path @ [ key "fields"; item j; key "type" ], sprintf "%s, field '%s'" owner (text "name" f), t
+                  | None -> () ]
+
+        let sites =
+            [ for i, k in List.indexed (items "kinds" root) do
+                  yield! fieldsOf (sprintf "kind '%s'" (text "tag" k)) [ key "kinds"; item i ] k
+              for i, o in List.indexed (items "ops" root) do
+                  yield! fieldsOf (sprintf "op '%s'" (text "tag" o)) [ key "ops"; item i ] o
+              for i, r in List.indexed (items "records" root) do
+                  yield! fieldsOf (sprintf "record '%s'" (text "name" r)) [ key "records"; item i ] r
+              for i, u in List.indexed (items "unions" root) do
+                  for c, case in List.indexed (items "cases" u) do
+                      yield!
+                          fieldsOf
+                              (sprintf "union '%s' case '%s'" (text "name" u) (text "tag" case))
+                              [ key "unions"; item i; key "cases"; item c ]
+                              case
+              for j, f in List.indexed (items "nodeFields" root) do
+                  match at "type" f with
+                  | Some t ->
+                      [ key "nodeFields"; item j; key "type" ],
+                      sprintf "the node envelope, field '%s'" (text "name" f),
+                      t
+                  | None -> ()
+              for i, c in List.indexed (items "contracts" root) do
+                  for j, m in List.indexed (items "methods" c) do
+                      let owner =
+                          sprintf "method '%s'" (Contract.methodName (text "name" c) (text "id" m))
+
+                      let mAt = [ key "contracts"; item i; key "methods"; item j ]
+
+                      for k, a in List.indexed (items "arguments" m) do
+                          match at "type" a with
+                          | Some t ->
+                              mAt @ [ key "arguments"; item k; key "type" ],
+                              sprintf "%s: argument '%s'" owner (text "name" a),
+                              t
+                          | None -> ()
+
+                      match at "result" m with
+                      | Some t -> mAt @ [ key "result" ], owner + ": its result", t
+                      | None -> () ]
+
+        [ for path, owner, t in sites do
+              if nestingOfJson t > TypeDepth.limit then
+                  DecodeError.make DecodeCode.SchemaFault "a well-formed vocabulary" (TypeDepth.refusal owner None)
+                  |> DecodeError.within path ]
+
+    /// The document's codec, read only where every type object is within the nesting bound
+    /// ([[nestingRefusals]]): what every entry that decodes an `idl.json` reads through.
+    let private readDocument (root: JVal) : Result<Identity * Idl, DecodeError list> =
+        match nestingRefusals root with
+        | [] -> document.ReadAll root
+        | refused -> Error refused
+
+    /// Phase 750 — the writer walks every type by recursion, so a vocabulary no check admitted is
+    /// measured first ([[Declare.nestingFaults]]): one with a type deeper than [[TypeDepth.limit]] is
+    /// refused with an `ArgumentException` naming each site, before anything is written.
+    let private writable (idl: Idl) : unit =
+        match Declare.nestingFaults idl with
+        | [] -> ()
+        | deep -> invalidArg "idl" (deep |> List.map VocabularyFault.describe |> String.concat "\n")
+
     /// Phase 292 — a read vocabulary is VALIDATED before anyone receives it: `idl.json` is untrusted
     /// input (DECISIONS D95). Every fault is named, each a `SchemaFault` at its owner's path
     /// (`Declare.errors`, Phase 520). Phase 877 — the check's own verdict, so a vocabulary read is a
@@ -1610,9 +1746,16 @@ module Artifact =
     /// `Schema` the JSON Schema of the document. The identity a document carries is read by
     /// [[identityOfJson]]. Phase 877 — its decode side answers the admitted vocabulary's `Idl`, which no
     /// generator entry accepts: [[ofJsonDetailed]] and [[parse]] answer the [[CheckedIdl]] an entry takes.
+    ///
+    /// Phase 750 — a document holding a type object deeper than [[TypeDepth.limit]] is refused before it
+    /// is decoded, in the check's words; `Write` raises an `ArgumentException` naming each type deeper
+    /// than it, before it writes anything.
     let codecWith (identity: Identity) : Codec<Idl> =
-        { Write = fun idl -> document.Write(identity, idl)
-          ReadAll = fun root -> document.ReadAll root |> Result.bind (snd >> validated) |> Result.map _.Idl
+        { Write =
+            fun idl ->
+                writable idl
+                document.Write(identity, idl)
+          ReadAll = fun root -> readDocument root |> Result.bind (snd >> validated) |> Result.map _.Idl
           Schema = document.Schema }
 
     /// The artifact's codec (Phase 527) — [[codecWith]] [[unnamed]]: `idl.json` written, read and
@@ -1649,7 +1792,8 @@ module Artifact =
     let renderJson (v: JVal) : string = indent 0 v + "\n"
 
     /// The `idl.json` bytes — indented, canonically ordered, newline-terminated — declaring no
-    /// identity (Phase 527: no `description` either; D40 amended).
+    /// identity (Phase 527: no `description` either; D40 amended). Raises an `ArgumentException` naming
+    /// each type deeper than [[TypeDepth.limit]], before it writes anything (Phase 750).
     let render (idl: Idl) : string = renderJson (json idl)
 
     /// [[render]] under a declared [[Identity]] (Phase 252). With the identity [[identityOf]]
@@ -1670,7 +1814,7 @@ module Artifact =
     /// [[Declare.errors]] names at its owner's path (Phase 292). Phase 877 — it answers the check's
     /// [[CheckedIdl]], which every generator entry takes.
     let ofJsonDetailed (root: JVal) : Result<CheckedIdl, DecodeError list> =
-        document.ReadAll root |> Result.bind (snd >> validated)
+        readDocument root |> Result.bind (snd >> validated)
 
     /// Every refusal, one per line in `DecodeError.render`'s form (code, path, sentence).
     let private describeAll (errors: DecodeError list) : string =
@@ -1695,7 +1839,7 @@ module Artifact =
     /// The [[Identity]] an artifact declares (Phase 252) — read by the same codec as the
     /// vocabulary, so it answers for a document that reads. The other half of [[parse]]:
     /// `renderWith (identityOfJson root) (ofJson root)` reproduces the artifact.
-    let identityOfJson (root: JVal) : Result<Identity, DecodeError list> = document.ReadAll root |> Result.map fst
+    let identityOfJson (root: JVal) : Result<Identity, DecodeError list> = readDocument root |> Result.map fst
 
     /// [[identityOfJson]] over `idl.json` bytes; a parse failure is refused at the root.
     let identityOf (text: string) : Result<Identity, DecodeError list> =

@@ -695,18 +695,18 @@ let tests =
 
                         // Two declarations judged, each fed one parameter of a chain that doubles the
                         // other: `Xk<T, S> { a: X(k+1)<list<T>, S>; b: X(k+1)<map<T>, S> }`, the
-                        // eightieth holding `d: D<T>` and `e: E<S>`, each of D and E holding
+                        // sixtieth holding `d: D<T>` and `e: E<S>`, each of D and E holding
                         // `v: T = ""`. No reference writes both parameters, and D, past the count, is
                         // refused in classes at once; E, at its one instantiation `E<str>`, is admitted, and the
                         // walk reads no more of the doubled parameter once D is refused, which feeds only D.
                         let lossy =
                             vocabulary
                                 [ kind "K" [ f "g" (TUnion("X1", [ TStr; TStr ])) Optional ] ]
-                                ([ for k in 1..80 ->
+                                ([ for k in 1..60 ->
                                        mk
                                            (sprintf "X%d" k)
                                            [ "T"; "S" ]
-                                           (if k < 80 then
+                                           (if k < 60 then
                                                 [ f
                                                       "a"
                                                       (TUnion(sprintf "X%d" (k + 1), [ TList(TVar "T"); TVar "S" ]))
@@ -1381,41 +1381,35 @@ let tests =
                         | Ok text -> Expect.stringContains text "and u_u3__tp2_tp2_str_str_tp2_str_str " "modelled"
                         | Error e -> failtestf "refused: %s" (CodegenError.describe e))
 
-                testCase
-                    "a chain wrapping its argument in a list is stated at 360 declarations and refused at 361"
-                    (fun _ ->
-                        // `U1<T> { x: U2<list<T>> } … Un<T> { v: T }` held at `U1<str>`: the k-th
-                        // instantiation holds k + 1 nodes, n (n + 3) / 2 between them, which passes 65536
-                        // at n = 361.
-                        let chain (n: int) =
-                            vocabulary
-                                [ kind "K" [ f "g" (TUnion("U1", [ TStr ])) Optional ] ]
-                                [ for i in 1..n ->
-                                      union
-                                          (sprintf "U%d" i)
-                                          [ "T" ]
-                                          [ case
-                                                "Mk"
-                                                [ if i = n then
-                                                      f "v" (TVar "T") Optional
-                                                  else
-                                                      f
-                                                          "x"
-                                                          (TUnion(sprintf "U%d" (i + 1), [ TList(TVar "T") ]))
-                                                          Optional ] ] ]
-                                []
+                testCase "a chain carrying a wide argument is stated at 256 declarations and refused at 257" (fun _ ->
+                    // `U1<T> { x: U2<T> } … Un<T> { v: T }` held at `U1<tuple<int, …, int>>` of 254
+                    // components: each instantiation holds 256 nodes, 256 n between them, which passes
+                    // 65536 at n = 257. (Phase 750: the chain wrapped its argument in a list, so its
+                    // instantiations nested past the bound on a type's nesting long before the budget.)
+                    let chain (n: int) =
+                        vocabulary
+                            [ kind "K" [ f "g" (TUnion("U1", [ TTuple(List.replicate 254 TInt) ])) Optional ] ]
+                            [ for i in 1..n ->
+                                  union
+                                      (sprintf "U%d" i)
+                                      [ "T" ]
+                                      [ case
+                                            "Mk"
+                                            [ if i = n then
+                                                  f "v" (TVar "T") Optional
+                                              else
+                                                  f "x" (TUnion(sprintf "U%d" (i + 1), [ TVar "T" ])) Optional ] ] ]
+                            []
 
-                        Expect.isOk
-                            (within 60.0 "Gen.jsonSchema" (fun () ->
-                                described (Gen.jsonSchema (checkedOf (chain 360)))))
-                            "stated"
+                    Expect.isOk
+                        (within 60.0 "Gen.jsonSchema" (fun () -> described (Gen.jsonSchema (checkedOf (chain 256)))))
+                        "stated"
 
-                        Expect.equal
-                            (within 60.0 "Gen.jsonSchema" (fun () ->
-                                described (Gen.jsonSchema (checkedOf (chain 361))))
-                             |> Result.mapError (fun e -> e.Contains oversized))
-                            (Error true)
-                            "refused one declaration on")
+                    Expect.equal
+                        (within 60.0 "Gen.jsonSchema" (fun () -> described (Gen.jsonSchema (checkedOf (chain 257))))
+                         |> Result.mapError (fun e -> e.Contains oversized))
+                        (Error true)
+                        "refused one declaration on")
 
                 testCase "the size is counted exactly: 65536 nodes are read and 65537 are not" (fun _ ->
                     // `Box<T> { v: T = [] }` held at `Box<list<tuple<int, …, int>>>` of m components:
@@ -1731,7 +1725,7 @@ let tests =
                     | Error e -> failtestf "the document was not written: %s" e)
 
                 testCase
-                    "sixty-five and seventy generic declarations, and a nest of seventy: the model and the schema"
+                    "sixty-five and seventy generic declarations, and seventy instantiations of one: the model and the schema"
                     (fun _ ->
                         let chain (n: int) : Idl =
                             vocabulary
@@ -1746,23 +1740,23 @@ let tests =
                                             else
                                                 f "x" (TRecord(sprintf "A%d" (i + 1), [ TVar "T" ])) Required ] ]
 
-                        // `Lab<Lab<…<int>…>>`, n deep: n instantiations of one declaration, and finite.
+                        // `Lab<Lab<…<int>…>>` and `Lab<Lab<…<str>…>>`, each n / 2 deep: n instantiations of
+                        // one declaration, and finite. (Phase 750: one nest of seventy passed the bound on
+                        // a type's nesting; two of thirty-five are as many instantiations.)
                         let nest (n: int) : Idl =
+                            let labs (leaf: IdlType) =
+                                (leaf, [ 1 .. n / 2 ]) ||> List.fold (fun t _ -> TRecord("Lab", [ t ]))
+
                             vocabulary
-                                [ kind
-                                      "K"
-                                      [ f
-                                            "r"
-                                            ((TInt, [ 1..n ]) ||> List.fold (fun t _ -> TRecord("Lab", [ t ])))
-                                            Required ] ]
+                                [ kind "K" [ f "r" (labs TInt) Required; f "s" (labs TStr) Required ] ]
                                 []
                                 [ record "Lab" [ "T" ] [ f "value" (TVar "T") Required ] ]
 
                         for label, idl in
                             [ "a chain of 65", chain 65
                               "a chain of 70", chain 70
-                              "a nest of 60", nest 60
-                              "a nest of 70", nest 70 ] do
+                              "two nests of 30", nest 60
+                              "two nests of 35", nest 70 ] do
                             Expect.isEmpty (Declare.errors idl) (label + ": admitted")
 
                             Expect.isOk
@@ -2176,9 +2170,10 @@ let perParameterTests =
                   (Ok(checkedOf (Artifact.canonicalise twelve)))
                   "its artifact reads back"
 
-              // Past the count at `H`'s parameter (2^17, 2^21 and 2^41 types): judged in classes, where
-              // `[]` is decided at the outermost form of each, and admitted.
-              for n in [ 16; 20; 40 ] do
+              // Past the count at `H`'s parameter (2^17, 2^21 and 2^31 types): judged in classes, where
+              // `[]` is decided at the outermost form of each, and admitted. At thirty, `H`'s deepest
+              // argument nests 62 levels, within the nesting bound (Phase 750).
+              for n in [ 16; 20; 30 ] do
                   Expect.isEmpty
                       (within 10.0 (sprintf "Declare.errors at %d" n) (fun () -> Declare.errors (carried n defaulted)))
                       (sprintf "n = %d: past the count, judged in classes and admitted" n)
@@ -2982,3 +2977,912 @@ let transparentTests =
               Expect.isGreaterThan admitted 80 "declarations are admitted"
               Expect.isGreaterThan refused 25 "declarations are refused"
               Expect.equal growing 32 "and thirty-two of them reach infinitely many instantiations") ]
+
+// ---------------------------------------------------------------------------
+// Phase 750 — deep and wide declarations stay safe (DECISIONS.md D316): the 64-level bound on a type
+// expression's nesting at every gate, declared and reached by substitution; every stage answering a
+// type twice that deep, and a chain of 10,000 records, in a child process (a stage that exhausts the
+// stack ends the child, not the suite); the sampler's strict redraw; one analysis per check; and a
+// judge's verdict decomposing over the nodes of its arguments.
+// ---------------------------------------------------------------------------
+
+let private boxOf: IdlRecord = record "Box" [ "T" ] [ f "v" (TVar "T") Required ]
+
+let private optOf: IdlUnion =
+    union "Opt" [ "T" ] [ case "None" []; case "Some" [ f "v" (TVar "T") Required ] ]
+
+let private hostedOver (t: IdlType) : IdlType =
+    THosted
+        { FSharp = "System.Object"
+          Encode = "id"
+          Decode = "id"
+          Wire = Some t
+          Format = None
+          Refusal = HostedRefusal.Sentence }
+
+/// `t` one level deeper, in `shape`.
+let private wrapIn (shape: string) (t: IdlType) : IdlType =
+    match shape with
+    | "list" -> TList t
+    | "map" -> TMap t
+    | "set" -> TSet t
+    | "tuple" -> TTuple [ t; TInt ]
+    | "keyed map value" -> TKeyedMap(TInt, t)
+    | "record" -> TRecord("Box", [ t ])
+    | "union" -> TUnion("Opt", [ t ])
+    | "hosted" -> hostedOver t
+    | other -> failtestf "no shape %s" other
+
+let private shapes =
+    [ "list"
+      "map"
+      "set"
+      "tuple"
+      "keyed map value"
+      "record"
+      "union"
+      "hosted" ]
+
+/// A type `depth` levels deep: `int`, wrapped `depth - 1` times in `shape`.
+let private nested (shape: string) (depth: int) : IdlType =
+    Seq.fold (fun t _ -> wrapIn shape t) TInt (seq { 2..depth })
+
+/// One kind holding `t` at `x`, beside the two generic declarations the shapes name.
+let private holding (t: IdlType) : Idl =
+    vocabulary [ kind "K" [ f "x" t Required ] ] [ optOf ] [ boxOf ]
+
+/// The check's refusal of a type past the bound, declared at `at`.
+let private pastBound (at: string) : string =
+    at
+    + ": its type nests deeper than 64 levels, the limit on a type expression's nesting, where a reference to a named type is one level whatever it names; declare an inner type as a record or a union of its own and name it here"
+
+let private nestingFaults (idl: Idl) : VocabularyFault list =
+    Declare.errors idl
+    |> List.filter (fun x -> x.Detail.Contains "nests deeper than 64 levels")
+
+/// The member `name` of a JSON object.
+let private memberOf (name: string) (v: JVal) : JVal =
+    match v with
+    | JObj members -> members |> List.find (fst >> (=) name) |> snd
+    | other -> failtestf "no object holding '%s': %A" name other
+
+/// `v` with its member `name` changed.
+let private changing (name: string) (change: JVal -> JVal) (v: JVal) : JVal =
+    match v with
+    | JObj members -> JObj(members |> List.map (fun (n, x) -> if n = name then n, change x else n, x))
+    | other -> failtestf "no object holding '%s': %A" name other
+
+/// `v`, an array, with its first item changed.
+let private changingFirst (change: JVal -> JVal) (v: JVal) : JVal =
+    match v with
+    | JArr(x :: rest) -> JArr(change x :: rest)
+    | other -> failtestf "no first item: %A" other
+
+/// `idl`'s artifact as a parsed document, the type at `kinds[0].fields[0].type` wrapped one level
+/// deeper in each of `outer` in turn, as the document spells it: a document the writer cannot be asked for.
+let private deeperDocument (idl: Idl) (outer: string list) : JVal =
+    let wrap (t: JVal) (shape: string) : JVal =
+        match shape with
+        | "list"
+        | "set" -> JObj [ "$type", JStr shape; "of", t ]
+        | "map" -> JObj [ "$type", JStr "map"; "values", t ]
+        | "tuple" -> JObj [ "$type", JStr "tuple"; "of", JArr [ t; JObj [ "$type", JStr "int" ] ] ]
+        | "keyed map value" -> JObj [ "$type", JStr "keyedMap"; "keys", JObj [ "$type", JStr "int" ]; "values", t ]
+        | "record" -> JObj [ "$type", JStr "record"; "name", JStr "Box"; "args", JArr [ t ] ]
+        | "union" -> JObj [ "$type", JStr "union"; "name", JStr "Opt"; "args", JArr [ t ] ]
+        | "hosted" ->
+            Artifact.json (holding (hostedOver TInt))
+            |> memberOf "kinds"
+            |> function
+                | JArr(k :: _) -> k |> memberOf "fields"
+                | other -> failtestf "no kind: %A" other
+            |> function
+                | JArr(x :: _) -> x |> memberOf "type" |> changing "wire" (fun _ -> t)
+                | other -> failtestf "no field: %A" other
+        | other -> failtestf "no shape %s" other
+
+    Artifact.json idl
+    |> changing
+        "kinds"
+        (changingFirst (changing "fields" (changingFirst (changing "type" (fun t -> List.fold wrap t outer)))))
+
+/// The refusals for the nesting bound reading `document` answers, each rendered.
+let private refusedForNesting (document: JVal) : string list =
+    match Artifact.ofJsonDetailed document with
+    | Ok _ -> []
+    | Error errors ->
+        errors
+        |> List.map DecodeError.render
+        |> List.filter (fun e -> e.Contains "nests deeper than 64 levels")
+
+/// The script a child `dotnet fsi` runs: the suite's own build of the packages, a vocabulary the
+/// check would refuse handed past it to the backends, and each stage on a thread of one megabyte,
+/// printing a line once it has answered. A stage that exhausts the stack ends the child before its line.
+let private childScript (body: string) : string =
+    let reference (name: string) =
+        "#r @\"" + IO.Path.Combine(AppContext.BaseDirectory, name) + "\"\n"
+
+    reference "Fuaran.Core.Text.dll"
+    + reference "Fuaran.Core.Wire.dll"
+    + reference "Fuaran.Core.Tree.dll"
+    + reference "Fuaran.Core.Idl.dll"
+    + reference "Fuaran.Core.Idl.Codegen.dll"
+    + """
+open Fuaran.Core
+open Fuaran.Core.Idl
+open Fuaran.Core.Idl.Codegen
+open Fuaran.Core.Idl.Codegen.Types
+let f name t opt : IdlField = { Name = name; Type = t; Opt = opt; Aliases = []; Keyed = false; Presence = None; Annotations = Annotations.Empty }
+let kind tag fields : IdlKind = { Tag = tag; Category = "test"; Fields = fields; Annotations = Annotations.Empty }
+let case tag fields : IdlUnionCase = { Hosted = None; Tag = tag; Fields = fields; Annotations = Annotations.Empty }
+let record name pars fields : IdlRecord = { Name = name; Params = pars; Fields = fields; Annotations = Annotations.Empty; Inline = false }
+let vocab kinds unions records : Idl = { Kinds = kinds; Unions = unions; Enums = []; Records = records; Defaults = []; NodeFields = []; Ops = []; Wire = WireShape.Default; Harden = HardenPolicy.Undeclared; Contracts = [] }
+let boxOf = record "Box" [ "T" ] [ f "v" (TVar "T") Required ]
+let optOf : IdlUnion = { Name = "Opt"; Params = [ "T" ]; Cases = [ case "None" []; case "Some" [ f "v" (TVar "T") Required ] ]; Annotations = Annotations.Empty; TagRule = UnionTagRule.CaseName; Discrimination = UnionDiscrimination.Tagged }
+let forged (idl: Idl) : CheckedIdl =
+    Microsoft.FSharp.Reflection.FSharpValue.MakeRecord(typeof<CheckedIdl>, [| box idl |], System.Reflection.BindingFlags.NonPublic) :?> CheckedIdl
+let answered (r: Result<string, CodegenError>) = match r with Ok _ -> "emitted" | Error _ -> "refused"
+let stage (name: string) (work: unit -> string) =
+    let mutable said = ""
+    let t = System.Threading.Thread((fun () -> said <- (try work () with e -> "raised " + e.GetType().Name)), 1024 * 1024)
+    t.Start()
+    t.Join()
+    printfn "answered\t%s\t%s" name said
+"""
+    + body
+
+/// The `answered` lines of the child running `body`; a failed test naming the stage it ended after.
+let private stagesAnswered (body: string) : (string * string) list =
+    match IdlDeriveTests.Projected.runFsi (childScript body) with
+    | None -> skiptest "dotnet not on PATH - the child's stages are skipped"
+    | Some(code, out, err) ->
+        let lines =
+            out.Replace("\r\n", "\n").Split('\n')
+            |> Array.filter (fun l -> l.StartsWith "answered\t")
+            |> Array.map (fun l ->
+                match l.Split('\t') with
+                | [| _; name; said |] -> name, said
+                | _ -> failtestf "an unreadable line: %s" l)
+            |> List.ofArray
+
+        if code <> 0 then
+            failtestf
+                "the child ended with %d after %s: %s"
+                code
+                (lines |> List.tryLast |> Option.map fst |> Option.defaultValue "no stage")
+                (err.Substring(0, min 2000 err.Length))
+
+        lines
+
+/// Every stage over a chain of records `R0 … Rn`, each holding the next and the last an `int`, held
+/// by `K`.
+let private chainScript (n: int) =
+    sprintf
+        """
+let n = %d
+let chain (extra: bool) =
+    let recs = [ for i in 0 .. n - 1 -> record (sprintf "R%%d" i) [] [ f "x" (TRecord(sprintf "R%%d" (i + 1), [])) Required ] ] @ [ record (sprintf "R%%d" n) [] [ f "v" TInt Required ] ]
+    vocab [ kind "K" ([ f "x" (TRecord("R0", [])) Required ] @ (if extra then [ f "y" TInt Optional ] else [])) ] [] recs
+let idl = chain false
+let text = Artifact.render idl
+stage "check" (fun () -> match Declare.check idl with Ok _ -> "admitted" | Error _ -> "refused")
+stage "render" (fun () -> if (Artifact.render idl).Length > 0 then "written" else "empty")
+stage "parse" (fun () -> match Artifact.parse text with Ok _ -> "admitted" | Error _ -> "refused")
+let c = forged idl
+stage "F# types" (fun () -> answered (Gen.fsharpTypes c))
+stage "F# module" (fun () -> answered (Gen.fsharpModule "Probe" c [ "K" ]))
+stage "F# derived" (fun () -> answered (Gen.fsharpModuleDerived GenSupport.Empty [ Derivation.SpecDecoders; Derivation.StructuralAccess ] "Probe" c [ "K" ]))
+stage "TypeScript" (fun () -> answered (Gen.typescriptModule c [ "K" ]))
+stage "TypeScript derived" (fun () -> answered (Gen.typescriptModuleDerived [ Derivation.SpecDecoders ] c [ "K" ]))
+stage "JSON Schema" (fun () -> answered (Gen.jsonSchema c))
+stage "F*" (fun () -> answered (FStarTarget.vocabularyModule "Probe" c [ "K" ]))
+stage "sampler" (fun () -> match Sample.trySampleNodes idl [ "K" ] 1 3 with Ok _ -> "drawn" | Error r -> "refused: " + r.Reason)
+stage "stability classifier" (fun () ->
+    match Diff.parse text None, Diff.parse (Artifact.render (chain true)) None with
+    | Ok a, Ok b -> Diff.classLabel (Diff.verdictClass (Diff.verdict a b))
+    | _ -> "refused")
+"""
+        n
+
+/// Every stage over a type `depth` levels deep in each costliest shape: the vocabulary handed past
+/// the check to the backends, and its artifact's document as deep for the reader and the classifier.
+let private deepScript (depth: int) =
+    sprintf
+        """
+let depth = %d
+let wrap shape (t: IdlType) =
+    match shape with
+    | "tuple" -> TTuple [ t; TInt ]
+    | "record" -> TRecord("Box", [ t ])
+    | "union" -> TUnion("Opt", [ t ])
+    | _ -> TKeyedMap(TInt, t)
+let wrapJson shape (t: JVal) =
+    match shape with
+    | "tuple" -> JObj [ "$type", JStr "tuple"; "of", JArr [ t; JObj [ "$type", JStr "int" ] ] ]
+    | "record" -> JObj [ "$type", JStr "record"; "name", JStr "Box"; "args", JArr [ t ] ]
+    | "union" -> JObj [ "$type", JStr "union"; "name", JStr "Opt"; "args", JArr [ t ] ]
+    | _ -> JObj [ "$type", JStr "keyedMap"; "keys", JObj [ "$type", JStr "int" ]; "values", t ]
+let rec deepen n step t = if n = 0 then t else deepen (n - 1) step (step t)
+let changing name change v = match v with JObj ms -> JObj [ for n, x in ms -> if n = name then n, change x else n, x ] | other -> other
+let changingFirst change v = match v with JArr (x :: rest) -> JArr (change x :: rest) | other -> other
+for shape in [ "tuple"; "record"; "union"; "keyed map value" ] do
+    let t = deepen (depth - 1) (wrap shape) TInt
+    let over = deepen (depth - 1) (wrap shape) (TVar "T")
+    let idl = vocab [ kind "K" [ f "x" t Required ] ] [ optOf ] [ boxOf ]
+    let c = forged idl
+    let document =
+        Artifact.json (vocab [ kind "K" [ f "x" TInt Required ] ] [ optOf ] [ boxOf ])
+        |> changing "kinds" (changingFirst (changing "fields" (changingFirst (changing "type" (deepen (depth - 1) (wrapJson shape))))))
+    let text = Artifact.renderJson document
+    let at name = name + " (" + shape + ")"
+    stage (at "hash") (fun () -> string (hash t = hash (deepen (depth - 1) (wrap shape) TInt)))
+    stage (at "equality") (fun () -> string (t = deepen (depth - 1) (wrap shape) TInt))
+    stage (at "comparison") (fun () -> string (compare t (deepen (depth - 1) (wrap shape) TInt)))
+    stage (at "substitution") (fun () -> string (TypeParams.substitute (Map.ofList [ "T", TInt ]) over = t))
+    stage (at "check") (fun () -> match Declare.check idl with Ok _ -> "admitted" | Error _ -> "refused")
+    stage (at "render") (fun () -> string (Artifact.render idl).Length)
+    stage (at "parse") (fun () -> match Artifact.parse text with Ok _ -> "admitted" | Error _ -> "refused")
+    stage (at "F# types") (fun () -> answered (Gen.fsharpTypes c))
+    stage (at "F# module") (fun () -> answered (Gen.fsharpModule "Probe" c [ "K" ]))
+    stage (at "F# derived") (fun () -> answered (Gen.fsharpModuleDerived GenSupport.Empty [ Derivation.SpecDecoders; Derivation.StructuralAccess ] "Probe" c [ "K" ]))
+    stage (at "TypeScript") (fun () -> answered (Gen.typescriptModule c [ "K" ]))
+    stage (at "TypeScript derived") (fun () -> answered (Gen.typescriptModuleDerived [ Derivation.SpecDecoders ] c [ "K" ]))
+    stage (at "JSON Schema") (fun () -> answered (Gen.jsonSchema c))
+    stage (at "F*") (fun () -> answered (FStarTarget.vocabularyModule "Probe" c [ "K" ]))
+    stage (at "sampler") (fun () -> match Sample.trySampleNodes idl [ "K" ] 1 3 with Ok _ -> "drawn" | Error _ -> "refused")
+    stage (at "stability classifier") (fun () ->
+        match Diff.parse text None with
+        | Ok a -> Diff.classLabel (Diff.verdictClass (Diff.verdict a a))
+        | Error _ -> "refused")
+"""
+        depth
+
+/// SHA-256 of the encoded single draws at `seeds`, one `seed bytes` line each.
+let private digestOf (idl: Idl) (seeds: int list) : string =
+    seeds
+    |> List.map (fun s ->
+        match Sample.trySampleNodes idl [ "K" ] s 1 with
+        | Ok [ n ] ->
+            match Encode.encode idl n with
+            | Ok w -> sprintf "%d %s" s w
+            | Error m -> sprintf "%d %s" s m
+        | other -> failtestf "seed %d drew %A" s other)
+    |> String.concat "\n"
+    |> Text.Encoding.UTF8.GetBytes
+    |> Security.Cryptography.SHA256.HashData
+    |> Array.map (sprintf "%02x")
+    |> String.concat ""
+
+/// How many analyses this process has built: the internal counter `Instantiations.analysesBuilt`.
+let private analysesBuilt () : int =
+    let instantiations =
+        typeof<Idl>.Assembly.GetTypes()
+        |> Array.find (fun t -> t.FullName = "Fuaran.Core.Idl.Instantiations")
+
+    instantiations
+        .GetProperty(
+            "analysesBuilt",
+            Reflection.BindingFlags.Static
+            ||| Reflection.BindingFlags.Public
+            ||| Reflection.BindingFlags.NonPublic
+        )
+        .GetValue(null)
+    :?> int
+
+let private onlyDetail (faults: VocabularyFault list) = faults |> List.map _.Detail
+
+[<Tests>]
+let deepAndWide =
+    testList
+        "Phase 750 — deep and wide declarations stay safe"
+        [ testCase "a level: a type is one, each type it holds one more, a reference one whatever it names" (fun _ ->
+              Expect.equal TypeDepth.limit 64 "the bound"
+              Expect.equal (TypeDepth.measure TInt) 1 "int"
+              Expect.equal (TypeDepth.measure (TList TInt)) 2 "list<int>"
+              Expect.equal (TypeDepth.measure (TRecord("Box", [ TList TInt ]))) 3 "Box<list<int>>"
+              Expect.equal (TypeDepth.measure (TRecord("Deep", []))) 1 "a reference, whatever it names"
+              Expect.equal (TypeDepth.measure (TKeyedMap(TList TInt, TInt))) 3 "the deeper side of a keyed map"
+              Expect.equal (TypeDepth.measure (hostedOver (TList TInt))) 3 "a hosted slot's declared wire form"
+
+              for shape in shapes do
+                  Expect.equal (TypeDepth.measure (nested shape 64)) 64 (shape + " at 64")
+                  Expect.equal (TypeDepth.measure (nested shape 100_000)) 100_000 (shape + ", measured iteratively"))
+
+          testCase "the check admits 64 levels and refuses 65 by name, before any other rule, in every shape" (fun _ ->
+              let atX =
+                  [ PathSegment.Key "kinds"
+                    PathSegment.Index 0
+                    PathSegment.Key "fields"
+                    PathSegment.Index 0
+                    PathSegment.Key "type" ]
+
+              for shape in shapes do
+                  Expect.isEmpty (nestingFaults (holding (nested shape 64))) (shape + ": 64 levels")
+
+                  Expect.equal
+                      (Declare.errors (holding (nested shape 65)))
+                      [ { At = atX
+                          Detail = pastBound "kind 'K', field 'x'" } ]
+                      (shape + ": 65 levels, the check's whole answer")
+
+              Expect.equal
+                  (onlyDetail (Declare.errors (holding (nested "list" 10_000))))
+                  [ pastBound "kind 'K', field 'x'" ]
+                  "10,000 levels: refused the same way, never walked"
+
+              // At each site a type is declared, by the site's own name.
+              let deep = nested "list" 65
+
+              let sites =
+                  [ { holding TInt with
+                        Ops = [ kind "Op" [ f "y" deep Required ] ] },
+                    "op 'Op', field 'y'"
+                    { holding TInt with
+                        Records = [ boxOf; record "R" [] [ f "y" deep Required ] ] },
+                    "record 'R', field 'y'"
+                    { holding TInt with
+                        Unions = [ optOf; union "U" [] [ case "C" [ f "y" deep Required ] ] ] },
+                    "union 'U' case 'C', field 'y'"
+                    { holding TInt with
+                        NodeFields = [ f "y" deep Optional ] },
+                    "the node envelope, field 'y'" ]
+
+              for idl, at in sites do
+                  Expect.equal (onlyDetail (Declare.errors idl)) [ pastBound at ] at
+
+              let c = ContractsIdl.idl.Contracts |> List.head
+              let m = c.Methods |> List.head
+              let a = m.Arguments |> List.head
+
+              let contract =
+                  { ContractsIdl.idl with
+                      Contracts =
+                          { c with
+                              Methods =
+                                  { m with
+                                      Arguments = { a with Type = deep } :: m.Arguments.Tail }
+                                  :: c.Methods.Tail }
+                          :: ContractsIdl.idl.Contracts.Tail }
+
+              Expect.equal
+                  (onlyDetail (nestingFaults contract))
+                  [ pastBound (sprintf "method '%s': argument '%s'" (Contract.methodName c.Name m.Id) a.Name) ]
+                  "a contract method's argument")
+
+          testCase "two types within the bound, composed past it at an instantiation, are refused naming both" (fun _ ->
+              let rec lists (k: int) (t: IdlType) =
+                  if k = 0 then t else TList(lists (k - 1) t)
+
+              let composed (inner: int) (argument: int) =
+                  vocabulary
+                      [ kind "K" [ f "x" (TRecord("W", [ lists argument TInt ])) Required ] ]
+                      []
+                      [ record "W" [ "T" ] [ f "v" (lists inner (TVar "T")) Required ] ]
+
+              // `W<T> { v: list^32<T> }` at `W<list^31<int>>`: `v` is 64 levels there.
+              Expect.isEmpty (Declare.errors (composed 32 31)) "64 levels at the instantiation: admitted"
+
+              match Declare.errors (composed 32 32) with
+              | [ fault ] ->
+                  Expect.equal
+                      fault.At
+                      [ PathSegment.Key "records"
+                        PathSegment.Index 0
+                        PathSegment.Key "fields"
+                        PathSegment.Index 0
+                        PathSegment.Key "type" ]
+                      "at the member"
+
+                  Expect.stringStarts
+                      fault.Detail
+                      "record 'W', field 'v': at W<"
+                      "naming the declaration, then the instantiation"
+
+                  Expect.stringEnds
+                      fault.Detail
+                      " its type nests deeper than 64 levels, the limit on a type expression's nesting, where a reference to a named type is one level whatever it names; declare an inner type as a record or a union of its own and name it here"
+                      "in the bound's words"
+              | other -> failtestf "one refusal expected: %A" other
+
+              // Two declarations down: `V<T> { w: W<list^20<T>> }` held at `V<list^20<int>>`.
+              let through =
+                  vocabulary
+                      [ kind "K" [ f "x" (TRecord("V", [ lists 20 TInt ])) Required ] ]
+                      []
+                      [ record "V" [ "T" ] [ f "w" (TRecord("W", [ lists 20 (TVar "T") ])) Required ]
+                        record "W" [ "T" ] [ f "v" (lists 30 (TVar "T")) Required ] ]
+
+              Expect.equal
+                  (Declare.errors through
+                   |> List.map (fun x -> x.Detail.Substring(0, x.Detail.IndexOf ':')))
+                  [ "record 'W', field 'v'" ]
+                  "the member past the bound, two declarations down")
+
+          testCase
+              "a declaration with no finite set of instantiations keeps its answers, its deep ones never built"
+              (fun _ ->
+                  let g =
+                      record
+                          "G"
+                          [ "T" ]
+                          [ f "v" (TVar "T") Required
+                            f "next" (TRecord("G", [ TList(TVar "T") ])) Optional ]
+
+                  let idl =
+                      vocabulary [ kind "K" [ f "x" (TRecord("G", [ TInt ])) Required ] ] [] [ g ]
+
+                  match within 30.0 "Declare.check" (fun () -> Declare.check idl) with
+                  | Error faults -> failtestf "refused: %A" faults
+                  | Ok c ->
+                      Expect.isOk (Gen.fsharpModule "P" c [ "K" ]) "F# emits"
+                      Expect.isOk (Gen.typescriptModule c [ "K" ]) "TypeScript emits"
+                      Expect.isError (Gen.jsonSchema c) "JSON Schema refuses it by name"
+                      Expect.isError (FStarTarget.vocabularyModule "P" c [ "K" ]) "F* refuses it by name")
+
+          testCase "a literal read through a declaration growing its argument is held to the bound" (fun _ ->
+              // `G<T> { next: G<list<T>>; v: T }` and `H<T> { g: G<T> = <G, n deep through next> }`: the
+              // literal's level j is read at `G<list^j<T>>`, so its type grows with the literal.
+              let rec literal (n: int) =
+                  if n = 0 then
+                      VRecord []
+                  else
+                      VRecord [ "next", literal (n - 1) ]
+
+              let rec lists (k: int) (t: IdlType) =
+                  if k = 0 then t else TList(lists (k - 1) t)
+
+              let holding (argument: IdlType) (n: int) =
+                  vocabulary
+                      [ kind "K" [ f "h" (TRecord("H", [ argument ])) Optional ] ]
+                      []
+                      [ record
+                            "G"
+                            [ "T" ]
+                            [ f "next" (TRecord("G", [ TList(TVar "T") ])) Optional
+                              f "v" (TVar "T") Optional ]
+                        record "H" [ "T" ] [ f "g" (TRecord("G", [ TVar "T" ])) (OmitDefault(literal n)) ] ]
+
+              let refusal =
+                  "record 'H', field 'g': the omit-at-default value is read at a type that nests deeper than 64 levels, the limit on a type expression's nesting, where a reference to a named type is one level whatever it names; declare an inner type as a record or a union of its own and name it here"
+
+              // At `H<int>` a literal n deep is read at n + 2 levels, at most.
+              Expect.isEmpty (Declare.errors (holding TInt 62)) "62 deep: read within 64 levels, admitted"
+
+              match Declare.errors (holding TInt 63) with
+              | [ fault ] ->
+                  Expect.equal
+                      fault.At
+                      [ PathSegment.Key "records"
+                        PathSegment.Index 1
+                        PathSegment.Key "fields"
+                        PathSegment.Index 0
+                        PathSegment.Key "optionality"
+                        PathSegment.Key "default" ]
+                      "at the literal"
+
+                  Expect.equal fault.Detail refusal "naming the member, in the bound's words"
+              | other -> failtestf "one refusal expected: %A" other
+
+              // The parameter stands for the deepest argument it takes: at `H<list^10<int>>`, ten more.
+              Expect.isEmpty (Declare.errors (holding (lists 10 TInt) 52)) "52 deep at H<list^10<int>>: admitted"
+
+              Expect.equal
+                  (onlyDetail (Declare.errors (holding (lists 10 TInt) 53)))
+                  [ refusal ]
+                  "53 deep at H<list^10<int>>: refused"
+
+              // Read in full, 400 deep would be read at 402 levels; it is refused before.
+              Expect.equal
+                  (onlyDetail (within 30.0 "Declare.errors" (fun () -> Declare.errors (holding TInt 400))))
+                  [ refusal ]
+                  "400 deep: refused, unread"
+
+              Expect.isNonEmpty
+                  (refusedForNesting (Artifact.json (holding TInt 63)))
+                  "the artifact's reader refuses it in the check's words")
+
+          testCase
+              "a literal read at the argument of a declaration growing it keeps its answer, on a one-megabyte stack"
+              (fun _ ->
+                  // `D<T> { a: D<step^s<T>>; v: T = <61 deep> }` at `D<step^62<int>>`: the walk that judges
+                  // the literal in classes builds types to 187 levels to decide, and reads the literal at
+                  // none past the bound, so each is admitted, a list's step and a keyed map's value's.
+                  let answered =
+                      stagesAnswered
+                          """
+for shape in [ "list"; "keyed map value" ] do
+    for s in [ 1; 62 ] do
+        let wrap t = if shape = "list" then TList t else TKeyedMap(TInt, t)
+        let rec wraps k t = if k = 0 then t else wrap (wraps (k - 1) t)
+        let rec nest k = if k = 0 then VList [] elif shape = "list" then VList [ nest (k - 1) ] else VList [ VList [ VInt 0; nest (k - 1) ] ]
+        let d : IdlUnion = { Name = "D"; Params = [ "T" ]; Cases = [ case "Mk" [ f "a" (TUnion("D", [ wraps s (TVar "T") ])) Optional; f "v" (TVar "T") (OmitDefault(nest 61)) ] ]; Annotations = Annotations.Empty; TagRule = UnionTagRule.CaseName; Discrimination = UnionDiscrimination.Tagged }
+        let idl = vocab [ kind "K" [ f "g" (TUnion("D", [ wraps 62 TInt ])) Optional ] ] [ d ] []
+        stage (sprintf "check (%s, step %d)" shape s) (fun () -> match Declare.check idl with Ok _ -> "admitted" | Error e -> "refused: " + (List.head e).Detail)
+        stage (sprintf "parse (%s, step %d)" shape s) (fun () -> match Artifact.parse (Artifact.render idl) with Ok _ -> "admitted" | Error _ -> "refused")
+"""
+
+                  Expect.equal answered.Length 8 "every stage answered"
+
+                  for name, answer in answered do
+                      Expect.equal answer "admitted" name)
+
+          testCase "the reader refuses a document past the bound before decoding it, in the check's words" (fun _ ->
+              for shape in shapes do
+                  let at64 = holding (nested shape 64)
+
+                  Expect.isEmpty (refusedForNesting (Artifact.json at64)) (shape + ": 64 levels read")
+
+                  Expect.equal
+                      (refusedForNesting (deeperDocument at64 [ shape ]))
+                      [ DecodeError.render (
+                            DecodeError.make
+                                DecodeCode.SchemaFault
+                                "a well-formed vocabulary"
+                                (pastBound "kind 'K', field 'x'")
+                            |> DecodeError.within
+                                [ PathSegment.Key "kinds"
+                                  PathSegment.Index 0
+                                  PathSegment.Key "fields"
+                                  PathSegment.Index 0
+                                  PathSegment.Key "type" ]
+                        ) ]
+                      (shape + ": 65 levels refused")
+
+              // Between the bound and the JSON reader's own limit, the bound's words; past the
+              // reader's limit, the reader's own refusal.
+              Expect.equal
+                  (refusedForNesting (deeperDocument (holding TInt) (List.replicate 300 "list"))).Length
+                  1
+                  "300 levels: the bound"
+
+              match
+                  Artifact.parse (Artifact.renderJson (deeperDocument (holding TInt) (List.replicate 600 "list")))
+              with
+              | Error why -> Expect.stringContains why "LimitExceeded" "600 levels: the reader's limit"
+              | Ok _ -> failtest "600 levels read")
+
+          testCase "the reader's measure agrees with the type's, at every shape and depth" (fun _ ->
+              // The type is written as deep as the writer admits and the rest is spelled in the document.
+              let agree (levels: string list) =
+                  let t = List.fold (fun t s -> wrapIn s t) TInt levels
+                  let written, spelled = List.splitAt (min 63 levels.Length) levels
+
+                  let document =
+                      deeperDocument (holding (List.fold (fun t s -> wrapIn s t) TInt written)) spelled
+
+                  Expect.equal
+                      (not (refusedForNesting document).IsEmpty)
+                      (TypeDepth.measure t > TypeDepth.limit)
+                      (sprintf "%A (%d levels)" levels (TypeDepth.measure t))
+
+              for shape in shapes do
+                  for depth in [ 1; 2; 30; 63; 64; 65; 66 ] do
+                      agree (List.replicate (depth - 1) shape)
+
+              // Mixed shapes, one level of each kind in turn, either side of the bound.
+              for length in [ 5; 40; 62; 63; 64; 65; 70 ] do
+                  for offset in 0..7 do
+                      agree [ for j in 0 .. length - 1 -> shapes[(offset + j * 3) % shapes.Length] ])
+
+          testCase "the writer and the sampler refuse a vocabulary past the bound before walking it" (fun _ ->
+              let deep = holding (nested "tuple" 65)
+
+              Expect.isNotEmpty (Artifact.render (holding (nested "tuple" 64))) "64 levels written"
+
+              match
+                  (try
+                      Ok(Artifact.render deep)
+                   with :? ArgumentException as e ->
+                       Error e.Message)
+              with
+              | Error message ->
+                  Expect.stringContains message (pastBound "kind 'K', field 'x'") "the writer names the type"
+              | Ok _ -> failtest "written past the bound"
+
+              match Sample.trySampleNodes deep [ "K" ] 1 3 with
+              | Error r -> Expect.equal r.Reason (pastBound "kind 'K', field 'x'") "the sampler, in the check's words"
+              | Ok _ -> failtest "drawn past the bound"
+
+              Expect.isOk (Sample.trySampleNodes (holding (nested "list" 64)) [ "K" ] 1 3) "64 levels drawn")
+
+          testCase
+              "every stage answers a type 128 levels deep in its costliest shapes, on a one-megabyte stack"
+              (fun _ ->
+                  let answered = stagesAnswered (deepScript 128)
+
+                  Expect.equal answered.Length (4 * 16) "every stage, at every shape"
+
+                  let said (stage: string) =
+                      answered
+                      |> List.filter (fun (n, _) -> n.StartsWith(stage + " ("))
+                      |> List.map snd
+                      |> List.distinct
+
+                  Expect.equal (said "render") [ "raised ArgumentException" ] "the writer refuses it by name"
+
+                  for gate in [ "check"; "parse"; "sampler" ] do
+                      Expect.equal (said gate) [ "refused" ] (gate + " refuses it")
+
+                  // A generator that writes the artifact into what it emits meets the writer's refusal:
+                  // a vocabulary past the bound reaches a generator only handed past the check, as here.
+                  for name, answer in answered do
+                      Expect.contains
+                          [ "True"
+                            "0"
+                            "admitted"
+                            "refused"
+                            "emitted"
+                            "drawn"
+                            "unchanged"
+                            "raised ArgumentException" ]
+                          answer
+                          (name + ": " + answer))
+
+          testCase "a chain of 10,000 records is processed by every stage, on a one-megabyte stack" (fun _ ->
+              Expect.equal
+                  (stagesAnswered (chainScript 10_000))
+                  [ "check", "admitted"
+                    "render", "written"
+                    "parse", "admitted"
+                    "F# types", "emitted"
+                    "F# module", "emitted"
+                    "F# derived", "emitted"
+                    "TypeScript", "emitted"
+                    "TypeScript derived", "emitted"
+                    "JSON Schema", "emitted"
+                    "F*", "emitted"
+                    "sampler",
+                    "refused: every draw at the depth floor recurses 24 levels deeper: it has no finite value, or none within that depth"
+                    "stability classifier", "additive" ]
+                  "every stage")
+
+          testCase "the sampler draws a record or a union recursing at two positions, 40 of 40" (fun _ ->
+              let r = TRecord("R", [])
+              let w = TRecord("W", [])
+              let u = TUnion("U", [])
+              let tree = TUnion("Tree", [])
+
+              let keyed (cases: IdlUnionCase list) (rules: (string * string) list) =
+                  { union "Tree" [] cases with
+                      Discrimination =
+                          UnionDiscrimination.ByPresence
+                              [ for c, k in rules -> { Case = c; Key = k; Synthesised = [] } ] }
+
+              let twoOptional =
+                  vocabulary
+                      [ kind "K" [ f "x" r Required ] ]
+                      []
+                      [ record "R" [] [ f "v" TInt Required; f "a" r Optional; f "b" r Optional ] ]
+
+              let sharedMembers =
+                  vocabulary
+                      [ kind "K" [ f "x" tree Required ] ]
+                      [ keyed
+                            [ case "A" [ f "ka" TStr Required; f "p" r Optional; f "q" r Optional ]
+                              case "B" [ f "kb" TInt Required; f "q" r Optional; f "p" r Optional ] ]
+                            [ "A", "ka"; "B", "kb" ] ]
+                      [ record "R" [] [ f "x" tree Optional; f "y" (TList r) Required ] ]
+
+              let drawn =
+                  [ "a union with two optional positions through records",
+                    vocabulary
+                        [ kind "K" [ f "x" u Required ] ]
+                        [ union
+                              "U"
+                              []
+                              [ case "Leaf" [ f "n" TInt Required ]
+                                case "Two" [ f "a" w Optional; f "b" w Optional ] ] ]
+                        [ record "W" [] [ f "u" u Required ] ]
+                    "a record with two optional self-references", twoOptional
+                    "a presence-keyed union whose cases share a member", sharedMembers
+                    "a tagged union other cases of which hold it in required members",
+                    vocabulary
+                        [ kind "K" [ f "x" tree Required ] ]
+                        [ union
+                              "Tree"
+                              []
+                              [ case "Leaf" [ f "n" TInt Required ]
+                                case "Pair" [ f "n" TInt Required; f "second" tree Required; f "first" tree Required ]
+                                case "Box" [ f "n" TInt Required; f "r" r Required ] ] ]
+                        [ record "R" [] [ f "y" tree Optional; f "x" (TList tree) Required ] ] ]
+
+              for name, idl in drawn do
+                  Expect.isOk (Declare.check idl) (name + ": admitted")
+
+                  for seed in 881..920 do
+                      match Sample.trySampleNodes idl [ "K" ] seed 1 with
+                      | Ok [ n ] -> Expect.isOk (Encode.encode idl n) (sprintf "%s, seed %d: encodes" name seed)
+                      | other -> failtestf "%s, seed %d: %A" name seed other
+
+                  match Sample.trySampleNodes idl [ "K" ] 881 40 with
+                  | Ok nodes ->
+                      Expect.equal nodes.Length 40 (name + ": the 40-draw call")
+
+                      for n in nodes do
+                          Expect.isOk (Encode.encode idl n) (name + ": each of the 40 encodes")
+                  | Error why -> failtestf "%s: the 40-draw call refused: %s" name why.Describe
+
+              // A draw that succeeded before the redraw existed draws the same value: the single draws
+              // that succeeded at 0.48 over the record with two optional self-references (8 of 40) and
+              // the presence-keyed union (30 of 40), each the bytes it encoded to then.
+              Expect.equal
+                  (digestOf twoOptional [ 882; 885; 891; 895; 897; 901; 904; 909 ])
+                  "60fe47749fbdc56fb506e6654d05378537e03a4921214a2f5a7ac1b225388597"
+                  "the draws that succeeded before, unchanged"
+
+              Expect.equal
+                  (digestOf
+                      sharedMembers
+                      [ 881
+                        882
+                        883
+                        885
+                        886
+                        887
+                        889
+                        891
+                        892
+                        893
+                        894
+                        895
+                        896
+                        897
+                        898
+                        899
+                        900
+                        901
+                        902
+                        904
+                        905
+                        907
+                        909
+                        910
+                        911
+                        912
+                        913
+                        918
+                        919
+                        920 ])
+                  "ffd2afcefb9d8ae6c18ef005747c3339a3b1cc8becb1df110095157cca1a4c5d"
+                  "the draws that succeeded before, unchanged"
+
+              // The strict redraw draws nothing for a type with no finite value.
+              let loop =
+                  vocabulary
+                      [ kind "L" [ f "l" (TRecord("Loop", [])) Required ] ]
+                      []
+                      [ record "Loop" [] [ f "next" (TRecord("Loop", [])) Required ] ]
+
+              match Sample.trySampleNodes loop [ "L" ] 3 4 with
+              | Error r ->
+                  Expect.equal
+                      r.Reason
+                      "every draw at the depth floor recurses 24 levels deeper: it has no finite value, or none within that depth"
+                      "a record that requires itself is still refused"
+              | Ok _ -> failtest "a record that requires itself drew")
+
+          // Sequenced: the counter is the process's, so no other test may build an analysis meanwhile.
+          testSequenced
+          <| testCase "one analysis per check, read again by every generator handed what it admitted" (fun _ ->
+              let tree =
+                  union
+                      "Tree"
+                      []
+                      [ case "Leaf" [ f "n" TInt Required ]
+                        case
+                            "Node"
+                            [ f "kids" (TList(TUnion("Tree", []))) Required
+                              f "b" (TRecord("GBox", [ TInt ])) Required ] ]
+
+              let generic () =
+                  vocabulary
+                      [ kind
+                            "K"
+                            [ f "x" (TRecord("GBox", [ TInt ])) Required
+                              f "t" (TUnion("Tree", [])) Required ] ]
+                      [ tree ]
+                      [ record
+                            "GBox"
+                            [ "T" ]
+                            [ f "v" (TVar "T") (OmitDefault(VInt 0)); f "w" (TList(TVar "T")) Required ] ]
+
+              let idl = generic ()
+              let before = analysesBuilt ()
+
+              let c =
+                  match Declare.check idl with
+                  | Ok c -> c
+                  | Error e -> failtestf "refused: %A" e
+
+              Expect.equal (analysesBuilt () - before) 1 "the check builds one"
+              Declare.check idl |> ignore
+              Expect.equal (analysesBuilt () - before) 1 "the same vocabulary checked again builds none"
+
+              let afterCheck = analysesBuilt ()
+              Gen.fsharpModule "P" c [ "K" ] |> ignore
+              Gen.typescriptModule c [ "K" ] |> ignore
+              Gen.jsonSchema c |> ignore
+              FStarTarget.vocabularyModule "P" c [ "K" ] |> ignore
+
+              Expect.equal
+                  (analysesBuilt () - afterCheck)
+                  1
+                  "the generators read the check's, and the schema builds the walk that reads every reference"
+
+              let afterGenerators = analysesBuilt ()
+
+              Gen.fsharpModuleDerived GenSupport.Empty [ Derivation.Fold "Tree" ] "P" c [ "K" ]
+              |> ignore
+
+              Gen.typescriptModuleDerived [ Derivation.Fold "Tree" ] c [ "K" ] |> ignore
+              Expect.equal (analysesBuilt () - afterGenerators) 1 "the fold's walk, once for both hosts"
+
+              let afterFolds = analysesBuilt ()
+              Declare.check (generic ()) |> ignore
+              Expect.equal (analysesBuilt () - afterFolds) 1 "a vocabulary built again is analysed again")
+
+          testCase "a judge's verdict at a combination is the conjunction of its verdicts at each argument" (fun _ ->
+              // The rule that an omit-at-default literal fits its member's type, judged by the encoder at
+              // every instantiation `P<a, b>` over a small set of arguments: the verdict at `(a, b)` holds
+              // exactly where `a` fits beside some argument and `b` beside some argument, so it reads
+              // each node of one argument apart from the other's (Phase 732's walk relies on it), and the
+              // check agrees with the encoder at each.
+              let arguments =
+                  [ TInt
+                    TStr
+                    TBool
+                    TList TInt
+                    TList TStr
+                    TMap TInt
+                    TTuple [ TInt; TStr ]
+                    TRecord("Box", [ TInt ]) ]
+
+              let members =
+                  [ "tuple<A, B>",
+                    TTuple [ TVar "A"; TVar "B" ],
+                    [ VList [ VInt 1; VStr "a" ]
+                      VList [ VList []; VInt 0 ]
+                      VList [ VStr "x"; VList [ VInt 2 ] ] ]
+                    "list<tuple<A, list<B>>>",
+                    TList(TTuple [ TVar "A"; TList(TVar "B") ]),
+                    [ VList [ VList [ VInt 1; VList [ VStr "a" ] ] ]
+                      VList [ VList [ VMap []; VList [] ] ]
+                      VList [] ]
+                    "map<tuple<B, A>>",
+                    TMap(TTuple [ TVar "B"; TVar "A" ]),
+                    [ VMap [ "k", VList [ VBool true; VInt 3 ] ]; VMap [] ] ]
+
+              for name, t, literals in members do
+                  for literal in literals do
+                      let fits (a: IdlType) (b: IdlType) =
+                          let at = TypeParams.substitute (Map.ofList [ "A", a; "B", b ]) t
+
+                          let probe = vocabulary [ kind "Probe" [ f "m" at Required ] ] [ optOf ] [ boxOf ]
+
+                          Result.isOk (Encode.encode probe (VNode("n", "Probe", [ "m", literal ])))
+
+                      let verdicts =
+                          Map.ofList
+                              [ for a in arguments do
+                                    for b in arguments -> (a, b), fits a b ]
+
+                      let held (a: IdlType) (b: IdlType) =
+                          vocabulary
+                              [ kind "K" [ f "g" (TRecord("P", [ a; b ])) Optional ] ]
+                              [ optOf ]
+                              [ boxOf; record "P" [ "A"; "B" ] [ f "m" t (OmitDefault literal) ] ]
+
+                      for a in arguments do
+                          for b in arguments do
+                              let some = arguments |> List.exists (fun b' -> verdicts[(a, b')])
+                              let any = arguments |> List.exists (fun a' -> verdicts[(a', b)])
+
+                              Expect.equal
+                                  verdicts[(a, b)]
+                                  (some && any)
+                                  (sprintf "%s = %A at <%A, %A>: the conjunction" name literal a b)
+
+                              Expect.equal
+                                  (Declare.errors (held a b) |> List.isEmpty)
+                                  verdicts[(a, b)]
+                                  (sprintf "%s = %A at <%A, %A>: the check judges as the encoder does" name literal a b)) ]

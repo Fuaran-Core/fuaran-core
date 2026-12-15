@@ -113,3 +113,80 @@ module internal IdlTypeShape =
         | TRecord(n, args) -> Reference(true, n, args)
         | TUnion(n, args) -> Reference(false, n, args)
         | THosted h -> Hosted h
+
+/// How deep a type expression may nest (Phase 750, DECISIONS.md D316): every entry that walks a type
+/// by recursion is safe on a 1 MB stack well past [[limit]], and every entry that takes a vocabulary
+/// refuses one past it by name before it walks. A LEVEL is one type in the expression: `int` is one
+/// level, `list<int>` two, `map<list<int>>` three. A reference to a named type, a record or a union,
+/// is one level whatever its declaration holds, and each argument it applies is a level below it, so
+/// `Box<list<int>>` is three. A hosted slot's declared wire form is a type it holds. No VALUE's depth
+/// is limited: a list of lists of values nests as deep as its type allows, and a recursive union's
+/// values as deep as they are written.
+[<RequireQualifiedAccess>]
+module TypeDepth =
+
+    /// The most levels a type expression may nest, a declared one or one an instantiation makes by
+    /// substituting its arguments (operator ruling, 2026-12-15). Only types generated from a program,
+    /// spelled out in full and never named, could reach it.
+    [<Literal>]
+    let limit = 64
+
+    /// The levels `t` nests, a type variable standing for as many as `bound` gives it: the depth of
+    /// the argument an instantiation binds it to, so the answer is the depth of `t` with that argument
+    /// substituted, measured without building it. Iterative, so a type of any depth is measured
+    /// without exhausting the stack.
+    let internal under (bound: string -> int) (t: IdlType) : int =
+        let mutable deepest = 0
+        let mutable work = [ t, 1 ]
+
+        while not work.IsEmpty do
+            let t, level = work.Head
+            work <- work.Tail
+
+            let reached =
+                match t with
+                | Parameter v -> level - 1 + bound v
+                | _ -> level
+
+            if reached > deepest then
+                deepest <- reached
+
+            match t with
+            | Data
+            | Parameter _
+            | Tree -> ()
+            | Element inner -> work <- (inner, level + 1) :: work
+            | Parts parts
+            | Reference(_, _, parts) ->
+                for part in parts do
+                    work <- (part, level + 1) :: work
+            | Hosted h ->
+                match h.Wire with
+                | Some w -> work <- (w, level + 1) :: work
+                | None -> ()
+
+        deepest
+
+    /// The levels the type expression `t` nests ([[TypeDepth]]): a type variable is one level.
+    let measure (t: IdlType) : int = under (fun _ -> 1) t
+
+    /// What every refusal of the bound says of the type past it, and its remedy.
+    let private beyond: string =
+        sprintf
+            "nests deeper than %d levels, the limit on a type expression's nesting, where a reference to a named type is one level whatever it names; declare an inner type as a record or a union of its own and name it here"
+            limit
+
+    /// The refusal of a type expression past [[limit]], declared at `at` (`kind 'K', field 'x'`) or, where
+    /// `instantiation` names one, reached there by substitution.
+    let internal refusal (at: string) (instantiation: string option) : string =
+        match instantiation with
+        | Some spelled -> sprintf "%s: at %s its type %s" at spelled beyond
+        | None -> sprintf "%s: its type %s" at beyond
+
+    /// The refusal of a literal declared at `at` that the encoder reads at a type past [[limit]]: `what`
+    /// names the literal (`the omit-at-default value`), and `instantiation`, where one does, the
+    /// instantiation it is read at.
+    let internal literalRefusal (at: string) (what: string) (instantiation: string option) : string =
+        match instantiation with
+        | Some spelled -> sprintf "%s: at the instantiation %s, %s is read at a type that %s" at spelled what beyond
+        | None -> sprintf "%s: %s is read at a type that %s" at what beyond
