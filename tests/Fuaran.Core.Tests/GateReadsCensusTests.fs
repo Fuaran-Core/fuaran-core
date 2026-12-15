@@ -363,4 +363,156 @@ let tests =
                       not (hits |> List.exists (fun h -> matches spec h && not (matchesAny reads h))))
 
               Expect.isEmpty idle (sprintf "notRead entries no census hit needs any more — delete them: %A" idle)
+          }
+
+          test
+              "SELECTOR — tools/select-tests.ps1 is recorded in gate-reads and selects the 3 always lists for un-read prose" {
+              Expect.contains record.Value.Reads "tools/select-tests.ps1" "selector script must be a gate input"
+
+              let tmp = Path.Combine(Path.GetTempPath(), "fc-sel-" + Guid.NewGuid().ToString("N"))
+              Directory.CreateDirectory(tmp) |> ignore
+
+              try
+                  let pathsFile = Path.Combine(tmp, "paths.txt")
+                  let outFile = Path.Combine(tmp, "manifest.json")
+
+                  File.WriteAllLines(
+                      pathsFile,
+                      [ "benchmarks/results/2026-11-20-ultra9-386h-phase-709.md"
+                        "docs/wire-performance.md" ]
+                  )
+
+                  let res =
+                      ChildProcess.argv
+                          "pwsh"
+                          [ "-NoProfile"
+                            "-File"
+                            "tools/select-tests.ps1"
+                            "--paths"
+                            pathsFile
+                            "--out"
+                            outFile ]
+                      |> ChildProcess.inDir repoRoot.Value
+                      |> ChildProcess.run
+
+                  match res with
+                  | Error why -> failtestf "pwsh selector did not launch: %s" why
+                  | Ok out ->
+                      Expect.equal out.Exit 0 (sprintf "selector failed: %s\n%s" out.Stdout out.Stderr)
+                      let raw = File.ReadAllBytes(outFile)
+
+                      let hasBom =
+                          raw.Length >= 3 && raw[0] = 0xEFuy && raw[1] = 0xBBuy && raw[2] = 0xBFuy
+
+                      Expect.isFalse hasBom "manifest JSON must be BOM-free UTF-8"
+
+                      use doc = JsonDocument.Parse(File.ReadAllText(outFile))
+                      let root = doc.RootElement
+                      Expect.equal (root.GetProperty("base").GetString()) "paths" "base is paths"
+                      Expect.equal (root.GetProperty("head").GetString()) "paths" "head is paths"
+
+                      let hasForced, _ = root.TryGetProperty("forced")
+                      Expect.isFalse hasForced "un-read prose/benchmark diff must not force full lane"
+
+                      let units =
+                          [ for u in root.GetProperty("units").EnumerateArray() ->
+                                u.GetProperty("unit").GetString(), u.GetProperty("source").GetString() ]
+
+                      Expect.equal
+                          units
+                          [ "Publication boundary", "always"
+                            "Working copy — line endings", "always"
+                            "gate-reads — the record of what this repository's gate reads", "always" ]
+                          "exact 3 sweep/census lists selected"
+
+                      Expect.isGreaterThan
+                          (root.GetProperty("skipped").GetArrayLength())
+                          100
+                          "non-selected lists recorded in skipped"
+
+                      Expect.isGreaterThan
+                          (root.GetProperty("forcingChecked").GetArrayLength())
+                          5
+                          "forcingChecked non-empty"
+
+                      Expect.isNonEmpty (root.GetProperty("command").GetString()) "command recorded"
+              finally
+                  if Directory.Exists(tmp) then
+                      Directory.Delete(tmp, true)
+          }
+
+          test "SELECTOR — checked doc paths derive Decisions / Release ledger while code paths force full" {
+              let tmp = Path.Combine(Path.GetTempPath(), "fc-sel-" + Guid.NewGuid().ToString("N"))
+              Directory.CreateDirectory(tmp) |> ignore
+
+              try
+                  let docsPaths = Path.Combine(tmp, "docs.txt")
+                  let docsOut = Path.Combine(tmp, "docs-manifest.json")
+                  let declFile = Path.Combine(tmp, "declared.txt")
+
+                  File.WriteAllLines(
+                      docsPaths,
+                      [ "DECISIONS.md"; "STABILITY.md"; "docs/releases/0.48.0/breaking/phase-879.md" ]
+                  )
+
+                  File.WriteAllLines(declFile, [ "Unit" ])
+
+                  let runSel args =
+                      ChildProcess.argv "pwsh" ([ "-NoProfile"; "-File"; "tools/select-tests.ps1" ] @ args)
+                      |> ChildProcess.inDir repoRoot.Value
+                      |> ChildProcess.run
+
+                  match runSel [ "--paths"; docsPaths; "--declared"; declFile; "--out"; docsOut ] with
+                  | Error why -> failtest why
+                  | Ok out ->
+                      Expect.equal out.Exit 0 (sprintf "docs selector failed: %s" out.Stderr)
+                      use doc = JsonDocument.Parse(File.ReadAllText(docsOut))
+                      let root = doc.RootElement
+                      let hasForced, _ = root.TryGetProperty("forced")
+                      Expect.isFalse hasForced "DECISIONS + STABILITY + release entry stays selected, not forced"
+
+                      let units =
+                          [ for u in root.GetProperty("units").EnumerateArray() ->
+                                u.GetProperty("unit").GetString(), u.GetProperty("source").GetString() ]
+
+                      Expect.contains units ("Unit", "declared") "declared unit preserved verbatim"
+                      Expect.contains units ("Decisions", "derived") "DECISIONS.md derives Decisions"
+
+                      Expect.contains
+                          units
+                          ("Release ledger", "derived")
+                          "STABILITY.md + release note derives Release ledger"
+
+                      Expect.contains
+                          units
+                          ("Package roster", "derived")
+                          "STABILITY.md + release note derives Package roster"
+
+                  let codePaths = Path.Combine(tmp, "code.txt")
+                  let codeOut = Path.Combine(tmp, "code-manifest.json")
+                  File.WriteAllLines(codePaths, [ "src/Fuaran.Core.Tree/Tree.fs" ])
+
+                  match runSel [ "--paths"; codePaths; "--out"; codeOut ] with
+                  | Error why -> failtest why
+                  | Ok out ->
+                      Expect.equal out.Exit 0 (sprintf "code selector failed: %s" out.Stderr)
+                      use doc = JsonDocument.Parse(File.ReadAllText(codeOut))
+                      let root = doc.RootElement
+                      Expect.equal (root.GetProperty("units").GetArrayLength()) 0 "forced selection emits empty units"
+
+                      Expect.equal
+                          (root.GetProperty("skipped").GetArrayLength())
+                          0
+                          "forced selection emits empty skipped"
+
+                      let forced = root.GetProperty("forced")
+                      Expect.equal (forced.GetProperty("rule").GetString()) "src/**" "forced rule matches src/**"
+
+                      Expect.equal
+                          (forced.GetProperty("path").GetString())
+                          "src/Fuaran.Core.Tree/Tree.fs"
+                          "forced path reported"
+              finally
+                  if Directory.Exists(tmp) then
+                      Directory.Delete(tmp, true)
           } ]
