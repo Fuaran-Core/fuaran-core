@@ -53,7 +53,7 @@ is read from this repository's own `conformance/`:
 | `decimal` | `laws/decimal-laws.json` | AUTHORED documents — inputs chosen to reach every behaviour DECISIONS.md D72 pins, each answer computed by the kit; no seed |
 | `fieldLaws` | `laws/field-laws.json` | AUTHORED documents — the schema field's canonical bytes, decode and refusals (Phase 427); no seed |
 | `propagationLaws` | `laws/propagation-laws.json` | a DRAWN family — the cases `propagationEvalLaws` draws from its seed, by the families' own generator, each answer computed by calling `Fuaran.Core.Propagation` (Phase 538) |
-| `int64` | `laws/int64-laws.json` | AUTHORED documents — the int64 text's reader, the codec over an int64 column and the column an int64 widens into, and the aggregates (Phase 893, DECISIONS.md D311); no seed; in this repository's corpus only |
+| `int64` | `laws/int64-laws.json` | AUTHORED documents — the int64 text's reader, the codec over an int64 column and the column an int64 widens into, and the aggregates (Phase 893, DECISIONS.md D313); no seed; in this repository's corpus only |
 | `capabilityGateLaws` | `laws/capability-gate-laws.json` | AUTHORED documents over a DECLARED gate table — a grant's identity, the named decisions and the dispatch outcomes (Phase 650); no seed; in this repository's corpus only (below) |
 
 #### The `capabilityGateLaws` family: what a port must reproduce
