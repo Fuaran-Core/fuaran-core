@@ -7,4 +7,6 @@
   already gave for `null`. The four characters decide: `null`, and text that begins with them (`nullx`,
   `nullable`), is refused as before, with the same two sentences. `JsonErrorKind.ExpectedToken`'s documentation names
   the `null` literal. The parser model (`proofs/JsonParse.fst`) moves with the reader and its extraction is
-  regenerated. **Migration:** a consumer that pins the old refusal for malformed text moves its pin.
+  regenerated, and the null-tolerance law "a truncated near-miss of the token is not absorbed" expects `ExpectedToken`
+  under both policies: a host that runs the null-tolerance family needs the reader of the same version. An adopter of
+  the proofs kit sees a changed `JsonParse` model at its next adoption. **Migration:** a consumer that pins the old refusal for malformed text moves its pin.
