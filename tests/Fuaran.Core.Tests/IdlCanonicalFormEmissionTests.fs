@@ -12,7 +12,9 @@ module Fuaran.Core.Tests.IdlCanonicalFormEmissionTests
 //  that change (`2efa084a`, measured on a build of that commit). Phase 745 (D305)
 //  moved what every vocabulary reaching a presence-keyed union's synthesised
 //  member emits, so the four layout fixtures holding one are pinned at that
-//  phase's emission; the flat twins hold none and keep their pins.
+//  phase's emission; the flat twins hold none and keep their pins. The mini
+//  fixture was re-pinned at the 0.49.0 corpus pin, where it gained the node's
+//  `style` member, on builds of the same two commits.
 // ============================================================================
 
 open Expecto
@@ -29,9 +31,9 @@ let private sha256 (s: string) : string =
 /// collecting decoders, and the module with the vocabulary constants.
 let private before: (string * (string * string * string)) list =
     [ "mini",
-      ("0b472f745c340ceb7e256fa9d124ecb48bdf259ec5be8c5f6a3bb8bd5dc8dde3",
-       "1a57055b7c01bec2b14bd175290ab71f86093e219cd2dca76cbf16953718efa7",
-       "b62beecd2c0a158fa3a10cb4931b03f393ec3d51315bf851ba3ad7a29f3d99da")
+      ("0a459c666a3f244a81dd6546d1e1597e77bafb4695d3c5a412c080014a0118d7",
+       "34beb1254827088a5409692e594ce101b0be73b1ae14001d0875095d54c5e377",
+       "bf146ce1d604336ad28a4812ff9a8466fd77680d2912078d10f1bb0e50ee500f")
       "document",
       ("236a673348048c700c444a998582d01f6c1362ee8c3946b3445558f279df5fe2",
        "1c5f6764e346dee36ad1b9499055d1e3da38de3ef2f0e388cd454a4656328c29",
@@ -118,8 +120,8 @@ let private before: (string * (string * string * string)) list =
 /// the refusal's description.
 let private fstarBefore: (string * (string * string)) list =
     [ "mini",
-      ("563b1a65ac1596e948a960d6e3bd5a741cfaac862eef7b8e5f642273d25c8cff",
-       "19caf4cd7b6618b9cf3b401d9215d7d5a7728ca11774fca391e2cef08f89cffe")
+      ("3db14e1138a8ad98f605d486b28236ba6c0d514365db4070cd93ce59c099a752",
+       "585dc12c0dde0e4aeb6bc9ec4f92972e12659f9c66a617a038c2ae72c9f51ee5")
       "document",
       ("7814ae8190e4d7e2fe9a7e2da8cb9ddabf1b888e4e4f9a5acbea9e61e2517cf0",
        "afa513d1b0b5429a3972e4bf28c386914d2ef08f55464f1094684de9eba0bf66")
