@@ -63,6 +63,25 @@ list in index order. A needs the vocabulary beside the document. C keeps A alive
   first or together.
 - **The projections.** `Derivation.Projections` reads a named field and visits nothing in order; it does not move.
 
+## The rule as built (DECISIONS.md D314, Phase 881)
+
+The fold visits every value where its bytes start in the canonical document. The values one value holds are
+visited by the ordinal order of the keys they are written under where the vocabulary sorts its keys
+(`KeyOrder.Sorted`), and in the order the encoder writes them where it declares its key order (`Declared`): a
+holder's members as declared, an inline record's members at its field as declared, and a presence-keyed case's
+members in its union's roster order. A list is visited in index order and a map by its keys.
+
+Preorder means that a value is visited before the values it holds, not that what it holds is visited together
+(operator ruling, 2026-12-15). A presence-keyed union laid on a record has no object of its own: its members are keys
+of the record. Where the record writes another member's key between such a value's keys, what that member holds is
+visited between the value's members. With `R { x: Tree?; y: R list }` and `Tree` presence-keyed (`A { ka; z: R }`,
+`B { kb }`) laid on `R` at `x`, the document `"ka":"1","z":{"ka":"2","y":[{"kb":3,"y":[]}],"z":{"kb":5,"y":[]}}` is
+visited A1, A2, B3, B5: `R`'s `y` sorts between `A2`'s `ka` and `z`.
+
+A presence-keyed value is entered at the first key its case writes in that document. An optional member, or one
+omitted at its default, counts only when it is written, tested by the encoder's own default test. An inline record's
+members are walked by its holder, among the holder's keys.
+
 ## What the ruling implies
 
 Two builds, each a phase of its own: the generator's fold in document order, here; and the adoption in
