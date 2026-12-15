@@ -2168,13 +2168,16 @@ in (match (w) with
 | (CLf)::uu___ -> begin
      PErr (ExpectedToken, (msg_expect_lit "false"), w)
      end
-| (CLn)::uu___ -> begin
+| (CLn)::(CLu)::(CLl)::(CLl)::uu___ -> begin
      PErr (NullNotRepresentable,  
 if tol then begin
      msg_null_tolerant
      end else begin
      msg_null_strict
      end, w)
+     end
+| (CLn)::uu___ -> begin
+     PErr (ExpectedToken, (msg_expect_lit "null"), w)
      end
 | (c)::uu___ -> begin
       

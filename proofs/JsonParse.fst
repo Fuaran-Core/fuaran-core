@@ -804,9 +804,12 @@ let rec parse_value
   | CLf :: CLa :: CLl :: CLs :: CLe :: t -> POk (JBool false) t
   | CLf :: _ -> PErr ExpectedToken (msg_expect_lit "false") w
   (* F#: the `'n'` arm. Under the tolerant policy a MEMBER null never reaches here — the member
-     loop absorbs it — so a null arriving here has no absence to erase it to, and says so. *)
-  | CLn :: _ ->
+     loop absorbs it — so a null arriving here has no absence to erase it to, and says so. The four
+     characters decide, as for `true` and `false`: any other text beginning with `n` is the
+     literal's own refusal at its first character (Phase 733). *)
+  | CLn :: CLu :: CLl :: CLl :: _ ->
     PErr NullNotRepresentable (if tol then msg_null_tolerant else msg_null_strict) w
+  | CLn :: _ -> PErr ExpectedToken (msg_expect_lit "null") w
   | c :: _ ->
     if c = CMinus || is_digit c then
       (match parse_number float_read w with

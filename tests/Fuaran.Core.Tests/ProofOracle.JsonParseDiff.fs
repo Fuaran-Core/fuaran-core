@@ -224,9 +224,9 @@ let corpusTexts (family: string) : (string * string) list =
     | SiblingCorpus.Absent why -> failtest why
 
 /// The near misses, hand-written so every classified failure is REACHED rather than hoped for —
-/// the host's counterpart to the model's own reachability theorem. The two `null` near misses
-/// are the ones Phase 135's ladder names as the reason its policy entry is an assumption:
-/// `nul` falls through to the strict arm, `nullish` is caught by the following expectation.
+/// the host's counterpart to the model's own reachability theorem. The `null` near misses: `nul`
+/// is the literal's own refusal at its first character under both policies (Phase 733), and text
+/// that starts with the four characters (`nullx`, `nullish`) is the literal at that position.
 let nearMisses: (string * string) list =
     [ "empty", ""
       "whitespace only", "   \t\r\n"
@@ -235,6 +235,12 @@ let nearMisses: (string * string) list =
       "truncated true", "tru"
       "truncated false", "fals"
       "bare null", "null"
+      "not a document", "not a document"
+      "truncated null", "nul"
+      "misspelt null", "nulx"
+      "bare n", "n"
+      "array nul", "[nul]"
+      "null then more", "nullx"
       "member null", "{\"a\":null}"
       "member nul", "{\"a\":nul}"
       "member nullish", "{\"a\":nullish}"
