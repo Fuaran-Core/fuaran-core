@@ -274,64 +274,72 @@ module internal Decl =
         let unions = System.Collections.Generic.HashSet<string>()
         let records = System.Collections.Generic.HashSet<string>()
 
-        let rec visit (t: IdlType) =
-            match t with
-            | TEnum n -> enums.Add n |> ignore
-            | TUnion(n, args) ->
-                args |> List.iter visit
+        // A worklist, not a recursion (Phase 750): a chain of records as long as a vocabulary declares is
+        // walked without exhausting the stack. The sets are read in declaration order, so the order the
+        // walk visits them in is not observable.
+        let work = System.Collections.Generic.Stack<IdlType>()
 
-                if unions.Add n then
-                    match CodegenLookup.tryUnion idl n with
-                    | Some u ->
-                        for c in u.Cases do
-                            for f in c.Fields do
-                                visit f.Type
-                    | None -> ()
-            | TRecord(n, args) ->
-                // Phase 732 — a declaration named only as a record's argument is reached.
-                args |> List.iter visit
-
-                if records.Add n then
-                    match CodegenLookup.tryRecord idl n with
-                    | Some r ->
-                        for f in r.Fields do
-                            visit f.Type
-                    | None -> ()
-            | TList inner -> visit inner
-            | TMap vt -> visit vt
-            // fuaran#691 — a declared type NAMED IN A SIGNATURE is reachable. `TFn.FSharp` is free
-            // text the walker cannot parse, so this searches it for the names the IDL already
-            // declares: self-limiting (it can only mark something the IDL defines), and without it
-            // a type reached ONLY through a signature (`Motion`) is never emitted.
-            | TFn sg -> visitNamed sg.FSharp
-            // A hosted slot's type and codec expressions may reference declared types AND
-            // generated codecs (`encRangePair`) — a type reached only that way is still emitted.
-            | THosted h ->
-                // Phase 252 — a declared wire form is a reachability root like any field type.
-                h.Wire |> Option.iter visit
-                visitNamed (h.FSharp + " " + h.Encode + " " + h.Decode)
-            | _ -> ()
-
-        and visitNamed (text: string) =
+        // fuaran#691 — a declared type NAMED IN A SIGNATURE is reachable. `TFn.FSharp` is free
+        // text the walker cannot parse, so this searches it for the names the IDL already
+        // declares: self-limiting (it can only mark something the IDL defines), and without it
+        // a type reached ONLY through a signature (`Motion`) is never emitted.
+        let visitNamed (text: string) =
             for e in idl.Enums do
                 if text.Contains e.Name then
                     enums.Add e.Name |> ignore
 
             for r in idl.Records do
                 if text.Contains r.Name then
-                    visit (TRecord(r.Name, []))
+                    work.Push(TRecord(r.Name, []))
 
             for u in idl.Unions do
                 if text.Contains u.Name then
-                    visit (TUnion(u.Name, []))
+                    work.Push(TUnion(u.Name, []))
+
+        let visit (t: IdlType) =
+            match t with
+            | TEnum n -> enums.Add n |> ignore
+            | TUnion(n, args) ->
+                args |> List.iter work.Push
+
+                if unions.Add n then
+                    match CodegenLookup.tryUnion idl n with
+                    | Some u ->
+                        for c in u.Cases do
+                            for f in c.Fields do
+                                work.Push f.Type
+                    | None -> ()
+            | TRecord(n, args) ->
+                // Phase 732 — a declaration named only as a record's argument is reached.
+                args |> List.iter work.Push
+
+                if records.Add n then
+                    match CodegenLookup.tryRecord idl n with
+                    | Some r ->
+                        for f in r.Fields do
+                            work.Push f.Type
+                    | None -> ()
+            | TList inner -> work.Push inner
+            | TMap vt -> work.Push vt
+            | TFn sg -> visitNamed sg.FSharp
+            // A hosted slot's type and codec expressions may reference declared types AND
+            // generated codecs (`encRangePair`) — a type reached only that way is still emitted.
+            | THosted h ->
+                // Phase 252 — a declared wire form is a reachability root like any field type.
+                h.Wire |> Option.iter work.Push
+                visitNamed (h.FSharp + " " + h.Encode + " " + h.Decode)
+            | _ -> ()
 
         for k in kinds do
             for f in k.Fields do
-                visit f.Type
+                work.Push f.Type
         // fuaran#690 — the node envelope is a reachability ROOT too: its records are reachable
         // from no kind, so walking only the kinds emits a `Node` whose field types are undeclared.
         for f in idl.NodeFields do
-            visit f.Type
+            work.Push f.Type
+
+        while work.Count > 0 do
+            visit (work.Pop())
 
         idl.Enums |> List.filter (fun e -> enums.Contains e.Name),
         idl.Unions |> List.filter (fun u -> unions.Contains u.Name),
@@ -703,15 +711,44 @@ module internal Decl =
     let wireInstantiations (idl: Idl) (roots: IdlType list) : Result<IdlType list, string> =
         Instantiations.reached Instantiations.wire idl roots
 
+    /// One step of the wire reach's walk (Phase 750), as the recursion it replaces took them: a type to
+    /// visit, a type to place once what it holds is placed, a declaration's fields at a binding, and the
+    /// point where what the node envelope reaches ends.
+    [<RequireQualifiedAccess>]
+    type private ReachStep =
+        | Visit of IdlType
+        | Place of IdlType
+        | Fields of Map<string, IdlType> * IdlField list
+        | Envelope
+
     let private wireReach (idl: Idl) (kinds: IdlKind list) : WireReach =
         let order = ResizeArray<IdlType>()
         let seen = System.Collections.Generic.HashSet<string>()
         let enums = ResizeArray<string>()
         let mutable envelopeReach = 0
 
-        let rec visit (t: IdlType) =
+        // A worklist of the recursion's own steps, in its order (Phase 750), so a chain of records as long
+        // as a vocabulary declares is walked without exhausting the stack and places what it reaches in
+        // the order the recursion placed it.
+        let work = System.Collections.Generic.Stack<ReachStep>()
+
+        let next (steps: ReachStep list) =
+            for step in List.rev steps do
+                work.Push step
+
+        // One instance of a declaration: placed when first met, before what its fields reach at its
+        // own arguments. A reference no binding can be made for reaches nothing.
+        let instance (t: IdlType) (members: unit -> (Map<string, IdlType> * IdlField list list) option) =
+            if seen.Add(wireKey t) then
+                order.Add t
+
+                match members () with
+                | Some(subst, fieldLists) -> next (fieldLists |> List.map (fun fs -> ReachStep.Fields(subst, fs)))
+                | None -> ()
+
+        let visit (t: IdlType) =
             match t with
-            | THosted h -> h.Wire |> Option.iter visit
+            | THosted h -> h.Wire |> Option.iter (ReachStep.Visit >> work.Push)
             | TEnum n ->
                 if not (enums.Contains n) then
                     enums.Add n
@@ -719,19 +756,15 @@ module internal Decl =
             | TMap inner
             | TSet inner ->
                 if seen.Add(wireKey t) then
-                    visit inner
-                    order.Add t
+                    next [ ReachStep.Visit inner; ReachStep.Place t ]
             // Phase 639 — a tuple and a keyed map after what they hold; a text-borne scalar once, so
             // the F* model declares its canonical-spelling predicate where a member first reaches it.
             | TTuple args ->
                 if seen.Add(wireKey t) then
-                    args |> List.iter visit
-                    order.Add t
+                    next ((args |> List.map ReachStep.Visit) @ [ ReachStep.Place t ])
             | TKeyedMap(k, v) ->
                 if seen.Add(wireKey t) then
-                    visit k
-                    visit v
-                    order.Add t
+                    next [ ReachStep.Visit k; ReachStep.Visit v; ReachStep.Place t ]
             | TInt64
             | TDecimal
             | TBytes
@@ -744,11 +777,11 @@ module internal Decl =
                     // Placed BEFORE its members are walked, so a kind that holds a node does not
                     // re-enter; the kinds come after everything the envelope reaches.
                     order.Add TNode
-                    visitFields Map.empty idl.NodeFields
-                    envelopeReach <- order.Count
 
-                    for k in kinds do
-                        visitFields Map.empty k.Fields
+                    next (
+                        [ ReachStep.Fields(Map.empty, idl.NodeFields); ReachStep.Envelope ]
+                        @ (kinds |> List.map (fun k -> ReachStep.Fields(Map.empty, k.Fields)))
+                    )
             | TRecord(n, args) ->
                 instance t (fun () ->
                     CodegenLookup.tryRecord idl n
@@ -762,19 +795,16 @@ module internal Decl =
                         |> Option.map (fun subst -> subst, u.Cases |> List.map _.Fields)))
             | _ -> ()
 
-        // One instance of a declaration: placed when first met, before what its fields reach at its
-        // own arguments. A reference no binding can be made for reaches nothing.
-        and instance (t: IdlType) (members: unit -> (Map<string, IdlType> * IdlField list list) option) =
-            if seen.Add(wireKey t) then
-                order.Add t
+        let walkFrom (t: IdlType) =
+            work.Push(ReachStep.Visit t)
 
-                match members () with
-                | Some(subst, fieldLists) -> fieldLists |> List.iter (visitFields subst)
-                | None -> ()
-
-        and visitFields (subst: Map<string, IdlType>) (fields: IdlField list) =
-            for f in onWire fields do
-                visit (TypeParams.substitute subst f.Type)
+            while work.Count > 0 do
+                match work.Pop() with
+                | ReachStep.Visit t -> visit t
+                | ReachStep.Place t -> order.Add t
+                | ReachStep.Fields(subst, fields) ->
+                    next [ for f in onWire fields -> ReachStep.Visit(TypeParams.substitute subst f.Type) ]
+                | ReachStep.Envelope -> envelopeReach <- order.Count
 
         // The walk ends only where the instantiations are finitely many, so that is asked first,
         // of the declarations; a depth reached says nothing of it either way. And it prints each
@@ -791,7 +821,7 @@ module internal Decl =
               Enums = []
               Unread = Some why }
         | Ok _ ->
-            visit TNode
+            walkFrom TNode
             let all = List.ofSeq order
 
             { FromEnvelope = List.truncate envelopeReach all
