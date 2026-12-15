@@ -3626,3 +3626,536 @@ let kindTableTests =
                       (Map.ofList [ "t", KindTable.OptionalField [ "Leaf", None ] ])
                       "a row with no value names no field"
               | Error e -> failtestf "an optional-field row without a value reads: %s" e) ]
+
+// ---------------------------------------------------------------------------
+// Phase 881 (DECISIONS.md D312) — a generated fold visits every value where its bytes start in the
+// canonical document, on both hosts: a value before the values it holds, a holder's members in the
+// order the writer writes their keys, a presence-keyed value at the first key its case writes. Each
+// host is run over named documents and over a drawn sample whose every value is labelled with the
+// order its bytes start in: the F# module under `dotnet fsi`, the TypeScript module under node.
+// ---------------------------------------------------------------------------
+
+module internal DocumentOrder =
+
+    let f name t opt : IdlField =
+        { Name = name
+          Type = t
+          Opt = opt
+          Aliases = []
+          Keyed = false
+          Presence = None
+          Annotations = Annotations.Empty }
+
+    let kind tag fields : IdlKind =
+        { Tag = tag
+          Category = "test"
+          Fields = fields
+          Annotations = Annotations.Empty }
+
+    let case tag fields : IdlUnionCase =
+        { Hosted = None
+          Tag = tag
+          Fields = fields
+          Annotations = Annotations.Empty }
+
+    /// A presence-keyed union, each case keyed by its first member, `synth` naming what a case writes beside its own.
+    let keyed name (cases: IdlUnionCase list) (synth: (string * (string * IdlValue) list) list) : IdlUnion =
+        { Name = name
+          Params = []
+          Cases = cases
+          Annotations = Annotations.Empty
+          TagRule = UnionTagRule.CaseName
+          Discrimination =
+            UnionDiscrimination.ByPresence
+                [ for c in cases ->
+                      { Case = c.Tag
+                        Key = c.Fields.Head.Name
+                        Synthesised =
+                          synth
+                          |> List.tryFind (fst >> (=) c.Tag)
+                          |> Option.map snd
+                          |> Option.defaultValue [] } ] }
+
+    let record name fields : IdlRecord =
+        { Name = name
+          Params = []
+          Fields = fields
+          Annotations = Annotations.Empty
+          Inline = false }
+
+    let vocab kinds unions records : Idl =
+        { Kinds = kinds
+          Unions = unions
+          Enums = []
+          Records = records
+          Defaults = []
+          NodeFields = []
+          Ops = []
+          Wire = WireShape.Default
+          Harden = HardenPolicy.Undeclared
+          Contracts = [] }
+
+    let declared (i: Idl) =
+        { i with
+            Wire =
+                { i.Wire with
+                    KeyOrder = KeyOrder.Declared } }
+
+    let tree = TUnion("Tree", [])
+    let r = TRecord("R", [])
+    let holder = record "R" [ f "x" tree Optional; f "y" (TList r) Required ]
+    let ab = case "A" [ f "ka" TStr Required; f "z" r Required ]
+
+    /// The probe shape: `R { x: Tree? (A { ka; z: R } | B { kb }); y: R list }`, a kind holding `Tree`.
+    let probe =
+        vocab
+            [ kind "K" [ f "x" tree Required ] ]
+            [ keyed "Tree" [ ab; case "B" [ f "kb" TInt Required ] ] [] ]
+            [ holder ]
+
+    /// `R` also holds the presence-keyed `V`, which holds no `Tree`, beside `x` and `y`.
+    let twoInline =
+        vocab
+            [ kind "K" [ f "x" tree Required ] ]
+            [ keyed "Tree" [ ab; case "B" [ f "kb" TInt Required ] ] []
+              keyed "V" [ case "P" [ f "p" TInt Required ]; case "Q" [ f "q" TStr Required ] ] [] ]
+            [ record
+                  "R"
+                  [ f "x" tree Optional
+                    f "w" (TUnion("V", [])) Optional
+                    f "y" (TList r) Required ] ]
+
+    /// `Chain` through the record `LinkBox { label; next: Chain? }`, as the layout vocabulary holds it.
+    let chain =
+        let box = TRecord("LinkBox", [])
+        let ch = TUnion("Chain", [])
+
+        vocab
+            [ kind "K" [ f "x" ch Required ] ]
+            [ keyed
+                  "Chain"
+                  [ case "Link" [ f "link" box Required ]
+                    case "Stop" [ f "stop" TStr Required ] ]
+                  [] ]
+            [ record "LinkBox" [ f "label" TStr Required; f "next" ch Optional ] ]
+
+    /// The members a case writes before its key: `A` synthesises `ab`; `B` writes `aa` only away from its
+    /// default and `ab` only when present, both sorting before `R`'s `b`, which sorts before `kb`.
+    let early =
+        vocab
+            [ kind "K" [ f "x" tree Required ] ]
+            [ keyed
+                  "Tree"
+                  [ ab
+                    case
+                        "B"
+                        [ f "kb" TInt Required
+                          f "aa" TInt (OmitDefault(VInt 0))
+                          f "ab" TStr Optional
+                          f "zb" r Optional ] ]
+                  [ "A", [ "ab", VStr "s" ] ] ]
+            [ record "R" [ f "x" tree Optional; f "b" (TList r) Required ] ]
+
+    /// The shape an entry ignoring the default test misorders: `B { kb; aa omitted at 0 }` on `R` beside `b`.
+    let omitted =
+        vocab
+            [ kind "K" [ f "r" r Required ] ]
+            [ keyed "Tree" [ ab; case "B" [ f "kb" TInt Required; f "aa" TInt (OmitDefault(VInt 0)) ] ] [] ]
+            [ record "R" [ f "x" tree Optional; f "b" (TList r) Required ] ]
+
+    /// Under `Declared`, `B` declares `q` before `p` and writes them in its roster's order, `p` first.
+    let roster =
+        declared (
+            vocab
+                [ kind "K" [ f "x" tree Required ] ]
+                [ keyed
+                      "Tree"
+                      [ case "A" [ f "ka" TStr Required; f "p" r Optional; f "q" r Optional ]
+                        case "B" [ f "kb" TInt Required; f "q" r Optional; f "p" r Optional ] ]
+                      [] ]
+                [ holder ]
+        )
+
+    /// A vocabulary with how each host labels a value of its union and reaches the value folded.
+    type Shape =
+        { Name: string
+          Idl: Idl
+          Union: string
+          FsLabel: string
+          TsLabel: string
+          FsRoot: string
+          TsRoot: string }
+
+    let private treeShape name idl =
+        { Name = name
+          Idl = idl
+          Union = "Tree"
+          FsLabel = "match x with Tree.A(ka = a) -> \"A\" + a | Tree.B(kb = b) -> \"B\" + string b"
+          TsLabel = "(t.ka !== undefined ? 'A' + t.ka : 'B' + t.kb)"
+          FsRoot = "s.X"
+          TsRoot = "r.value.kind" }
+
+    let shapes =
+        [ treeShape "probe" probe
+          treeShape "twoInline" twoInline
+          { treeShape "chain" chain with
+              Union = "Chain"
+              FsLabel = "match x with Chain.Link(link = b) -> \"Link\" + b.Label | Chain.Stop(stop = s) -> \"Stop\" + s"
+              TsLabel = "(t.link !== undefined ? 'Link' + t.link.label : 'Stop' + t.stop)" }
+          treeShape "early" early
+          treeShape "probeDeclared" (declared probe)
+          treeShape "earlyDeclared" (declared early)
+          treeShape "roster" roster
+          { treeShape "omitted" omitted with
+              FsRoot = "s.R.X.Value"
+              TsRoot = "r.value.kind.r" } ]
+
+    let shape name =
+        shapes |> List.find (fun s -> s.Name = name)
+
+    /// A tagged union whose case declares its members out of key order, and a record that does.
+    let tagged =
+        let t = TUnion("Tree", [])
+
+        let cases =
+            [ case "Leaf" [ f "n" TInt Required ]
+              case "Pair" [ f "n" TInt Required; f "second" t Optional; f "first" t Optional ]
+              case "Box" [ f "n" TInt Required; f "r" r Optional ] ]
+
+        vocab
+            [ kind "K" [ f "x" t Required ] ]
+            [ { keyed "Tree" cases [] with
+                  Discrimination = UnionDiscrimination.Tagged } ]
+            [ record "R" [ f "y" t Optional; f "x" (TList t) Required ] ]
+
+    let tShape =
+        { treeShape "tagged" tagged with
+            FsLabel =
+                "match x with Tree.Leaf(n = n) -> \"Leaf\" + string n | Tree.Pair(n = n) -> \"Pair\" + string n | Tree.Box(n = n) -> \"Box\" + string n"
+            TsLabel = "(t.$type + t.n)"
+            TsRoot = "r.value.kind.x" }
+
+    let all = tShape :: shapes
+
+    /// The documents `count` draws at `seed` give, each value of the union labelled by its case and the
+    /// order its bytes start in, with the visit that order is; and how many lay a presence-keyed union
+    /// beside another member holding a value of it.
+    let draw (s: Shape) (seed: int) (count: int) : (string * string) list * int =
+        let idl = s.Idl
+        let u = idl.Unions |> List.find (fun u -> u.Name = s.Union)
+
+        let rules =
+            match u.Discrimination with
+            | UnionDiscrimination.ByPresence ks -> ks
+            | UnionDiscrimination.Tagged -> []
+
+        let caseOf (k: KeyedCase) =
+            u.Cases |> List.find (fun c -> c.Tag = k.Case)
+
+        let fieldsOf n =
+            (idl.Records |> List.find (fun r -> r.Name = n)).Fields
+
+        let laid (f: IdlField) =
+            not rules.IsEmpty && f.Type = TUnion(u.Name, [])
+
+        let inOrder (ms: (string * JVal) list) =
+            match idl.Wire.KeyOrder with
+            | KeyOrder.Sorted -> ms |> List.sortWith (fun (a, _) (b, _) -> System.String.CompareOrdinal(a, b))
+            | KeyOrder.Declared -> ms
+
+        let relabel (n: int) (j: JVal) =
+            match j with
+            | JStr _ -> JStr(string n)
+            | JInt _ -> JInt n
+            | JObj ms -> JObj(ms |> List.map (fun (k, v) -> if k = "label" then k, JStr(string n) else k, v))
+            | other -> failtestf "no label at %A" other
+
+        let mutable beside = 0
+
+        let one (v: IdlValue) =
+            let labels = ResizeArray<string>()
+            let mutable besideHere = false
+
+            let next (tag: string) =
+                labels.Add(tag + string labels.Count)
+                labels.Count - 1
+
+            let rec walkT (t: IdlType) (j: JVal) =
+                match t, j with
+                | TRecord(n, _), JObj ms -> JObj(walkHolder (fieldsOf n) ms)
+                | TList i, JArr xs -> JArr(xs |> List.map (walkT i))
+                | TUnion(n, _), JObj ms when n = u.Name && rules.IsEmpty ->
+                    let c = u.Cases |> List.find (fun c -> List.contains ("$type", JStr c.Tag) ms)
+
+                    let n = next c.Tag
+
+                    walkHolder c.Fields ms
+                    |> List.map (fun (k, v) -> if k = "n" then k, JInt n else k, v)
+                    |> JObj
+                | _ -> j
+
+            and walkHolder (fields: IdlField list) (ms: (string * JVal) list) =
+                let ms = inOrder ms
+                let present = ms |> List.map fst |> Set.ofList
+
+                let picked =
+                    if List.exists laid fields then
+                        let cands = rules |> List.filter (fun k -> present.Contains k.Key)
+
+                        cands
+                        |> List.filter (fun k ->
+                            not (cands |> List.exists (fun o -> o.Synthesised |> List.exists (fst >> (=) k.Key))))
+                        |> List.tryExactlyOne
+                    else
+                        None
+
+                let written =
+                    match picked with
+                    | Some k ->
+                        Set.ofList ((caseOf k).Fields |> List.map _.Name)
+                        + Set.ofList (List.map fst k.Synthesised)
+                    | None -> Set.empty
+
+                let mutable label = None
+
+                let walked =
+                    [ for k, j in ms do
+                          if label.IsNone && written.Contains k then
+                              label <- Some(next (caseOf picked.Value).Tag)
+
+                          let before = labels.Count
+
+                          let t =
+                              match fields |> List.tryFind (fun f -> f.Name = k && not (laid f)) with
+                              | Some f -> Some f.Type
+                              | None ->
+                                  picked
+                                  |> Option.bind (fun p -> (caseOf p).Fields |> List.tryFind (fun f -> f.Name = k))
+                                  |> Option.map _.Type
+
+                          let j = t |> Option.map (fun t -> walkT t j) |> Option.defaultValue j
+
+                          if picked.IsSome && not (written.Contains k) && labels.Count > before then
+                              besideHere <- true
+
+                          yield k, j ]
+
+                match picked, label with
+                | Some p, Some n -> walked |> List.map (fun (k, j) -> if k = p.Key then k, relabel n j else k, j)
+                | _ -> walked
+
+            let text = Encode.encode idl v |> Result.defaultWith failtest
+
+            match Json.parse text with
+            | Ok(JObj top) ->
+                let top =
+                    top
+                    |> List.map (fun (k, j) ->
+                        match k, j with
+                        | "kind", JObj ms -> k, JObj(walkHolder idl.Kinds.Head.Fields ms)
+                        | _ -> k, j)
+
+                if besideHere then
+                    beside <- beside + 1
+
+                let render =
+                    match idl.Wire.KeyOrder with
+                    | KeyOrder.Sorted -> Rendering.CrossHost
+                    | KeyOrder.Declared -> Rendering.Declared
+
+                Canonical.write render (JObj top), String.concat "," labels
+            | other -> failtestf "the drawn document reads %A" other
+
+        match Sample.trySampleNodes idl [ "K" ] seed count with
+        | Ok values ->
+            let docs = values |> List.map one
+            docs, beside
+        | Error e -> failtestf "%s: the sampler refused %A" s.Name e
+
+    /// The documents named for each vocabulary, with the visit each must answer.
+    let named: Map<string, (string * string * string) list> =
+        let doc (kind: string) =
+            "{\"id\":\"n\",\"kind\":{\"$type\":\"K\"," + kind + "}}"
+
+        Map.ofList
+            [ "probe",
+              [ "premise",
+                doc "\"ka\":\"1\",\"z\":{\"ka\":\"2\",\"y\":[{\"kb\":3,\"y\":[]}],\"z\":{\"kb\":5,\"y\":[]}}",
+                "A1,A2,B3,B5" ]
+              "twoInline",
+              [ "beside",
+                doc
+                    "\"ka\":\"1\",\"z\":{\"ka\":\"2\",\"p\":7,\"y\":[{\"kb\":3,\"q\":\"w\",\"y\":[]}],\"z\":{\"kb\":5,\"y\":[]}}",
+                "A1,A2,B3,B5" ]
+              "chain",
+              [ "links", doc "\"link\":{\"label\":\"a\",\"link\":{\"label\":\"b\",\"stop\":\"c\"}}", "Linka,Linkb,Stopc" ]
+              "omitted",
+              [ "at its default",
+                doc "\"r\":{\"b\":[],\"ka\":\"0\",\"z\":{\"b\":[{\"b\":[],\"kb\":1}],\"kb\":2}}",
+                "A0,B1,B2"
+                "away from its default",
+                doc "\"r\":{\"b\":[],\"ka\":\"0\",\"z\":{\"aa\":4,\"b\":[{\"b\":[],\"kb\":1}],\"kb\":2}}",
+                "A0,B2,B1" ]
+              "roster",
+              [ "roster order", doc "\"p\":{\"ka\":\"2\",\"y\":[]},\"q\":{\"kb\":3,\"y\":[]},\"kb\":1", "B1,A2,B3" ]
+              "tagged",
+              [ "pair",
+                doc
+                    "\"x\":{\"$type\":\"Pair\",\"first\":{\"$type\":\"Leaf\",\"n\":1},\"n\":0,\"second\":{\"$type\":\"Leaf\",\"n\":2}}",
+                "Pair0,Leaf1,Leaf2"
+                "box",
+                doc
+                    "\"x\":{\"$type\":\"Box\",\"n\":0,\"r\":{\"x\":[{\"$type\":\"Leaf\",\"n\":1}],\"y\":{\"$type\":\"Leaf\",\"n\":2}}}",
+                "Box0,Leaf1,Leaf2" ] ]
+
+    /// The seed and the number of draws per vocabulary the drawn property runs. Two vocabularies are not
+    /// drawn: `omitted` folds from a value its kind holds through a record, so a draw holds values the fold
+    /// does not reach; the sampler refuses `roster`, whose cases share members.
+    let seed, draws = 881, 40
+
+    let isDrawn (s: Shape) =
+        s.Name <> "omitted" && s.Name <> "roster"
+
+    /// Every vocabulary's documents, named and drawn, with the visit each must answer; and the draws
+    /// that lay a presence-keyed union beside another member holding it.
+    let documents =
+        lazy
+            [ for s in all ->
+                  let drawn, beside = if isDrawn s then draw s seed draws else [], 0
+
+                  s,
+                  (named |> Map.tryFind s.Name |> Option.defaultValue [])
+                  @ (drawn |> List.mapi (fun i (text, visit) -> sprintf "draw %d" i, text, visit)),
+                  beside ]
+
+    let private fsHarness (s: Shape) (docs: (string * string * string) list) =
+        [ yield sprintf "let __label (x: %s) : string = %s" s.Union s.FsLabel
+          yield "let __visit (text: string) ="
+          yield "    match decodeNode text with"
+          yield "    | Ok n ->"
+          yield "        match n.Kind with"
+          yield
+              sprintf
+                  "        | NodeKind.K s -> %s.fold (fun acc x -> __label x :: acc) [] (%s) |> List.rev |> String.concat \",\""
+                  s.Union
+                  s.FsRoot
+          yield "    | Error e -> sprintf \"DECODE %A\" e"
+          yield "let __docs = ["
+          for name, text, _ in docs do
+              yield sprintf "    (\"%s\", \"\"\"%s\"\"\")" name text
+          yield "  ]"
+          yield "for name, text in __docs do printfn \"visit %s\\t%s\" name (__visit text)" ]
+        |> String.concat "\n"
+
+    let private tsHarness (s: Shape) (docs: (string * string * string) list) =
+        let docs =
+            System.Text.Json.JsonSerializer.Serialize(docs |> List.map (fun (n, t, _) -> [| n; t |]))
+
+        [ sprintf "const __label = (t) => %s;" s.TsLabel
+          sprintf "for (const [name, text] of %s) {" docs
+          "  const r = decodeNode(text);"
+          sprintf
+              "  console.log('visit ' + name + '\\t' + (r.ok ? %s$.fold((acc, t) => [...acc, __label(t)], [], %s).join(',') : 'DECODE'));"
+              s.Union
+              s.TsRoot
+          "}" ]
+        |> String.concat "\n"
+
+    let private visits (lines: string list) =
+        lines
+        |> List.filter (fun l -> l.StartsWith "visit ")
+        |> List.map (fun l ->
+            let i = l.IndexOf '\t'
+            l.Substring(6, i - 6), l.Substring(i + 1))
+        |> Map.ofList
+
+    /// What each host's generated fold visits for every document of `s`: `None` where its runtime
+    /// is not on PATH.
+    let private runOf (s: Shape, docs, _) =
+        let checkedIdl = checkedOf s.Idl
+        let ds = [ Derivation.Fold s.Union ]
+
+        let fs =
+            let text =
+                Projected.emitted (Gen.fsharpModuleDerived GenSupport.Empty ds "Probe" checkedIdl [ "K" ])
+
+            Projected.runFsi (Projected.scriptOf "Probe" text (fsHarness s docs))
+            |> Option.map (fun (code, out, err) ->
+                if code <> 0 then
+                    failtestf "%s: the generated F# module compiles and runs: %s" s.Name err
+
+                visits (out.Replace("\r\n", "\n").Split('\n') |> List.ofArray))
+
+        let ts =
+            let text = Projected.emitted (Gen.typescriptModuleDerived ds checkedIdl [ "K" ])
+
+            runTsModule text (tsHarness s docs) |> Option.map visits
+
+        fs, ts
+
+    let runs =
+        lazy
+            (documents.Force()
+             |> List.map (fun ((s: Shape, _, _) as d) -> s.Name, runOf d)
+             |> Map.ofList)
+
+    /// Each host's visit of the document `name` of the vocabulary `shape`, beside the one its bytes give.
+    let check (shape: string) (name: string) =
+        let _, docs, _ = documents.Force() |> List.find (fun (s, _, _) -> s.Name = shape)
+        let _, _, expected = docs |> List.find (fun (n, _, _) -> n = name)
+        let fs, ts = runs.Force()[shape]
+
+        for host, got in [ "F#", fs; "TypeScript", ts ] do
+            match got with
+            | None -> skiptestf "%s is not on PATH - the generated fold's run is skipped" host
+            | Some m -> Expect.equal (Map.tryFind name m) (Some expected) (sprintf "%s, %s: %s" host shape name)
+
+[<Tests>]
+let documentOrderTests =
+    testList
+        "Phase 881 — a generated fold visits every value where its bytes start"
+        [ testCase "the probe shape visits A1, A2, B3, B5 on both hosts" (fun _ ->
+              DocumentOrder.check "probe" "premise")
+
+          testCase "Chain through LinkBox visits each link where its case's key is written" (fun _ ->
+              DocumentOrder.check "chain" "links")
+
+          testCase "a holder laying two presence-keyed unions visits its members in key order" (fun _ ->
+              DocumentOrder.check "twoInline" "beside")
+
+          testCase "under Declared a presence-keyed case's members are visited in its roster's order" (fun _ ->
+              DocumentOrder.check "roster" "roster order")
+
+          testCase "a tagged case and a record visit their members in key order, not declaration order" (fun _ ->
+              DocumentOrder.check "tagged" "pair"
+              DocumentOrder.check "tagged" "box")
+
+          // The shape an entry that ignores the encoder's default test gets wrong: at its default `aa`
+          // writes no key, so `B2` starts at `kb`, after `b`'s `B1` (A0, B1, B2); away from it, at `aa`.
+          testCase "the A0, B2, B1 shape: a member omitted at its default does not enter its value" (fun _ ->
+              DocumentOrder.check "omitted" "at its default"
+              DocumentOrder.check "omitted" "away from its default")
+
+          testCase "drawn, seed 881, 40 draws per vocabulary: each host's visit is the byte order" (fun _ ->
+              let documents = DocumentOrder.documents.Force()
+
+              for s, docs, _ in documents do
+                  for name, _, _ in docs do
+                      DocumentOrder.check s.Name name
+
+              let drawn =
+                  documents
+                  |> List.sumBy (fun (s, _, _) -> if DocumentOrder.isDrawn s then DocumentOrder.draws else 0)
+
+              let beside = documents |> List.sumBy (fun (_, _, b) -> b)
+              Expect.equal drawn 280 "seven vocabularies drawn"
+              Expect.isGreaterThan beside (drawn / 10) "a tenth of the draws lay a union beside another holding member"
+
+              // The early vocabulary's `B` writes `aa` away from its default and omits it at it: both are drawn.
+              let _, early, _ = documents |> List.find (fun (s, _, _) -> s.Name = "early")
+
+              let count (key: string) =
+                  early |> List.sumBy (fun (_, t, _) -> t.Split("\"" + key + "\":").Length - 1)
+
+              Expect.isGreaterThan (count "aa") 0 "aa away from its default"
+              Expect.isGreaterThan (count "kb") (count "aa") "aa at its default") ]
