@@ -165,6 +165,11 @@ it was answered is not kept, so a permission gained is breaking. A host that rec
 conformant, so a permission withdrawn is additive. A move that gains one half and withdraws the other is
 breaking.
 
+An argument's and a result's types are compared as written, so a generic declaration restated with every reference
+rewritten to match is breaking there though it is host surface on a field: the capability projected from the method
+carries the written type, and the pipeline check, the content pack load and the registry search compare it across
+revisions (DECISIONS.md D311).
+
 A contract that arrives or leaves is one row, not a row for each method. A rename is a removal and an addition.
 No F# is generated for a contract, so no row moves a generated shape, and the one obligation a row raises is on
 the hosts that serve or call the contract.

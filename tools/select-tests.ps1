@@ -1,5 +1,5 @@
 #Requires -Version 7.0
-# Phase 892 (DECISIONS D311) — Fuaran-Core selected-lane test selector.
+# Phase 892 (DECISIONS D312) — Fuaran-Core selected-lane test selector.
 #
 # Implements the selected-lane manifest contract:
 #   pwsh -NoProfile -File tools/select-tests.ps1 --base <sha> --head <sha> [--declared <file>] --out <manifest>
