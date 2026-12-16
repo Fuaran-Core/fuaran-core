@@ -97,7 +97,7 @@ module SourceLit =
 
             i <- i + 1
 
-        b.ToString()
+        string b
 
     /// The body of a double-quoted literal.
     let private literalBody (unpaired: char -> string) (s: string) : string = quotedBody '"' unpaired s
@@ -170,7 +170,7 @@ module SourceLit =
 
             i <- i + 1
 
-        b.ToString()
+        string b
 
     /// Text as COMMENT LINES, one per authored line: split at `\r\n`, `\r`, `\n`, U+0085,
     /// U+2028 and U+2029, trailing whitespace dropped, blank lines dropped at either end and

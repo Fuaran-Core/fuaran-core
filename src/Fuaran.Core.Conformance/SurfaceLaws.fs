@@ -278,7 +278,7 @@ module internal SurfaceLaws =
                     sb.Append anchor[i] |> ignore
                     i <- i + 1
 
-            sb.ToString()
+            string sb
 
         LawKit.run runner iterations (fun rng _ at ->
             let op = rng.Draw genOp

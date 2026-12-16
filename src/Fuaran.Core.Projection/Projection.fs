@@ -193,7 +193,7 @@ module Projection =
                 sb.Append(c) |> ignore
                 i <- i + 1
 
-        sb.ToString()
+        string sb
 
     /// THE key of a node id (Phase 298): its `IdW.ToString` form, escaped. Every
     /// scope compares it and every snapshot is keyed by it — `ById`, `Subtree`,

@@ -51,7 +51,7 @@ let private hexOf (bs: byte[]) : string =
     for b in bs do
         sb.Append(hexChars[int b >>> 4]).Append(hexChars[int b &&& 0xF]) |> ignore
 
-    sb.ToString()
+    string sb
 
 /// A string from its UTF-16 units. An unpaired surrogate is built this way and never written as a
 /// `\u` escape: the F# compiler replaces such an escape in a string literal with U+FFFD, so the

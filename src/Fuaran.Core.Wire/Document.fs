@@ -403,7 +403,7 @@ module JDoc =
 
         match fault with
         | Some e -> Error e
-        | None -> Ok(sb.ToString())
+        | None -> Ok(string sb)
 
     // ---- the two conversions ----
 

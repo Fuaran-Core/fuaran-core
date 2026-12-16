@@ -450,7 +450,7 @@ module Jsonl =
                     JsonlSeg.Index f.Index
             )
 
-        sb.ToString()
+        string sb
 
     let private rootPath () = "$"
 

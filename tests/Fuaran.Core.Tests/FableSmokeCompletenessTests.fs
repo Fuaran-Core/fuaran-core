@@ -219,6 +219,34 @@ let private fableCoreRefRe =
 let private sanctionedFableCoreRef =
     Path.Combine("src", "Fuaran.Core.Wire", "Fuaran.Core.Wire.fsproj")
 
+/// A name bound to a `StringBuilder` in a source file: `let sb = System.Text.StringBuilder(..)`, or a
+/// parameter annotated `(sb: System.Text.StringBuilder)`.
+let private builderNameRe =
+    Regex(
+        @"\b([a-z_]\w*)\s*(?::\s*(?:System\.Text\.)?StringBuilder\b|=\s*(?:new\s+)?(?:System\.Text\.)?StringBuilder\s*\()",
+        RegexOptions.Compiled
+    )
+
+/// The `<name>.ToString()` reads of a builder bound in `source`, as 1-based line numbers. Under a
+/// consumer's `<Nullable>enable</Nullable>`, Fable 5.0.0 compiles that call to `StringBuilder__ToString`,
+/// which fable-library-js 5.0.0 does not export, so the module fails to load; `string sb` compiles to
+/// the library's `toString` on either setting, and to the same override on .NET.
+let private builderToStringLines (source: string) : int list =
+    let names =
+        builderNameRe.Matches source
+        |> Seq.map _.Groups[1].Value
+        |> Seq.distinct
+        |> Seq.toList
+
+    source.Split '\n'
+    |> Array.toList
+    |> List.indexed
+    |> List.filter (fun (_, line) ->
+        not (line.TrimStart().StartsWith "//")
+        && names
+           |> List.exists (fun n -> Regex.IsMatch(line, @"\b" + Regex.Escape n + @"\.ToString\(\s*\)")))
+    |> List.map (fst >> (+) 1)
+
 [<Tests>]
 let tests =
     testList
@@ -400,4 +428,38 @@ let tests =
               Expect.isTrue (invokesFable "    dotnet  fable watch app") "indented, with a verb, is one"
               Expect.isFalse (invokesFable "# `dotnet fable` does not run here") "a comment is not"
               Expect.isFalse (invokesFable "dotnet fantomas --check src") "another tool is not"
+          }
+
+          // ---- a StringBuilder is read with `string sb`, never `sb.ToString()` ----------------
+
+          test "no Fable-shipped source reads a StringBuilder with .ToString()" {
+              let offenders =
+                  packableProjects ()
+                  |> List.filter _.ShipsFableSources
+                  |> List.collect (fun p ->
+                      Directory.GetFiles(Path.GetDirectoryName p.File, "*.fs")
+                      |> Array.toList
+                      |> List.collect (fun f ->
+                          builderToStringLines (File.ReadAllText f)
+                          |> List.map (fun i -> sprintf "%s:%d" (Path.GetRelativePath(root, f)) i)))
+
+              Expect.equal
+                  offenders
+                  []
+                  ("Under a consumer's <Nullable>enable</Nullable>, Fable 5.0.0 compiles StringBuilder.ToString() to "
+                   + "StringBuilder__ToString, which fable-library-js 5.0.0 does not export, and the module fails to "
+                   + "load. Write `string sb`.")
+          }
+
+          test "the builder reading is not vacuous — it sees a bound builder's ToString and passes others" {
+              let src =
+                  "let f () =\n"
+                  + "    let sb = System.Text.StringBuilder()\n"
+                  + "    sb.ToString()\n"
+                  + "let g (b: StringBuilder) = b.ToString()\n"
+                  + "let h (n: int) = n.ToString()\n"
+                  + "let k (b: System.Text.StringBuilder) = string b\n"
+                  + "// sb.ToString() in a comment\n"
+
+              Expect.equal (builderToStringLines src) [ 3; 4 ] "the two builder reads, and nothing else"
           } ]
