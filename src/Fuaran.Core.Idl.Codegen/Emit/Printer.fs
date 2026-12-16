@@ -561,9 +561,9 @@ type internal LiteralPrinter =
         /// Phase 656 — the empty keyed map.
         EmptyKeyedMap: string -> string
         /// An optional member carrying a value, from the value printed.
-        Some: string -> string
-        /// An optional member carrying none.
-        Absent: string -> string
+        Some: string -> string -> string
+        /// An optional member carrying none, from the member.
+        Absent: string -> IdlField -> string
         /// Where a member's value is read from, under the object read from `src`.
         Path: string -> IdlField -> string
         /// Phase 656 — where a tuple's item is read from, by its position, under the tuple read from
@@ -663,8 +663,8 @@ module internal LiteralTraversal =
             |> function
                 | MemberValue.Carries v
                 | MemberValue.IdentityDefault v -> printAt true p idl at ft v
-                | MemberValue.Optional v -> printAt true p idl at ft v |> Result.map p.Some
-                | MemberValue.Absent -> Ok(p.Absent at)
+                | MemberValue.Optional v -> printAt true p idl at ft v |> Result.map (p.Some at)
+                | MemberValue.Absent -> Ok(p.Absent at f)
                 | MemberValue.Refused v -> refuse v
                 // Neither is answered at the literal site; a member with no value is refused.
                 | MemberValue.Placeholder

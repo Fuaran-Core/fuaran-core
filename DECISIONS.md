@@ -438,7 +438,8 @@ decoder at 117 levels of a union holding itself, below its own bound of 512; the
 of D318.4; the check of a default that deep at 140, 136 with it. In Release the decoder reaches its bound and the
 encoder dies at 326. And the generated TypeScript module's omit test throws on two acyclic shapes the check
 takes, a default holding an optional record and a default holding a presence-keyed case; both are outside this
-rule.
+rule, and the omit test is fixed apart from it in the same release
+(`docs/releases/0.49.0/breaking/phase-896-ts-omit.md`).
 
 **What moved.** The Phase 125 property no longer skips a drawn default that holds a value of its own declaration:
 the check answers each. No seeded stream, vector, snapshot or generated module moved.

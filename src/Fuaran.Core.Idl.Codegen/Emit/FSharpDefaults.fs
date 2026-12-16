@@ -135,8 +135,8 @@ module internal FSharpDefaults =
           Tuple = fun _ items -> "(" + String.concat ", " items + ")"
           EmptySet = fun _ -> "Set.empty"
           EmptyKeyedMap = fun _ -> "Map.empty"
-          Some = fun e -> "Some(" + e + ")"
-          Absent = fun _ -> "None"
+          Some = fun _ e -> "Some(" + e + ")"
+          Absent = fun _ _ -> "None"
           Path = fun _ _ -> ""
           Item = fun _ _ -> "" }
 

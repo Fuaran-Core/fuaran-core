@@ -832,6 +832,59 @@ module DefaultCycleDraws =
                     [ field "t" (TList(TRecord("Tree", []))) (OmitDefault(VList [ VRecord [ "label", VStr "x" ] ])) ] ],
           [ node [ "s", VRecord [ "t", VList [] ] ] ] ]
 
+    /// Acyclic omit-at-default members whose declared value holds an optional member or a
+    /// presence-keyed case, each with the documents it is read from: the member at its default, the
+    /// member written at its default, and the member holding another value.
+    let omitTests () : (string * Idl * string list) list =
+        let r = TRecord("R", [])
+        let k = [ kindK [ field "r" r Required ] ]
+
+        let doc (inner: string) =
+            "{\"id\":\"1\",\"kind\":{\"$type\":\"K\",\"r\":{" + inner + "}}}"
+
+        let tree =
+            union
+                "Tree"
+                [ case "A" [ field "ka" TStr Required ]; case "B" [ field "kb" TInt Required ] ]
+                (UnionDiscrimination.ByPresence
+                    [ { Case = "A"
+                        Key = "ka"
+                        Synthesised = [] }
+                      { Case = "B"
+                        Key = "kb"
+                        Synthesised = [] } ])
+
+        let keyed (opt: Optionality) (dflt: IdlValue) =
+            vocabulary
+                k
+                [ tree ]
+                [ record "R" [ field "h" (TRecord("H", [])) (OmitDefault dflt) ]
+                  record "H" [ field "t" (TUnion("Tree", [])) opt ] ]
+
+        let keyedDocs =
+            [ doc ""
+              doc "\"h\":{}"
+              doc "\"h\":{\"ka\":\"q\"}"
+              doc "\"h\":{\"kb\":1}"
+              doc "\"h\":{\"kb\":2}" ]
+
+        let b1 = VRecord [ "t", VUnion("B", [ "kb", VInt 1 ]) ]
+
+        [ "optional-member",
+          vocabulary
+              k
+              []
+              [ record "R" [ field "m" (TRecord("Box", [])) (OmitDefault(VRecord [ "o", VRecord [ "v", VInt 1 ] ])) ]
+                record "Box" [ field "o" (TRecord("Q", [])) Optional ]
+                record "Q" [ field "v" TInt Required ] ],
+          [ doc ""
+            doc "\"m\":{}"
+            doc "\"m\":{\"o\":{\"v\":1}}"
+            doc "\"m\":{\"o\":{\"v\":2}}" ]
+          "keyed-case", keyed Required b1, keyedDocs |> List.filter (fun d -> d <> doc "\"h\":{}")
+          "optional-keyed-case", keyed Optional b1, keyedDocs
+          "optional-keyed-absent", keyed Optional (VRecord []), keyedDocs ]
+
     /// Print one line for each shape pinned by name and each of `count` vocabularies drawn from `seed`:
     /// its name or number, its links and its verdict ([[judge]]).
     let report (seed: int) (count: int) : unit =
@@ -900,12 +953,25 @@ let private interpreted (idl: Idl) (nodes: IdlValue list) : string list =
         | Ok b -> b
         | Error m -> failtestf "the interpreter refused %A: %s" n m)
 
-/// The F# module generated for `idl`, run under `dotnet fsi`, reads each of `docs` and writes it again
-/// byte for byte.
-let private fsharpAgrees (name: string) (idl: Idl) (docs: string list) : unit =
+/// What the interpreter writes after reading each of `docs`: each document beside its bytes.
+let private readBack (idl: Idl) (docs: string list) : (string * string) list =
+    docs
+    |> List.map (fun d ->
+        match Decode.decode idl d with
+        | Error m -> failtestf "the interpreter refused %s: %s" d m
+        | Ok v ->
+            match Encode.encode idl v with
+            | Ok b -> d, b
+            | Error m -> failtestf "the interpreter read %s and could not write it: %s" d m)
+
+/// The F# module generated for `idl`, run under `dotnet fsi`, reads each document of `cases` and
+/// writes the bytes beside it.
+let private fsharpAgrees (name: string) (idl: Idl) (cases: (string * string) list) : unit =
     let show =
         "let show (doc: string) =\n    match decodeNode doc with\n    | Ok n -> printfn \"ok %s\" (encodeNode n)\n    | Error e -> printfn \"refused %A\" e.Code\n\n"
-        + (docs |> List.map (fun d -> "show " + SourceLit.fsString d) |> String.concat "\n")
+        + (cases
+           |> List.map (fun (d, _) -> "show " + SourceLit.fsString d)
+           |> String.concat "\n")
         + "\n"
 
     match Gen.fsharpModule name (checkedOf idl) [ "K" ] with
@@ -920,8 +986,26 @@ let private fsharpAgrees (name: string) (idl: Idl) (docs: string list) : unit =
                 (out.Replace("\r\n", "\n").Split('\n')
                  |> Array.filter (fun l -> l <> "")
                  |> List.ofArray)
-                (docs |> List.map (fun d -> "ok " + d))
+                (cases |> List.map (fun (_, b) -> "ok " + b))
                 "generated F#"
+
+/// The TypeScript module generated for `idl`, run under `node`, reads each document of `cases` and
+/// writes the bytes beside it.
+let private typescriptAgrees (idl: Idl) (cases: (string * string) list) : unit =
+    match Gen.typescriptModule (checkedOf idl) [ "K" ] with
+    | Error e -> failtestf "the TypeScript backend refused: %s" (CodegenError.describe e)
+    | Ok text ->
+        let harness =
+            "const __docs = ["
+            + (cases
+               |> List.map (fun (d, _) ->
+                   Fuaran.Core.Canonical.write Fuaran.Core.Rendering.CrossHost (Fuaran.Core.JStr d))
+               |> String.concat ", ")
+            + "];\nfor (const d of __docs) { const r = decodeNode(d); console.log(r.ok ? 'ok ' + encodeNode(r.value) : 'refused ' + r.error.code); }\n"
+
+        match IdlDeriveTests.runTsModule text harness with
+        | None -> ()
+        | Some lines -> Expect.equal lines (cases |> List.map (fun (_, b) -> "ok " + b)) "generated TypeScript"
 
 [<Tests>]
 let harmfulCycles =
@@ -1042,25 +1126,12 @@ let harmfulCycles =
                     """{"id":"1","kind":{"$type":"K","s":{"x":{}}}}""" ]
                   "the interpreter's bytes, as measured"
 
-              fsharpAgrees "Mixed" idl docs
-
-              match Gen.typescriptModule (checkedOf idl) [ "K" ] with
-              | Error e -> failtestf "the TypeScript backend refused: %s" (CodegenError.describe e)
-              | Ok text ->
-                  let harness =
-                      "const __docs = ["
-                      + (docs
-                         |> List.map (fun d ->
-                             Fuaran.Core.Canonical.write Fuaran.Core.Rendering.CrossHost (Fuaran.Core.JStr d))
-                         |> String.concat ", ")
-                      + "];\nfor (const d of __docs) { const r = decodeNode(d); console.log(r.ok ? 'ok ' + encodeNode(r.value) : 'refused ' + r.error.code); }\n"
-
-                  match IdlDeriveTests.runTsModule text harness with
-                  | None -> ()
-                  | Some lines -> Expect.equal lines (docs |> List.map (fun d -> "ok " + d)) "generated TypeScript"
+              let cases = docs |> List.map (fun d -> d, d)
+              fsharpAgrees "Mixed" idl cases
+              typescriptAgrees idl cases
 
           testCase
-              "the cycle of a synthesised constant and a member left out is accepted, and the interpreter and generated F# agree"
+              "the cycle of a synthesised constant and a member left out is accepted, and the interpreter and both generated modules agree"
           <| fun _ ->
               let _, idl, nodes =
                   DefaultCycleDraws.named ()
@@ -1069,6 +1140,59 @@ let harmfulCycles =
               let docs = interpreted idl nodes
               Expect.equal docs [ """{"id":"1","kind":{"$type":"K","kb":1,"z":{"y":[]}}}""" ] "as measured"
 
-              // The generated TypeScript module is not run here: it fails alike on an acyclic default
-              // holding a presence-keyed case, a defect of its own outside this rule.
-              fsharpAgrees "SynthesisedAbsent" idl docs ]
+              // Case `A` reads `z` from the document, so its `h` is restored from the declared value.
+              let cases =
+                  readBack idl (docs @ [ """{"id":"1","kind":{"$type":"K","ka":"q","z":{"y":[]}}}""" ])
+
+              fsharpAgrees "SynthesisedAbsent" idl cases
+              typescriptAgrees idl cases ]
+
+[<Tests>]
+let typescriptOmitTest =
+    testList
+        "The generated TypeScript omit test reads a declared value as the decoder holds it"
+        [ for name, idl, docs in DefaultCycleDraws.omitTests () do
+              testCase name
+              <| fun _ ->
+                  let cases = readBack idl docs
+                  fsharpAgrees "OmitTest" idl cases
+                  typescriptAgrees idl cases
+
+          testCase "the interpreter's bytes, as measured"
+          <| fun _ ->
+              let bytes name =
+                  let _, idl, docs =
+                      DefaultCycleDraws.omitTests () |> List.find (fun (n, _, _) -> n = name)
+
+                  readBack idl docs |> List.map snd
+
+              let doc (inner: string) =
+                  "{\"id\":\"1\",\"kind\":{\"$type\":\"K\",\"r\":{" + inner + "}}}"
+
+              Expect.equal
+                  (bytes "optional-member")
+                  [ doc ""; doc "\"m\":{}"; doc ""; doc "\"m\":{\"o\":{\"v\":2}}" ]
+                  "an optional member: at its default, absent, written at its default, another value"
+
+              Expect.equal
+                  (bytes "keyed-case")
+                  [ doc ""; doc "\"h\":{\"ka\":\"q\"}"; doc ""; doc "\"h\":{\"kb\":2}" ]
+                  "a keyed case: at its default, another case, written at its default, another value"
+
+              Expect.equal
+                  (bytes "optional-keyed-case")
+                  [ doc ""
+                    doc "\"h\":{}"
+                    doc "\"h\":{\"ka\":\"q\"}"
+                    doc ""
+                    doc "\"h\":{\"kb\":2}" ]
+                  "an optional keyed case: at its default, absent, another case, written at its default, another value"
+
+              Expect.equal
+                  (bytes "optional-keyed-absent")
+                  [ doc ""
+                    doc ""
+                    doc "\"h\":{\"ka\":\"q\"}"
+                    doc "\"h\":{\"kb\":1}"
+                    doc "\"h\":{\"kb\":2}" ]
+                  "an optional keyed case absent: at its default, written at its default, three cases present" ]

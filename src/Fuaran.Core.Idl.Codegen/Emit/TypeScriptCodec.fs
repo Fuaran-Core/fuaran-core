@@ -307,7 +307,15 @@ module internal TypeScriptCodec =
     /// the one `.length === 0` an empty array needs, arrays comparing by reference). What is
     /// admitted is [[Decl.literal]]'s, the admissibility the F# backend prints from too, so a
     /// default the F# host honours is one this host can test for.
-    let tsPredicatePrinter (disc: string) : LiteralPrinter =
+    ///
+    /// The test reads the value in the shape the decoder produces and the encoder writes from: an
+    /// optional member carrying a value is tested present before it is read further, a member holding
+    /// an inline declaration is read off its holder ([[tsMemberAt]]), and a presence-keyed case is the
+    /// one `ePick` reads from the holder's keys, absent where it reads none.
+    let tsPredicatePrinter (idl: Idl) (disc: string) : LiteralPrinter =
+        let pick (src: string) (keyed: KeyedCase list) =
+            "ePick(" + src + ", " + tsPickRules keyed + ")"
+
         { Str = fun src s -> src + " === " + SourceLit.tsString s
           Int = fun src i -> src + " === " + string i
           Float = fun src f -> src + " === " + invariantFloat f
@@ -328,9 +336,16 @@ module internal TypeScriptCodec =
           Record = fun _ _ members -> members |> List.map snd |> String.concat " && "
           Union =
             fun src u c members ->
-                (tsDiscProp disc src + " === " + SourceLit.tsString (u.WireTagOf c.Tag))
-                :: (members |> List.map snd)
-                |> String.concat " && "
+                let case =
+                    match u.Discrimination with
+                    | UnionDiscrimination.ByPresence keyed ->
+                        pick src keyed
+                        + " === "
+                        + string (keyed |> List.tryFindIndex (fun k -> k.Case = c.Tag) |> Option.defaultValue -1)
+                    | UnionDiscrimination.Tagged ->
+                        tsDiscProp disc src + " === " + SourceLit.tsString (u.WireTagOf c.Tag)
+
+                case :: (members |> List.map snd) |> String.concat " && "
           // Phase 656 — the wider data universe: a `bigint` compared as one, bytes by the JSON text
           // their encoder writes (`encBytes`, which every module reaching bytes carries), a tuple item
           // by item, and the empty set and keyed map (arrays) by their length.
@@ -344,9 +359,13 @@ module internal TypeScriptCodec =
           Tuple = fun _ items -> String.concat " && " items
           EmptySet = fun src -> src + ".length === 0"
           EmptyKeyedMap = fun src -> src + ".length === 0"
-          Some = id
-          Absent = fun src -> src + " === undefined"
-          Path = fun src f -> src + "." + f.Name
+          Some = fun src e -> src + " !== undefined && " + e
+          Absent =
+            fun src f ->
+                match tsInlineOf idl f with
+                | Some(InlineSlot.Keyed(_, keyed)) -> pick src keyed + " < 0"
+                | _ -> src + " === undefined"
+          Path = tsMemberAt idl
           Item = fun src i -> src + "[" + string i + "]" }
 
     /// TS boolean predicate: is `src` at the omit-when-default field's identity default? Printed by
@@ -354,7 +373,7 @@ module internal TypeScriptCodec =
     /// and [[tsDefaultLit]] takes its admissibility from here: an encoder that cannot TEST for a
     /// default must not have a decoder that RESTORES it (Phase 124).
     let tsIsDefault (idl: Idl) (disc: string) (src: string) (t: IdlType) (d: IdlValue) : Result<string, CodegenError> =
-        LiteralTraversal.print (tsPredicatePrinter disc) idl src t d
+        LiteralTraversal.print (tsPredicatePrinter idl disc) idl src t d
 
     /// Phase 252 — a TypeScript value literal for an authored `IdlValue` of type `t`, in the SHAPE the
     /// generated decoder produces, which is the shape the generated encoder reads: every omit-at-default
