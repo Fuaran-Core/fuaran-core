@@ -903,6 +903,60 @@ let cornerTests =
                   for a in answers do
                       Expect.equal a want "the TypeScript host") ]
 
+[<Tests>]
+let nullLiteralTests =
+    testList
+        "Phase 733 — the generated TypeScript reader refuses text beginning with n as the F# reader does"
+        [ testCase
+              "only the four characters null are the null refusal; other text beginning with n is the literal's"
+              (fun _ ->
+                  // The TypeScript reader reports a refusal's code and path but no position and no
+                  // reader kind: its sentence is the F# reader's message, after `not valid JSON: `.
+                  let docs =
+                      [ "not a document"
+                        "nul"
+                        "nulx"
+                        "n"
+                        "nul "
+                        "[nul]"
+                        "{\"a\":nul}"
+                        "{\"a\":nulL}"
+                        "null"
+                        "nullx"
+                        "nullable"
+                        "[null]"
+                        "{\"a\":null}" ]
+
+                  let fsharp (doc: string) =
+                      match Json.read ReadOptions.strict doc with
+                      | Error(JsonRefusal.Malformed e) -> "InvalidJson at [] not valid JSON: " + e.Message
+                      | other -> failtestf "the F# reader did not refuse %s as malformed: %A" doc other
+
+                  let script =
+                      tsModuleOf RefusalCornersIdl.idl
+                      + "\nconst __docs = ["
+                      + (docs |> List.map jsString |> String.concat ", ")
+                      + "];\nconsole.log(JSON.stringify(__docs.map((d) => {\n"
+                      + "  const r = decodeNode(d);\n"
+                      + "  return r.ok ? 'accepted' : r.error.code + ' at ' + JSON.stringify(r.error.path) + ' ' + r.error.message;\n"
+                      + "})));\n"
+
+                  match nodeJson script with
+                  | None -> skiptest noNode
+                  | Some(JArr answers) ->
+                      let findings =
+                          List.zip docs answers
+                          |> List.choose (fun (doc, got) ->
+                              let want = fsharp doc
+
+                              if got = JStr want then
+                                  None
+                              else
+                                  Some(sprintf "%s: the TypeScript reader answered %A, the F# reader %s" doc got want))
+
+                      Expect.isEmpty findings (String.concat "\n" findings)
+                  | Some other -> failtestf "the harness printed %A" other) ]
+
 // ---------------------------------------------------------------------------
 // Phase 348 — the declaration file types the refusal as the object it is, and the names a
 // generated TypeScript host cannot hold as data are the IDL's to refuse.

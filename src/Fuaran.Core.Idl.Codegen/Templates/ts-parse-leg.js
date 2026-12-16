@@ -197,7 +197,9 @@ const dParse = (s) => {
     else if (c === '[') v = arr(depth);
     else if (c === 't') v = lit('true', true);
     else if (c === 'f') v = lit('false', false);
-    else if (c === 'n') return bad('null is not representable in the Fuaran wire JVal model');
+    // The four characters decide, as for `true` and `false` (Phase 733): any other text beginning
+    // with `n` is the literal's own refusal, not a null.
+    else if (c === 'n') return s.startsWith('null', i) ? bad('null is not representable in the Fuaran wire JVal model') : bad("expected 'null'");
     else if (c === '-' || (c >= '0' && c <= '9')) return num();
     else return bad("unexpected character '" + c + "'");
     floatTok = false;
