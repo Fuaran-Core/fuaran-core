@@ -714,10 +714,10 @@ type internal ValuePrinter =
 /// a node and its envelope; a backend's [[ValuePrinter]] prints.
 module internal ValueTraversal =
 
-    let rec value (p: ValuePrinter) (idl: Idl) (t: IdlType) (v: IdlValue) : Result<string, CodegenError> =
+    let rec private walk (p: ValuePrinter) (idl: Idl) (t: IdlType) (v: IdlValue) : Result<string, CodegenError> =
         let mismatch what = Error(p.Mismatch what)
 
-        match p.Leaf { Value = value p idl } t v with
+        match p.Leaf { Value = walk p idl } t v with
         | Some r -> r
         | None ->
             match t, v with
@@ -727,7 +727,7 @@ module internal ValueTraversal =
                 | Some e when (e.CaseOf wire).IsNone ->
                     mismatch (sprintf "the wire string %A, which enum '%s' does not admit" wire name)
                 | Some _ -> p.Enum t v
-            | TList inner, VList xs -> xs |> List.map (value p idl inner) |> sequenceR |> Result.map p.List
+            | TList inner, VList xs -> xs |> List.map (walk p idl inner) |> sequenceR |> Result.map p.List
             | TUnion(name, args), VUnion(tag, fields) ->
                 match CodegenLookup.tryUnion idl name with
                 | None -> mismatch (sprintf "a value of the undeclared union '%s'" name)
@@ -793,6 +793,22 @@ module internal ValueTraversal =
             match Decl.memberValue ValueSite.Scaffold f.Opt offered with
             | MemberValue.Refused _
             | MemberValue.Parameter -> Error(p.Mismatch(sprintf "%s without its required field '%s'" where f.Name))
-            | mv -> p.Member f mv (value p idl f.Type) |> Result.map (Option.map (fun e -> f, e)))
+            | mv -> p.Member f mv (walk p idl f.Type) |> Result.map (Option.map (fun e -> f, e)))
         |> sequenceR
         |> Result.map (List.choose id)
+
+    /// The walk, after the value is read as the encoder reads it, without recursion (Phase 750,
+    /// `Declare.literalPastLimit`): a value read through a declaration growing its own argument is
+    /// read at a deeper type at each level, so one read past the nesting bound, or handed at a type
+    /// past it, is refused in the bound's words before the walk builds anything deeper.
+    let value (p: ValuePrinter) (idl: Idl) (t: IdlType) (v: IdlValue) : Result<string, CodegenError> =
+        match Declare.literalPastLimit idl (fun _ -> 1) t v with
+        | Some _ ->
+            Error(
+                CodegenError.UnsupportedConstruct(
+                    TypeDepth.literalRefusal "an authored value" "a part of it" None,
+                    "a type expression nests at most 64 levels, and a literal is held to the bound where it is read (D316.1)",
+                    "author a shallower value, or a declaration that does not grow its own argument"
+                )
+            )
+        | None -> walk p idl t v

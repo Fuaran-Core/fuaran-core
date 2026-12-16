@@ -928,8 +928,9 @@ module Declare =
     /// that descends through a declaration growing its own argument (`G<T> { next: G<list<T>> }`) is read
     /// at a type deeper at each level: this follows the encoder's descent, without recursion, and stops
     /// at the first type past the bound, before anything deeper is built. A type variable stands for as
-    /// many levels as `bound` gives it ([[TypeDepth.under]]).
-    let private literalPastLimit (idl: Idl) (bound: string -> int) (t: IdlType) (v: IdlValue) : IdlType option =
+    /// many levels as `bound` gives it ([[TypeDepth.under]]). The generators' value printer asks it of a
+    /// caller's value too (the code generator's `ValueTraversal.value`).
+    let internal literalPastLimit (idl: Idl) (bound: string -> int) (t: IdlType) (v: IdlValue) : IdlType option =
         let work = System.Collections.Generic.Stack<IdlType * IdlValue>()
 
         let measured =
@@ -969,8 +970,13 @@ module Declare =
                     | Some binding -> members (WireForm.recordFields binding r.Decl) fields
                     | None -> ()
                 | WireForm.Kind, VUnion(tag, fields)
-                | WireForm.Node, VNode(_, tag, fields)
-                | WireForm.Node, VNodeEnv(_, _, tag, fields) ->
+                | WireForm.Node, VNode(_, tag, fields) ->
+                    match IdlLookup.tryKind idl tag with
+                    | Some k -> members k.Fields fields
+                    | None -> ()
+                | WireForm.Node, VNodeEnv(_, envelope, tag, fields) ->
+                    members idl.NodeFields envelope
+
                     match IdlLookup.tryKind idl tag with
                     | Some k -> members k.Fields fields
                     | None -> ()
@@ -1088,10 +1094,13 @@ module Declare =
                 | None -> [ fault [] (TypeDepth.refusal past.Declaration spelled) ]
 
     /// Phase 750 — each literal the encoder would read at a type past the bound ([[literalPastLimit]]),
-    /// refused at its path: an omit-at-default value at its field's declared type, and a declared default
-    /// at its slot's. A parameter stands for the deepest argument the vocabulary gives it
-    /// ([[Instantiations.parameterDepth]]); a literal read through a parameter, at the argument, is
-    /// read by the rule that judges it at each instantiation.
+    /// refused at its path: an omit-at-default value at its field's declared type, a declared default
+    /// at its slot's, a contract argument's omit-at-default value at the argument's type, and a value a
+    /// presence-keyed case synthesises at the type of the member it synthesises. A parameter stands for
+    /// the deepest argument the vocabulary gives it ([[Instantiations.parameterDepth]]); a literal read
+    /// through a parameter, at the argument, is read by the rule that judges it at each instantiation.
+    /// Each walk reads only the literal it is handed, so a value that names its own declaration, or
+    /// synthesised values that reach each other, are never entered here.
     let private literalNestingFaults (idl: Idl) (depths: Lazy<Instantiations.ArgumentDepths>) =
         let what = "the omit-at-default value"
 
@@ -1121,7 +1130,46 @@ module Declare =
                           sprintf "default for '%s.%s'" d.Kind d.Field
 
                   fault [ key "defaults"; item i; key "value" ] (TypeDepth.literalRefusal at "the value" None)
-              | _ -> () ]
+              | _ -> ()
+          for i, c in List.indexed idl.Contracts do
+              for j, m in List.indexed c.Methods do
+                  for k, a in List.indexed m.Arguments do
+                      match a.Opt with
+                      | OmitDefault d when (literalPastLimit idl (fun _ -> 1) a.Type d).IsSome ->
+                          fault
+                              [ key "contracts"
+                                item i
+                                key "methods"
+                                item j
+                                key "arguments"
+                                item k
+                                key "optionality"
+                                key "default" ]
+                              (TypeDepth.literalRefusal
+                                  (sprintf "method '%s': argument '%s'" (Contract.methodName c.Name m.Id) a.Name)
+                                  what
+                                  None)
+                      | _ -> ()
+          for i, u in List.indexed idl.Unions do
+              match u.Discrimination with
+              | UnionDiscrimination.ByPresence keyed ->
+                  for r, kc in List.indexed keyed do
+                      for name, v in kc.Synthesised do
+                          // The member the encoder writes it at, found as `Encode.encodeKeyed` finds it.
+                          let synthesises =
+                              u.Cases
+                              |> List.tryPick (fun o -> o.Fields |> List.tryFind (fun f -> f.Name = name))
+
+                          match synthesises with
+                          | Some f when (literalPastLimit idl (fun _ -> 1) f.Type v).IsSome ->
+                              fault
+                                  [ key "unions"; item i; key "byPresence"; item r; key "synthesised"; key name ]
+                                  (TypeDepth.literalRefusal
+                                      (sprintf "union '%s', case '%s'" u.Name kc.Case)
+                                      (sprintf "the value it synthesises for member '%s'" name)
+                                      None)
+                          | _ -> ()
+              | UnionDiscrimination.Tagged -> () ]
 
     /// Phase 750 — the nesting bound as the check asks it, first of all its rules: each declared type
     /// deeper than [[TypeDepth.limit]], or, where none is, the first member of a generic declaration that

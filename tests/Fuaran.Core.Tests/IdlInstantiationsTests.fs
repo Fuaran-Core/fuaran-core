@@ -3105,6 +3105,7 @@ let private childScript (body: string) : string =
     reference "Fuaran.Core.Text.dll"
     + reference "Fuaran.Core.Wire.dll"
     + reference "Fuaran.Core.Tree.dll"
+    + reference "Fuaran.Core.Function.dll"
     + reference "Fuaran.Core.Idl.dll"
     + reference "Fuaran.Core.Idl.Codegen.dll"
     + """
@@ -3270,6 +3271,28 @@ let private analysesBuilt () : int =
     :?> int
 
 let private onlyDetail (faults: VocabularyFault list) = faults |> List.map _.Detail
+
+/// `G<T> { next: G<step^s<T>>; v: T }`, the step `s` lists: a declaration growing its own argument.
+let private growing (s: int) : IdlRecord =
+    record
+        "G"
+        [ "T" ]
+        [ f "next" (TRecord("G", [ List.fold (fun t _ -> TList t) (TVar "T") [ 1..s ] ])) Optional
+          f "v" (TVar "T") Optional ]
+
+/// A value of [[growing]] `n` deep through `next`: its level j is read at `G<step^j<…>>`.
+let rec private growingLiteral (n: int) : IdlValue =
+    if n = 0 then
+        VRecord []
+    else
+        VRecord [ "next", growingLiteral (n - 1) ]
+
+/// The bound's refusal of a literal `what` declared at `at`.
+let private pastBoundRead (at: string) (what: string) =
+    sprintf
+        "%s: %s is read at a type that nests deeper than 64 levels, the limit on a type expression's nesting, where a reference to a named type is one level whatever it names; declare an inner type as a record or a union of its own and name it here"
+        at
+        what
 
 [<Tests>]
 let deepAndWide =
@@ -3480,6 +3503,154 @@ let deepAndWide =
               Expect.isNonEmpty
                   (refusedForNesting (Artifact.json (holding TInt 63)))
                   "the artifact's reader refuses it in the check's words")
+
+          testCase
+              "a value a presence-keyed case synthesises, and a contract argument's default, are held to the bound"
+              (fun _ ->
+                  // Case `B` synthesises `g: G<int>` (`G<T> { next: G<step^s<T>>; v: T }`) at a value n deep
+                  // through `next`; a method's argument of the same type omits at the same value.
+                  let synthesising (s: int) (n: int) =
+                      let p =
+                          { union
+                                "P"
+                                []
+                                [ case "A" [ f "ka" TStr Required; f "g" (TRecord("G", [ TInt ])) Optional ]
+                                  case "B" [ f "kb" TStr Required ] ] with
+                              Discrimination =
+                                  UnionDiscrimination.ByPresence
+                                      [ { Case = "A"
+                                          Key = "ka"
+                                          Synthesised = [] }
+                                        { Case = "B"
+                                          Key = "kb"
+                                          Synthesised = [ "g", growingLiteral n ] } ] }
+
+                      vocabulary [ kind "K" [ f "p" (TUnion("P", [])) Required ] ] [ p ] [ growing s ]
+
+                  let arguing (n: int) =
+                      { vocabulary [ kind "K" [ f "x" TInt Required ] ] [] [ growing 1 ] with
+                          Contracts =
+                              [ { Name = "c"
+                                  Doc = None
+                                  Methods =
+                                    [ ContractsIdl.method
+                                          "m"
+                                          [ { ContractsIdl.arg "g" (TRecord("G", [ TInt ])) with
+                                                Opt = OmitDefault(growingLiteral n) } ]
+                                          None
+                                          [ "reader" ] ] } ] }
+
+                  // A value n deep through a step of one list is read at n + 2 levels, at most.
+                  Expect.isEmpty (Declare.errors (synthesising 1 62)) "synthesised, 62 deep: admitted"
+                  Expect.isEmpty (Declare.errors (arguing 62)) "an argument's default, 62 deep: admitted"
+
+                  match Declare.errors (synthesising 1 63) with
+                  | [ fault ] ->
+                      Expect.equal
+                          fault.At
+                          [ PathSegment.Key "unions"
+                            PathSegment.Index 0
+                            PathSegment.Key "byPresence"
+                            PathSegment.Index 1
+                            PathSegment.Key "synthesised"
+                            PathSegment.Key "g" ]
+                          "at the synthesised value"
+
+                      Expect.equal
+                          fault.Detail
+                          (pastBoundRead "union 'P', case 'B'" "the value it synthesises for member 'g'")
+                          "naming the case and the member, in the bound's words"
+                  | other -> failtestf "one refusal expected: %A" other
+
+                  match Declare.errors (arguing 63) with
+                  | [ fault ] ->
+                      Expect.equal
+                          fault.At
+                          [ PathSegment.Key "contracts"
+                            PathSegment.Index 0
+                            PathSegment.Key "methods"
+                            PathSegment.Index 0
+                            PathSegment.Key "arguments"
+                            PathSegment.Index 0
+                            PathSegment.Key "optionality"
+                            PathSegment.Key "default" ]
+                          "at the argument's default"
+
+                      Expect.equal
+                          fault.Detail
+                          (pastBoundRead "method 'c.m': argument 'g'" "the omit-at-default value")
+                          "naming the method and the argument"
+                  | other -> failtestf "one refusal expected: %A" other
+
+                  // 400 deep through a step of 62 lists ended the check in the encoder; it is refused unread.
+                  Expect.equal
+                      (onlyDetail (within 30.0 "Declare.errors" (fun () -> Declare.errors (synthesising 62 400))))
+                      [ pastBoundRead "union 'P', case 'B'" "the value it synthesises for member 'g'" ]
+                      "400 deep at a step of 62: refused")
+
+          testCase "the generators' value printer holds a caller's value to the bound" (fun _ ->
+              let checkedGrowing =
+                  checkedOf (vocabulary [ kind "K" [ f "g" (TRecord("G", [ TInt ])) Optional ] ] [] [ growing 1 ])
+
+              let at = TRecord("G", [ TInt ])
+
+              let refused (r: Result<string, CodegenError>) =
+                  match r with
+                  | Error(CodegenError.UnsupportedConstruct(construct, _, _)) -> construct
+                  | other -> failtestf "a refusal expected: %A" other
+
+              let sentence = pastBoundRead "an authored value" "a part of it"
+
+              Expect.isOk (Gen.fsharpValue checkedGrowing at (growingLiteral 62)) "F#: 62 deep printed"
+              Expect.isOk (Gen.typescriptValue checkedGrowing at (growingLiteral 62)) "TypeScript: 62 deep printed"
+              Expect.equal (refused (Gen.fsharpValue checkedGrowing at (growingLiteral 63))) sentence "F#: 63 refused"
+
+              Expect.equal
+                  (refused (Gen.typescriptValue checkedGrowing at (growingLiteral 63)))
+                  sentence
+                  "TypeScript: 63 refused"
+
+              Expect.equal
+                  (refused (Gen.fsharpValue checkedGrowing (List.fold (fun t _ -> TList t) TInt [ 1..64 ]) (VList [])))
+                  sentence
+                  "a type handed past the bound is refused too")
+
+          testCase
+              "a synthesised value, an argument's default and a printed value 400 deep answer on a one-megabyte stack"
+              (fun _ ->
+                  let answered =
+                      stagesAnswered
+                          """
+let rec lists k t = if k = 0 then t else TList(lists (k - 1) t)
+let growing s = record "G" [ "T" ] [ f "next" (TRecord("G", [ lists s (TVar "T") ])) Optional; f "v" (TVar "T") Optional ]
+let rec literal n = if n = 0 then VRecord [] else VRecord [ "next", literal (n - 1) ]
+let p : IdlUnion =
+    { Name = "P"; Params = []; Annotations = Annotations.Empty; TagRule = UnionTagRule.CaseName
+      Cases = [ case "A" [ f "ka" TStr Required; f "g" (TRecord("G", [ TInt ])) Optional ]; case "B" [ f "kb" TStr Required ] ]
+      Discrimination = UnionDiscrimination.ByPresence [ { Case = "A"; Key = "ka"; Synthesised = [] }; { Case = "B"; Key = "kb"; Synthesised = [ "g", literal 400 ] } ] }
+let argument : IdlArgument = { Name = "g"; Type = TRecord("G", [ TInt ]); Opt = OmitDefault(literal 400); Constraint = None; Doc = None }
+let m : IdlMethod =
+    { Id = "m"; Arguments = [ argument ]; Result = None; Shape = MethodShape.Call; Effect = { Host = ReadsHost; Determinism = Effect.deterministic }
+      Destination = false; ReadPolicy = MethodReadPolicy.Unstated; Idempotent = false; Authority = [ "reader" ]; Record = { Arguments = false; Result = false }
+      AuditKind = None; RateLimit = None; Serves = []; Doc = None }
+let refusal (idl: Idl) = match Declare.check idl with Ok _ -> "admitted" | Error e -> "refused: " + (List.head e).Detail
+stage "check, synthesised" (fun () -> refusal (vocab [ kind "K" [ f "p" (TUnion("P", [])) Required ] ] [ p ] [ growing 62 ]))
+stage "check, argument" (fun () -> refusal { vocab [ kind "K" [ f "x" TInt Required ] ] [] [ growing 62 ] with Contracts = [ { Name = "c"; Doc = None; Methods = [ m ] } ] })
+let printable = forged (vocab [ kind "K" [ f "g" (TRecord("G", [ TInt ])) Optional ] ] [] [ growing 62 ])
+stage "F# value" (fun () -> answered (Gen.fsharpValue printable (TRecord("G", [ TInt ])) (literal 400)))
+stage "TypeScript value" (fun () -> answered (Gen.typescriptValue printable (TRecord("G", [ TInt ])) (literal 400)))
+"""
+
+                  Expect.equal
+                      (answered |> List.map fst)
+                      [ "check, synthesised"; "check, argument"; "F# value"; "TypeScript value" ]
+                      "every stage answered"
+
+                  for name, answer in answered do
+                      if name.StartsWith "check" then
+                          Expect.stringContains answer "is read at a type that nests deeper than 64 levels" name
+                      else
+                          Expect.equal answer "refused" name)
 
           testCase
               "a literal read at the argument of a declaration growing it keeps its answer, on a one-megabyte stack"
