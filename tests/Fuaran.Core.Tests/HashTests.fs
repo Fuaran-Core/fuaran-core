@@ -15,8 +15,9 @@ module Fuaran.Core.Tests.HashTests
 open Expecto
 open Fuaran.Core
 
-/// The platform's own SHA-256, lowercase hex. Test-side only: `System.Security.Cryptography` does
-/// not exist under Fable, which is the whole reason `Hash.sha256Hex` is a pure implementation.
+/// The platform's own SHA-256, lowercase hex. Since Phase 781 it is also `Hash.sha256Hex`'s answer
+/// on .NET, so the rows that compare the public functions with it pin the UTF-8 encoder and the hex
+/// layout; the pure body (the Fable path) is held to it by its own rows below.
 let private bcl (s: string) =
     System.Security.Cryptography.SHA256.HashData(System.Text.UTF8Encoding(false).GetBytes s)
     |> Array.map (fun b -> b.ToString "x2")
@@ -151,6 +152,35 @@ let tests =
                       (Hash.utf8Bytes s)
                       (System.Text.UTF8Encoding(false).GetBytes s)
                       (sprintf "UTF-8 bytes for %d chars" s.Length)
+
+          // ---- (3) the pure body, which is the Fable path (Phase 781) ----
+
+          testCase "the pure body is the platform's digest on the known answers, the corpus and every length"
+          <| fun _ ->
+              // On .NET the public functions answer with the platform's digest, so only these rows reach
+              // the pure FIPS 180-4 body a browser host runs. The masked add it carries is a no-op here
+              // (see `.+.`); the cross-pipeline parity leg is what guards that half.
+              let pureBody (b: byte[]) = Hash.sha256BytesPure b
+
+              let platform (b: byte[]) =
+                  System.Security.Cryptography.SHA256.HashData b
+
+              let utf8 (s: string) = Hash.utf8Bytes s
+
+              for s in
+                  [ "abc"
+                    "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+                    System.String('a', 1_000_000) ]
+                  @ parityCorpus do
+                  Expect.equal (pureBody (utf8 s)) (platform (utf8 s)) (sprintf "the pure body for %d chars" s.Length)
+
+              let raw = Array.init 200 (fun i -> byte ((i * 151 + 7) % 256))
+
+              for n in 0..200 do
+                  Expect.equal
+                      (pureBody raw[0 .. n - 1])
+                      (platform raw[0 .. n - 1])
+                      (sprintf "the pure body over %d raw bytes" n)
 
           // ---- the byte-level form ----
 

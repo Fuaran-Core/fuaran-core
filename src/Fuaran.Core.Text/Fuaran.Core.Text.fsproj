@@ -29,6 +29,9 @@
     <InternalsVisibleTo Include="Fuaran.Core.Wire" />
     <InternalsVisibleTo Include="Fuaran.Core.Idl" />
     <InternalsVisibleTo Include="Fuaran.Core.Conformance" />
+    <!-- The suite holds the pure SHA-256 body (`Hash.sha256BytesPure`, the Fable path since Phase 781)
+         to the platform's digest on .NET. -->
+    <InternalsVisibleTo Include="Fuaran.Core.Tests" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="FSharp.Core" />

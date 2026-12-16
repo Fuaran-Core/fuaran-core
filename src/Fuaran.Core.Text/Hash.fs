@@ -181,14 +181,16 @@ module Hash =
     //  under a 32-bit checksum is seconds of search, so the two must never be interchanged; they are
     //  separately named here precisely so a call site says which regime it is in.
     //
-    //  WHY A PURE IMPLEMENTATION AND NOT `System.Security.Cryptography`. That namespace does not exist
-    //  under Fable, so a browser host needs a pure implementation regardless — and the load-bearing
-    //  constraint is that a digest taken by a server must verify in a browser. Using the platform's on
-    //  .NET and a pure one under Fable would create two code paths that must agree bit-for-bit on the
-    //  one primitive whose divergence silently breaks cross-host verification. One implementation,
-    //  pinned to the published FIPS 180-4 known-answer vectors AND proven byte-for-byte equal to the
-    //  platform's over a Unicode/emoji/block-boundary corpus, removes that divergence surface.
-    //  FSharp.Core-only, so the Fable-compile gate covers it like every other public surface.
+    //  TWO HOSTS, ONE ANSWER (Phase 781). On .NET the digest is the platform's
+    //  (`System.Security.Cryptography.SHA256.HashData`), which uses the processor's SHA instructions where
+    //  it has them. That namespace does not exist under Fable, so a browser host runs the pure FIPS 180-4
+    //  body below — and the load-bearing constraint is that a digest taken by a server must verify in a
+    //  browser. The two paths are held to one answer twice: the suite pins the pure body to the platform's
+    //  bytes on .NET over the FIPS 180-4 known-answer vectors and a Unicode/emoji/block-boundary corpus
+    //  (it is compiled on both hosts, internal, for exactly that), and the cross-pipeline parity leg
+    //  byte-compares `ParityVectors`' digests between the .NET and Fable builds. Until Phase 781 the pure
+    //  body was the .NET path too; it is unchanged, so the Fable answer is the one it always was.
+    //  FSharp.Core-only under Fable, so the Fable-compile gate covers it like every other public surface.
     //
     //  WHAT IT IS FOR, AND NOT FOR. For content-addressing, corruption detection, and as the digest
     //  under a signing ceremony a host supplies. NOT for authentication or secrecy on its own: there
@@ -198,7 +200,7 @@ module Hash =
     //
     //  Deliberately `uint32`-only (no `uint64`, no `BigInt`) with a manual nibble table rather than
     //  `ToString("x8")` — the arithmetic subset Fable's numeric emulation carries unambiguously.
-    //  Correct for any input under 512 MB.
+    //  The pure body is correct for any input under 512 MB.
     // ---------------------------------------------------------------------------------------------
 
     let private sha256K: uint32[] =
@@ -477,8 +479,8 @@ module Hash =
         hs[6] <- hs[6] .+. g
         hs[7] <- hs[7] .+. h
 
-    /// The hash: pad per FIPS 180-4 §5.1.1 and fold, returning the eight state words. Both public forms
-    /// below project from this, so the byte form and the hex form cannot drift.
+    /// The pure hash: pad per FIPS 180-4 §5.1.1 and fold, returning the eight state words, which
+    /// `sha256BytesPure` lays out as the digest's bytes.
     ///
     /// **The input is read where it lies (Phase 609).** Every whole 64-byte block is compressed straight
     /// from `input`; only the tail — the last partial block, the `0x80` marker and the bit length, one
@@ -535,10 +537,9 @@ module Hash =
 
     let private hexChars = "0123456789abcdef"
 
-    /// The raw 32-byte SHA-256 digest of arbitrary bytes. The byte-level form: a caller chaining a
-    /// digest into another pre-image, or handing it to a host-side signer, wants the bytes rather
-    /// than a hex round-trip.
-    let sha256Bytes (input: byte[]) : byte[] =
+    /// The pure body's raw 32-byte digest: the Fable path of `sha256Bytes`, and on .NET the reference the
+    /// suite holds the platform's answer to. Internal, so each host has one public answer.
+    let internal sha256BytesPure (input: byte[]) : byte[] =
         let words = sha256Words input
         let out = Array.zeroCreate<byte> 32
 
@@ -551,17 +552,26 @@ module Hash =
 
         out
 
-    /// Lowercase-hex SHA-256 of arbitrary bytes: one `char[64]`, eight nibbles a word, most
+    /// The raw 32-byte SHA-256 digest of arbitrary bytes. The byte-level form: a caller chaining a
+    /// digest into another pre-image, or handing it to a host-side signer, wants the bytes rather
+    /// than a hex round-trip. The platform's digest on .NET, the pure body under Fable (Phase 781).
+    let sha256Bytes (input: byte[]) : byte[] =
+#if FABLE_COMPILER
+        sha256BytesPure input
+#else
+        System.Security.Cryptography.SHA256.HashData input
+#endif
+
+    /// Lowercase-hex SHA-256 of arbitrary bytes: one `char[64]`, two nibbles a byte, most
     /// significant first (Phase 609).
     let sha256HexOfBytes (input: byte[]) : string =
-        let words = sha256Words input
+        let digest = sha256Bytes input
         let chars = Array.zeroCreate<char> 64
 
-        for i in 0..7 do
-            let v = words[i]
-
-            for k in 0..7 do
-                chars[i * 8 + k] <- hexChars[int ((v >>> (28 - k * 4)) &&& 0xFu)]
+        for i in 0..31 do
+            let b = int digest[i]
+            chars[i * 2] <- hexChars[b >>> 4]
+            chars[i * 2 + 1] <- hexChars[b &&& 0xF]
 
         System.String(chars)
 
