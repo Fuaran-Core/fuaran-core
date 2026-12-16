@@ -134,38 +134,45 @@ module TypeDepth =
     /// The levels `t` nests, a type variable standing for as many as `bound` gives it: the depth of
     /// the argument an instantiation binds it to, so the answer is the depth of `t` with that argument
     /// substituted, measured without building it. Iterative, so a type of any depth is measured
-    /// without exhausting the stack.
+    /// without exhausting the stack, and each part is measured once by its identity in memory: an
+    /// instantiated type shares its parts (a substitution places one argument at every position that
+    /// names its parameter), and read as a tree a chain of declarations doubling their argument
+    /// (`D1<T> { x: D2<tuple<T, T>> }`) holds a part once per path to it, exponentially many.
     let internal under (bound: string -> int) (t: IdlType) : int =
-        let mutable deepest = 0
-        let mutable work = [ t, 1 ]
-
-        while not work.IsEmpty do
-            let t, level = work.Head
-            work <- work.Tail
-
-            let reached =
-                match t with
-                | Parameter v -> level - 1 + bound v
-                | _ -> level
-
-            if reached > deepest then
-                deepest <- reached
-
+        let parts (t: IdlType) : IdlType list =
             match t with
             | Data
             | Parameter _
-            | Tree -> ()
-            | Element inner -> work <- (inner, level + 1) :: work
+            | Tree -> []
+            | Element inner -> [ inner ]
             | Parts parts
-            | Reference(_, _, parts) ->
-                for part in parts do
-                    work <- (part, level + 1) :: work
-            | Hosted h ->
-                match h.Wire with
-                | Some w -> work <- (w, level + 1) :: work
-                | None -> ()
+            | Reference(_, _, parts) -> parts
+            | Hosted h -> Option.toList h.Wire
 
-        deepest
+        let depth =
+            System.Collections.Generic.Dictionary<IdlType, int>(HashIdentity.Reference)
+
+        // A part is pushed to be opened, then, once each part it holds is measured, to be measured.
+        let work = System.Collections.Generic.Stack<IdlType * bool>()
+        work.Push((t, false))
+
+        while work.Count > 0 do
+            let t, opened = work.Pop()
+
+            if not (depth.ContainsKey t) then
+                if opened then
+                    depth[t] <-
+                        match t with
+                        | Parameter v -> bound v
+                        | _ -> 1 + (parts t |> List.fold (fun deepest p -> max deepest depth[p]) 0)
+                else
+                    work.Push((t, true))
+
+                    for p in parts t do
+                        if not (depth.ContainsKey p) then
+                            work.Push((p, false))
+
+        depth[t]
 
     /// The levels the type expression `t` nests ([[TypeDepth]]): a type variable is one level.
     let measure (t: IdlType) : int = under (fun _ -> 1) t

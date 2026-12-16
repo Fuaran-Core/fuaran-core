@@ -3294,6 +3294,25 @@ let private pastBoundRead (at: string) (what: string) =
         at
         what
 
+/// `D1<T> { x: D2<tuple<T, T>> } … Dn<T> { v: T }` held at `D1<str>`, as unions of one case or as
+/// records, with `v` declared `last`: each instantiation holds its argument twice, shared in memory,
+/// so the k-th is 2^k nodes printed out.
+let private doublingChain (asUnion: bool) (n: int) (last: Optionality) : Idl =
+    let at (i: int) (t: IdlType) = refer asUnion (sprintf "D%d" i) [ t ]
+
+    let chain =
+        [ for i in 1..n ->
+              declared
+                  asUnion
+                  (sprintf "D%d" i)
+                  [ "T" ]
+                  [ if i = n then
+                        f "v" (TVar "T") last
+                    else
+                        f "x" (at (i + 1) (TTuple [ TVar "T"; TVar "T" ])) Optional ] ]
+
+    vocabulary [ kind "K" [ f "g" (at 1 TStr) Optional ] ] (List.collect fst chain) (List.collect snd chain)
+
 [<Tests>]
 let deepAndWide =
     testList
@@ -4056,4 +4075,67 @@ for shape in [ "list"; "keyed map value" ] do
                               Expect.equal
                                   (Declare.errors (held a b) |> List.isEmpty)
                                   verdicts[(a, b)]
-                                  (sprintf "%s = %A at <%A, %A>: the check judges as the encoder does" name literal a b)) ]
+                                  (sprintf "%s = %A at <%A, %A>: the check judges as the encoder does" name literal a b))
+
+          testCase
+              "a chain doubling its argument is judged at once: its end's default refused at 40 and 60 declarations, the chain at 70 by name"
+              (fun _ ->
+                  // Each part of an instantiation is measured once however often it is held: measured as a
+                  // tree, the check took seconds at 26 declarations and gave no answer at 40.
+                  for asUnion in [ false; true ] do
+                      let what = if asUnion then "union" else "record"
+                      let inCase = if asUnion then " case 'Mk'" else ""
+
+                      let faults (n: int) (last: Optionality) =
+                          within 10.0 "Declare.errors" (fun () -> Declare.errors (doublingChain asUnion n last))
+                          |> onlyDetail
+
+                      for n in [ 40; 60 ] do
+                          match faults n (OmitDefault(VInt 0)) with
+                          | [ only ] ->
+                              Expect.stringStarts
+                                  only
+                                  (sprintf
+                                      "%s 'D%d'%s, field 'v': the omit-at-default value does not fit the field's type at the instantiation D%d<tuple<"
+                                      what
+                                      n
+                                      inCase
+                                      n)
+                                  (sprintf "%s, %d declarations: the default refused" what n)
+                          | other -> failtestf "one fault expected: %A" other
+
+                      Expect.isEmpty (faults 60 Optional) (what + ", 60 declarations without a default: admitted")
+
+                      match faults 70 Optional with
+                      | [ only ] ->
+                          Expect.stringStarts
+                              only
+                              (sprintf "%s 'D63'%s, field 'x': at D63<tuple<" what inCase)
+                              (what + ", 70 declarations: refused where the bound is passed, by name")
+
+                          Expect.stringContains only "nests deeper than 64 levels" "in the bound's words"
+                      | other -> failtestf "one fault expected: %A" other)
+
+          testCase "references to one declaration at many depths are not growth" (fun _ ->
+              // `D<T>` applies `E` at list^3<T>, list^6<T> … list^30<T>, and `E<T> { v: list^k<T> }`: no
+              // cycle, so finitely many instantiations, and at `D<int>` the deepest is `E<list^30<int>>`.
+              let lists (k: int) (t: IdlType) =
+                  List.fold (fun t _ -> TList t) t [ 1..k ]
+
+              let fanIn (inner: int) =
+                  vocabulary
+                      [ kind "K" [ f "g" (TRecord("D", [ TInt ])) Optional ] ]
+                      []
+                      [ record
+                            "D"
+                            [ "T" ]
+                            [ for k in 1..10 ->
+                                  f (sprintf "a%d" k) (TRecord("E", [ lists (3 * k) (TVar "T") ])) Optional ]
+                        record "E" [ "T" ] [ f "v" (lists inner (TVar "T")) Optional ] ]
+
+              Expect.isEmpty (Declare.errors (fanIn 20)) "51 levels at the deepest: admitted"
+
+              match Declare.errors (fanIn 40) |> onlyDetail with
+              | [ only ] ->
+                  Expect.stringStarts only "record 'E', field 'v': at E<list<" "71 levels at the deepest: refused"
+              | other -> failtestf "one fault expected: %A" other) ]

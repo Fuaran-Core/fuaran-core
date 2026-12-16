@@ -265,18 +265,17 @@ module internal Instantiations =
           Arguments = arguments
           Split = split }
 
-    /// The nodes of a graph that lie on a cycle holding one of the edges `marked` answers, by the
-    /// graph's strongly connected components (R. Tarjan, "Depth-first search and linear graph
-    /// algorithms", 1972), in time linear in the nodes and edges. A node lies on such a cycle exactly
-    /// where its component holds a marked edge between two of its own nodes: in a strongly connected
-    /// component every node and every edge inside it lie on one closed walk. Iterative, so a long
-    /// chain of declarations does not exhaust the stack.
-    let private onMarkedCycle
+    /// The strongly connected components of a graph (R. Tarjan, "Depth-first search and linear graph
+    /// algorithms", 1972), in time linear in the nodes and edges: each node's component, numbered in
+    /// the order the components close. A component closes only after every component it has an edge
+    /// to, so an edge between two components runs from the higher number to the lower, and the
+    /// numbers read downward are a topological order. Iterative, so a long chain of declarations does
+    /// not exhaust the stack.
+    let private components
         (successors: 'N -> 'E list)
         (target: 'E -> 'N)
-        (marked: 'E -> bool)
         (nodes: 'N list)
-        : Set<'N> when 'N: comparison =
+        : System.Collections.Generic.Dictionary<'N, int> =
         let index = System.Collections.Generic.Dictionary<'N, int>()
         let low = System.Collections.Generic.Dictionary<'N, int>()
         let componentOf = System.Collections.Generic.Dictionary<'N, int>()
@@ -326,13 +325,34 @@ module internal Instantiations =
                             let parent, _ = frames.Peek()
                             low[parent] <- min low[parent] low[n]
 
-        let expanding =
-            [ for n in nodes do
-                  for e in successors n do
-                      if marked e && componentOf[n] = componentOf[target e] then
-                          componentOf[n] ]
-            |> Set.ofList
+        componentOf
 
+    /// The components of [[components]] that hold one of the edges `marked` answers between two of
+    /// their own nodes: in a strongly connected component every node and every edge inside it lie on
+    /// one closed walk, so these are the components whose nodes lie on a cycle holding such an edge.
+    let private markedIn
+        (componentOf: System.Collections.Generic.Dictionary<'N, int>)
+        (successors: 'N -> 'E list)
+        (target: 'E -> 'N)
+        (marked: 'E -> bool)
+        (nodes: 'N list)
+        : Set<int> =
+        [ for n in nodes do
+              for e in successors n do
+                  if marked e && componentOf[n] = componentOf[target e] then
+                      componentOf[n] ]
+        |> Set.ofList
+
+    /// The nodes of a graph that lie on a cycle holding one of the edges `marked` answers
+    /// ([[markedIn]]).
+    let private onMarkedCycle
+        (successors: 'N -> 'E list)
+        (target: 'E -> 'N)
+        (marked: 'E -> bool)
+        (nodes: 'N list)
+        : Set<'N> when 'N: comparison =
+        let componentOf = components successors target nodes
+        let expanding = markedIn componentOf successors target marked nodes
         nodes |> List.filter (fun n -> expanding.Contains componentOf[n]) |> Set.ofList
 
     /// How many analyses this process has built (Phase 750): read by the suite's pin that a check
@@ -1151,20 +1171,26 @@ module internal Instantiations =
               FromRoots: (string * IdlType list) list
               Deepest: System.Collections.Generic.Dictionary<string * int, int>
               Unbounded: System.Collections.Generic.HashSet<string>
-              ReachedOnce: System.Collections.Generic.HashSet<string> }
+              Reached: System.Collections.Generic.HashSet<string> }
 
-    /// The levels each parameter of `declaration` stands for at the deepest argument it takes: one where
-    /// it takes none.
-    let private boundIn (depths: ArgumentDepths) (declaration: string) : string -> int =
-        let pars = depths.Declarations[declaration].Params
-
+    /// The levels each parameter of `declaration` (`pars`) stands for at the deepest argument its
+    /// position takes in `deepest`: one where it takes none.
+    let private standFor
+        (deepest: System.Collections.Generic.Dictionary<string * int, int>)
+        (declaration: string)
+        (pars: string list)
+        : string -> int =
         fun p ->
             match List.tryFindIndex ((=) p) pars with
             | Some i ->
-                match depths.Deepest.TryGetValue((declaration, i)) with
+                match deepest.TryGetValue((declaration, i)) with
                 | true, d -> d
                 | false, _ -> 1
             | None -> 1
+
+    /// The levels each parameter of `declaration` stands for where the roots reach it ([[standFor]]).
+    let private boundIn (depths: ArgumentDepths) (declaration: string) : string -> int =
+        standFor depths.Deepest declaration depths.Declarations[declaration].Params
 
     /// The deepest argument each parameter position takes, from `roots` ([[pastLimitIn]] says how).
     let argumentDepths (idl: Idl) (roots: IdlType list) : ArgumentDepths =
@@ -1181,62 +1207,134 @@ module internal Instantiations =
 
         let fromRoots = roots |> List.collect writtenIn |> List.filter arity
 
+        // The declarations the roots reach, through what each enters.
+        let reached = System.Collections.Generic.HashSet<string>()
+        let frontier = System.Collections.Generic.Queue<string>()
+
+        let reach (target: string) =
+            if reached.Add target then
+                frontier.Enqueue target
+
+        for target, _ in fromRoots do
+            reach target
+
+        while frontier.Count > 0 do
+            for target, _ in entered[frontier.Dequeue()] do
+                reach target
+
+        // Each argument a position takes, with the declaration whose reference applies it (none at a
+        // root's, whose parameters stand for one level).
+        let offered =
+            System.Collections.Generic.Dictionary<string * int, (string option * IdlType) list>(HashIdentity.Structural)
+
+        let offer (source: string option) (target: string, args: IdlType list) =
+            for j, a in List.indexed args do
+                offered[(target, j)] <-
+                    (source, a)
+                    :: (match offered.TryGetValue((target, j)) with
+                        | true, earlier -> earlier
+                        | false, _ -> [])
+
+        fromRoots |> List.iter (offer None)
+
+        for d in reached do
+            entered[d] |> List.iter (offer (Some d))
+
+        // The parameter graph over the reached declarations ([[Instantiations]]): an edge from a
+        // position to each position an argument naming its parameter is applied at, expanding where
+        // the argument is more than the parameter itself.
+        let parametersIn (t: IdlType) : Set<string> =
+            let mutable found = Set.empty
+            let mutable work = [ t ]
+
+            while not work.IsEmpty do
+                let t = work.Head
+                work <- work.Tail
+
+                match t with
+                | Data
+                | Tree -> ()
+                | Parameter v -> found <- found.Add v
+                | Element inner -> work <- inner :: work
+                | Parts parts
+                | Reference(_, _, parts) -> work <- parts @ work
+                | Hosted h -> work <- Option.toList h.Wire @ work
+
+            found
+
+        let positions =
+            [ for d in reached do
+                  for i in 0 .. declarations[d].Params.Length - 1 -> d, i ]
+
+        let edges =
+            System.Collections.Generic.Dictionary<string * int, ((string * int) * bool) list>(HashIdentity.Structural)
+
+        for d in reached do
+            let pars = declarations[d].Params
+
+            for target, args in entered[d] do
+                for j, a in List.indexed args do
+                    let named = parametersIn a
+
+                    for i, p in List.indexed pars do
+                        if named.Contains p then
+                            let expands =
+                                match a with
+                                | Parameter _ -> false
+                                | _ -> true
+
+                            edges[(d, i)] <-
+                                ((target, j), expands)
+                                :: (match edges.TryGetValue((d, i)) with
+                                    | true, earlier -> earlier
+                                    | false, _ -> [])
+
+        let successors (position: string * int) =
+            match edges.TryGetValue position with
+            | true, out -> out
+            | false, _ -> []
+
+        let componentOf = components successors fst positions
+        let expanding = markedIn componentOf successors fst snd positions
+
+        let growing =
+            System.Collections.Generic.HashSet<string>(
+                positions
+                |> Seq.filter (fun n -> expanding.Contains componentOf[n])
+                |> Seq.map fst
+            )
+
+        // The deepest argument at each position, one component at a time in topological order: every
+        // edge into a component comes from one already measured, and every edge inside one that does
+        // not grow copies an argument, which adds nothing, so its positions share one depth.
         let deepest =
             System.Collections.Generic.Dictionary<string * int, int>(HashIdentity.Structural)
 
-        let passes =
-            System.Collections.Generic.Dictionary<string * int, int>(HashIdentity.Structural)
+        let boundAt (source: string option) : string -> int =
+            match source with
+            | None -> fun _ -> 1
+            | Some d -> standFor deepest d declarations[d].Params
 
-        let growing = System.Collections.Generic.HashSet<string>()
-        let reachedOnce = System.Collections.Generic.HashSet<string>()
-        let queue = System.Collections.Generic.Queue<string>()
+        for _, members in positions |> List.groupBy (fun n -> componentOf[n]) |> List.sortByDescending fst do
+            let inside =
+                System.Collections.Generic.HashSet<string * int>(members, HashIdentity.Structural)
 
-        let positions =
-            declarations |> Map.toSeq |> Seq.sumBy (fun (_, d) -> d.Params.Length)
+            let copies (source: string option) (a: IdlType) =
+                match source, a with
+                | Some d, Parameter p ->
+                    match List.tryFindIndex ((=) p) declarations[d].Params with
+                    | Some i -> inside.Contains((d, i))
+                    | None -> false
+                | _ -> false
 
-        let offer (bound: string -> int) (target: string, args: IdlType list) =
-            let mutable deeper = false
+            let depth =
+                members
+                |> List.collect (fun n -> offered[n])
+                |> List.filter (fun (source, a) -> not (copies source a))
+                |> List.fold (fun found (source, a) -> max found (TypeDepth.under (boundAt source) a)) 1
 
-            for j, a in List.indexed args do
-                let d = TypeDepth.under bound a
-
-                match deepest.TryGetValue((target, j)) with
-                | true, before when before >= d -> ()
-                | _ ->
-                    let n =
-                        match passes.TryGetValue((target, j)) with
-                        | true, n -> n + 1
-                        | false, _ -> 1
-
-                    passes[(target, j)] <- n
-                    deepest[(target, j)] <- d
-                    deeper <- true
-
-                    if n > 2 * positions + 2 then
-                        growing.Add target |> ignore
-
-            if (reachedOnce.Add target || deeper) && not (growing.Contains target) then
-                queue.Enqueue target
-
-        for r in fromRoots do
-            offer (fun _ -> 1) r
-
-        while queue.Count > 0 do
-            let d = queue.Dequeue()
-
-            if not (growing.Contains d) then
-                let pars = declarations[d].Params
-
-                let bound p =
-                    match List.tryFindIndex ((=) p) pars with
-                    | Some i ->
-                        match deepest.TryGetValue((d, i)) with
-                        | true, found -> found
-                        | false, _ -> 1
-                    | None -> 1
-
-                for r in entered[d] do
-                    offer bound r
+            for n in members do
+                deepest[n] <- depth
 
         // Every declaration a growing one reaches, through what it enters.
         let unbounded = System.Collections.Generic.HashSet<string>(growing)
@@ -1252,7 +1350,7 @@ module internal Instantiations =
           FromRoots = fromRoots
           Deepest = deepest
           Unbounded = unbounded
-          ReachedOnce = reachedOnce }
+          Reached = reached }
 
     /// The levels each parameter of the record (`isRecord`) or union `name` stands for where the
     /// roots reach it, at the deepest argument it takes there; one where the declaration is not
@@ -1260,7 +1358,7 @@ module internal Instantiations =
     let parameterDepth (depths: ArgumentDepths) (isRecord: bool) (name: string) : string -> int =
         let key = if isRecord then recordKey name else unionKey name
 
-        if depths.ReachedOnce.Contains key && not (depths.Unbounded.Contains key) then
+        if depths.Reached.Contains key && not (depths.Unbounded.Contains key) then
             boundIn depths key
         else
             fun _ -> 1
@@ -1271,23 +1369,25 @@ module internal Instantiations =
     ///
     /// Every reference written in a wire member is followed ([[written]]), so what any generator
     /// names is held to the limit as what a document holds is. The deepest argument each parameter
-    /// position takes is found as a longest path is (R. Bellman, "On a routing problem", 1958), by a
-    /// worklist, from the depths of the arguments and never from the arguments built: a member's
-    /// depth at an instantiation is its depth with each parameter standing for its argument's
-    /// ([[TypeDepth.under]]), and the deepest is reached at each parameter's deepest argument. A
-    /// position still deepening after as many passes as there are positions lies on or past a cycle
-    /// that grows its argument (`G<T> { next: G<list<T>> }`): its declaration has no finite set of
-    /// instantiations, and it and every declaration it reaches are left to the walks that read
-    /// arguments in classes, never built here. Where a member passes the limit, the instantiation
-    /// named is the first found breadth-first in which one does, each one built only from arguments
-    /// within the limit; past [[limit]] generic instantiations the declaration and member are named
-    /// without one.
+    /// position takes is found from the depths of the arguments and never from the arguments built:
+    /// a member's depth at an instantiation is its depth with each parameter standing for its
+    /// argument's ([[TypeDepth.under]]), and the deepest is reached at each parameter's deepest
+    /// argument. The positions that grow and the deepest arguments are read off the parameter graph
+    /// of the reached declarations ([[Instantiations]]), once. A position whose strongly connected
+    /// component holds an expanding edge lies on a cycle that grows its argument
+    /// (`G<T> { next: G<list<T>> }`): its declaration has no finite set of instantiations, and it and
+    /// every declaration it reaches are left to the walks that read arguments in classes, never built
+    /// here. Every other edge inside a component copies an argument, so the deepest arguments are one
+    /// longest-path pass over the components in topological order, each argument applied measured
+    /// once. Where a member passes the limit, the instantiation named is the first found
+    /// breadth-first in which one does, each one built only from arguments within the limit; past
+    /// [[limit]] generic instantiations the declaration and member are named without one.
     let pastLimitIn (depths: ArgumentDepths) : PastLimit option =
         let declarations = depths.Declarations
         let entered = depths.Entered
         let fromRoots = depths.FromRoots
         let unbounded = depths.Unbounded
-        let reachedOnce = depths.ReachedOnce
+        let reached = depths.Reached
         let boundIn = boundIn depths
 
         let pastAt (declaration: string) (bound: string -> int) : IdlType option =
@@ -1295,7 +1395,7 @@ module internal Instantiations =
             |> List.tryFind (fun m -> TypeDepth.under bound m > TypeDepth.limit)
 
         let first =
-            reachedOnce
+            reached
             |> Seq.filter (fun d -> not (unbounded.Contains d) && not declarations[d].Params.IsEmpty)
             |> Seq.tryPick (fun d -> pastAt d (boundIn d) |> Option.map (fun m -> d, m))
 
@@ -1303,16 +1403,23 @@ module internal Instantiations =
         | None -> None
         | Some(declaration, m) ->
             // The instantiation to name: breadth-first from the roots, each built only from arguments
-            // within the limit, so each is safe to build and to spell.
+            // within the limit, so each is safe to build and to spell. An instantiation is known by its
+            // arguments' interned numbers: they share their parts, so hashing them as trees would read a
+            // shared part once per path to it.
+            let interned = Interner<IdlType>(split)
+
             let seen =
-                System.Collections.Generic.HashSet<string * IdlType list>(HashIdentity.Structural)
+                System.Collections.Generic.HashSet<string * int list>(HashIdentity.Structural)
 
             let order = System.Collections.Generic.Queue<string * IdlType list>()
             let mutable generic = 0
             let mutable found = None
 
             let visit (declaration: string, args: IdlType list) =
-                if not (unbounded.Contains declaration) && seen.Add((declaration, args)) then
+                if
+                    not (unbounded.Contains declaration)
+                    && seen.Add((declaration, args |> List.map interned.Id))
+                then
                     if not args.IsEmpty then
                         generic <- generic + 1
 
