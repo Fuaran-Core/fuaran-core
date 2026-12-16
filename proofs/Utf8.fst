@@ -13,7 +13,7 @@
    writes the replacement character's bytes, as the platform does — and then a lone D800, a lone
    DFFF and U+FFFD itself are ONE byte string. Replacement only moves which strings collide.
 
-   WHAT IS MODELLED. `Hash.utf8Bytes` (src/Fuaran.Core.Tree/Hash.fs), clause for clause and in its
+   WHAT IS MODELLED. `Hash.utf8Bytes` (src/Fuaran.Core.Text/Hash.fs), clause for clause and in its
    own branch order: one byte below U+0080, two below U+0800, the four-byte arm for a high
    surrogate FOLLOWED AT ONCE BY A LOW ONE, the three replacement bytes for any other surrogate,
    and three bytes for the rest of the BMP. Beside it `Hash.firstIllFormedUnit` and

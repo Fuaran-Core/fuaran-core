@@ -588,8 +588,9 @@ module OpStream =
 
     /// Chain `ops` onto a stream whose length is `seq0` and whose tip hash is `prev0`, applying each
     /// op in turn: the new records in order and the final state, or the first rejection with its index
-    /// in `ops`. Nothing is copied; the caller splices the new records on once.
-    let private chainOps
+    /// in `ops`. Nothing is copied; the caller splices the new records on once. Internal so the
+    /// compacted stream's batch verbs chain the same way (Phase 867).
+    let internal chainOps
         (s: Stream<'Op, 'State, 'Rej>)
         (actor: Actor)
         (seq0: int)
@@ -882,3 +883,99 @@ module OpStream =
             appendIfCore s expectedHead actor op state records
             |> Result.map (fun (state', records', entry) ->
                 AppendOutcome.Appended(state', records', KeyIndex.add key entry index))
+
+    // ---- batch compare-and-append (Phase 867) ----
+
+    /// The key index after a batch under `key` lands `added` (Phase 867): `key` bound to the batch's FIRST
+    /// record, first-wins as `KeyIndex.add`, or `index` unchanged when the batch chained nothing. Shared
+    /// with the compacted stream's twin so the two cannot record a batch differently.
+    let internal indexBatch (key: string) (added: OpRecord<'Op> list) (index: KeyIndex) : KeyIndex =
+        match added with
+        | [] -> index
+        | first :: _ -> KeyIndex.add key { Seq = first.Seq; Hash = first.Hash } index
+
+    /// The batch compare-and-append core: `chainOps` behind the head check, both at the tip read once.
+    /// Answers the advanced state, the extended stream and the records the batch added.
+    let private appendManyIfCore
+        (s: Stream<'Op, 'State, 'Rej>)
+        (expectedHead: string)
+        (actor: Actor)
+        (ops: 'Op list)
+        (state: 'State)
+        (records: OpRecord<'Op> list)
+        : Result<'State * OpRecord<'Op> list * OpRecord<'Op> list, AppendRejection<int * 'Rej>> =
+        let n, actualHead = tip s.Config records
+
+        if expectedHead <> actualHead then
+            Error(AppendRejection.StaleHead(expectedHead, actualHead))
+        else
+            match chainOps s actor n actualHead ops state with
+            | Error e -> Error(AppendRejection.Domain e)
+            | Ok(state', added) -> Ok(state', records @ added, added)
+
+    /// Batch compare-and-append (Phase 867): chain `ops`, all or none, **only if** the stream's current
+    /// head is `expectedHead` — several ops of one decision under ONE guard. The contract:
+    ///
+    /// - **At the head** it is `appendMany`: the same state and the same records, byte for byte, in one
+    ///   walk of the stream and one copy for the whole batch.
+    /// - **At any other head** it is `Error (AppendRejection.StaleHead (expectedHead, actualHead))`,
+    ///   naming both, and it changes nothing: no op is applied and nothing is chained.
+    /// - **An op the witness refuses part-way** refuses the whole batch:
+    ///   `Error (AppendRejection.Domain (i, rej))`, `i` the refused op's index in `ops`, and nothing is
+    ///   chained — not even the ops before it.
+    /// - **An empty batch** is decided by the head alone: at the head it is `Ok (state, records)`, the
+    ///   state and stream unchanged; at any other head it is `StaleHead`, as any batch is. The guard is
+    ///   checked before the batch is read.
+    /// - **A batch of one** is `appendIf` of its op, with a refusal `Domain (0, rej)` where `appendIf`
+    ///   answers `Domain rej`.
+    ///
+    /// Value-level, like `appendIf`: the host owns the critical section that serialises
+    /// read-check-append against its storage (GP3/GP6). Total — never throws (GP4).
+    let appendManyIf
+        (s: Stream<'Op, 'State, 'Rej>)
+        (expectedHead: string)
+        (actor: Actor)
+        (ops: 'Op list)
+        (state: 'State)
+        (records: OpRecord<'Op> list)
+        : Result<'State * OpRecord<'Op> list, AppendRejection<int * 'Rej>> =
+        appendManyIfCore s expectedHead actor ops state records
+        |> Result.map (fun (state', records', _) -> state', records')
+
+    /// The idempotent batch compare-and-append (Phase 867): `appendManyIf` under ONE invocation key,
+    /// checked first, as `appendIdempotentIf` checks it. The contract:
+    ///
+    /// - **A key `index` holds** is `Ok (AppendOutcome.Duplicate entry)`, naming the entry the key first
+    ///   produced, **whatever the head** and whatever `ops` holds, and it changes nothing: the reducer
+    ///   never runs and nothing is chained. The lost-ack retry of a batch converges.
+    /// - **A fresh key** is `appendManyIf`: a stale head is `StaleHead` naming both, a part-way refusal
+    ///   is `Domain (i, rej)`, and in both the stream and the index are unchanged, so the key stays
+    ///   fresh for a corrected retry. At the head the outcome is
+    ///   `AppendOutcome.Appended (state', records', index')`, with `state'` and `records'` exactly
+    ///   `appendMany`'s.
+    /// - **The key index records a batch under its one key, at the batch's FIRST record**:
+    ///   `index'` is `KeyIndex.add key { Seq; Hash }` of the first record chained — so `KeyIndex.ofStream`
+    ///   with a `keyOf` that maps each of the batch's ops to `key` rebuilds it (first-wins). The batch's
+    ///   other records are not indexed.
+    /// - **An empty batch under a fresh key** at the head is `Appended (state, records, index)`, all
+    ///   three unchanged: nothing landed, so there is no entry to name and the key stays fresh. At any
+    ///   other head it is `StaleHead`.
+    /// - **A batch of one** is `appendIdempotentIf` of its op, with a refusal `Domain (0, rej)`.
+    ///
+    /// Value-level, like `appendIdempotentIf`; total — never throws (GP4).
+    let appendManyIdempotentIf
+        (s: Stream<'Op, 'State, 'Rej>)
+        (key: string)
+        (expectedHead: string)
+        (actor: Actor)
+        (ops: 'Op list)
+        (state: 'State)
+        (index: KeyIndex)
+        (records: OpRecord<'Op> list)
+        : Result<AppendOutcome<'Op, 'State>, AppendRejection<int * 'Rej>> =
+        match KeyIndex.tryFind key index with
+        | Some existing -> Ok(AppendOutcome.Duplicate existing)
+        | None ->
+            appendManyIfCore s expectedHead actor ops state records
+            |> Result.map (fun (state', records', added) ->
+                AppendOutcome.Appended(state', records', indexBatch key added index))

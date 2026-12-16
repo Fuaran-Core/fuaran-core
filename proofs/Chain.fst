@@ -4000,6 +4000,1029 @@ let signed_head_rejects_splice
     (build_chain h show enc_op genesis PZero (apply_splice cs sp))
 
 (* ======================================================================================
+   9. The compare-and-append, the idempotent append and total replay (Phase 868; F#: `OpStream.head`,
+      `appendIf`, `appendManyIf`, `appendIdempotent`, `appendIdempotentIf`, `appendManyIdempotentIf`
+      and `indexBatch` in Chain.fs; `Compacted.head`, `appendIfTo`, `appendManyIfTo`,
+      `appendIdempotentTo` and `appendManyIdempotentIfTo` in Compacted.fs; `OpStream.replay`).
+
+   Four contracts the op-stream's callers rely on, each a theorem over the verbs as written:
+
+     - `cas_append` and `cas_append_many` — the compare-and-append, single and batch. At the stream's
+       head the verb IS the plain append: the single verb is `append_with` (the record `append` mints
+       at the head's sequence, linked to the head, with the reducer applied), and the batch is
+       `append_each`, `append_with` folded over the ops, each reading the head the one before it
+       left, all or none — the first refusal answers `Domain` with its index in the batch and keeps
+       nothing. At any other head both are `StaleHead (expected, actual)`, and that answer reads
+       neither the reducer, the state, the actor nor the ops, so nothing was applied or chained.
+       `cas_batch_of_one` is D317's "a batch of one is appendIf".
+     - `cas_no_lost_update` — of two writers that read one head of one stream, whichever lands a
+       record first, the other is refused `StaleHead`, single verb or batch, in either order. It
+       spends ONE named premise, `append_moves_the_head`: a run of one or more records chained from
+       a head ends at a different head. Nothing else in this file needs it, and without it the
+       theorem is false (a hash that returns its predecessor makes the second writer land).
+     - `idempotent_append_converges` — a key the index holds answers `Duplicate` naming its entry,
+       under every head, every batch and every reducer; a fresh key is the compare-and-append, and
+       when it lands the returned index names the batch's FIRST record under the key, changes no
+       other key, and is the first-wins rebuild of the records the batch added — so the retry of a
+       landed batch converges on that entry whatever the head has become.
+     - `total_witness_replays` — a reducer that never refuses replays every stream to a state, and
+       that state is the left fold of the reducer over the stream's ops, under no hypothesis on the
+       chain; with it every in-range compaction succeeds (`total_witness_compacts`).
+
+   Every verb is written ONCE over an `anchor` — the sequence a run's first record carries and the
+   hash it links to (production's `Anchor`, Phase 530) — so each theorem holds of a stream from its
+   genesis and of a compacted stream's tail from its snapshot's boundary alike:
+   `append_with_at_genesis` and `append_with_at_boundary` tie the plain append to section 7b's
+   `append_full` and `append_to`, and through `append_after_compact` to each other. *)
+
+(* F#: `Anchor` (Phase 530). A stream's own anchor is its genesis at sequence zero; a compacted
+   stream's tail hangs from `{ Seq = snap.Seq; PrevHash = snap.PrevHash }`. *)
+type anchor = { aseq: pos; aprev: string }
+
+(* F#: `ChainShape.tipBy` — the anchor the next record hangs from, in ONE walk: the anchor's sequence
+   advanced by the run's length, and the run's last hash (the anchor's own on an empty run).
+   `OpStream.head` and `Compacted.head` are its `aprev`. *)
+let rec tip (#op: eqtype) (at: anchor) (rs: list (record op)) : Tot anchor (decreases rs) =
+  match rs with
+  | [] -> at
+  | r :: t -> tip ({ aseq = PSucc at.aseq; aprev = r.rhash }) t
+
+(* F#: what a verb that lands answers — the state and the whole extended stream — beside the records
+   it added, which production's cores hold too (`appendAt`'s entry, `appendManyIfCore`'s `added`). *)
+type landed (op: eqtype) (st: Type0) = { lstate: st; lrecords: list (record op); ladded: list (record op) }
+
+(* F#: `Result<_, AppendRejection<'Rej>>` — the landing, `StaleHead (expected, actual)`, or the
+   witness's rejection forwarded as `Domain`. *)
+type cas (ok: Type0) (rej: Type0) =
+  | CasOk : ok -> cas ok rej
+  | StaleHead : string -> string -> cas ok rej
+  | Domain : rej -> cas ok rej
+
+(* F#: the `int * 'Rej` a batch's `Domain` carries — the refused op's index in the batch. *)
+type at_index (rej: Type0) =
+  | AtIndex : pos -> rej -> at_index rej
+
+(* F#: `AppendOutcome` — the key was fresh and the ops landed, or the entry the key first produced. *)
+type outcome (op: eqtype) (st: Type0) =
+  | Appended : st -> list (record op) -> list kentry -> outcome op st
+  | Duplicate : kentry -> outcome op st
+
+(* ---- the specification: the plain append, once and folded ---- *)
+
+(* F#: `OpStream.append` (at the genesis anchor) and `Compacted.appendTo` (at the snapshot's boundary)
+   — the op applied to the state, and the record minted at the anchor's sequence plus the stream's
+   length, linked to the stream's head; or the rejection, and nothing. Written with `last_hash` and
+   `plen`, not with `tip`, so the verbs below are held to a reading the code does not share. *)
+let append_with
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (apply: op -> st -> applied st rej)
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (enc_op: op -> string)
+  (from: anchor)
+  (a: string)
+  (o: op)
+  (s: st)
+  (rs: list (record op))
+  : Tot (applied (landed op st) rej) =
+  match apply o s with
+  | Refused e -> Refused e
+  | Applied s' ->
+    let r = append_rec h show enc_op (last_hash from.aprev rs) (padd from.aseq (plen rs)) a o in
+    Applied ({ lstate = s'; lrecords = snoc rs r; ladded = [r] })
+
+(* The batch's meaning: `append_with` folded over the ops, each op appended to the stream the one
+   before it left, the first refusal named by its index `i` in the batch and nothing kept. *)
+let rec append_each
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (apply: op -> st -> applied st rej)
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (enc_op: op -> string)
+  (from: anchor)
+  (a: string)
+  (i: pos)
+  (os: list op)
+  (s: st)
+  (rs: list (record op))
+  : Tot (applied (landed op st) (at_index rej)) (decreases os) =
+  match os with
+  | [] -> Applied ({ lstate = s; lrecords = rs; ladded = [] })
+  | o :: t ->
+    (match append_with apply h show enc_op from a o s rs with
+     | Refused e -> Refused (AtIndex i e)
+     | Applied l ->
+       (match append_each apply h show enc_op from a (PSucc i) t l.lstate l.lrecords with
+        | Refused x -> Refused x
+        | Applied l' -> Applied ({ lstate = l'.lstate; lrecords = l'.lrecords; ladded = app l.ladded l'.ladded })))
+
+(* ---- the verbs, as the code computes them ---- *)
+
+(* F#: `chainOps`'s result — the state after the last op and the records in order, or the first
+   refusal with its index. *)
+type chained (op: eqtype) (st: Type0) (rej: Type0) =
+  | Chained : st -> list (record op) -> chained op st rej
+  | RefusedAt : pos -> rej -> chained op st rej
+
+(* F#: `OpStream.chainOps` — the ops chained from the anchor `at`, each applied and then linked at the
+   running tip, `i` the op's index in the batch. *)
+let rec chain_ops
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (apply: op -> st -> applied st rej)
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (enc_op: op -> string)
+  (a: string)
+  (at: anchor)
+  (i: pos)
+  (os: list op)
+  (s: st)
+  : Tot (chained op st rej) (decreases os) =
+  match os with
+  | [] -> Chained s []
+  | o :: t ->
+    (match apply o s with
+     | Refused e -> RefusedAt i e
+     | Applied s' ->
+       let r = append_rec h show enc_op at.aprev at.aseq a o in
+       (match chain_ops apply h show enc_op a ({ aseq = PSucc at.aseq; aprev = r.rhash }) (PSucc i) t s' with
+        | RefusedAt j e -> RefusedAt j e
+        | Chained s'' added -> Chained s'' (r :: added)))
+
+(* F#: `appendIfCore` behind `appendIf`, and `Compacted.appendIfTo` — the tip read once, the head
+   compared, then the op applied and its record chained at the tip with `records @ [ r ]`. *)
+let append_if_from
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (apply: op -> st -> applied st rej)
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (enc_op: op -> string)
+  (from: anchor)
+  (expected: string)
+  (a: string)
+  (o: op)
+  (s: st)
+  (rs: list (record op))
+  : Tot (cas (landed op st) rej) =
+  let at = tip from rs in
+  if not (expected = at.aprev)
+  then StaleHead expected at.aprev
+  else
+    match apply o s with
+    | Refused e -> Domain e
+    | Applied s' ->
+      let r = append_rec h show enc_op at.aprev at.aseq a o in
+      CasOk ({ lstate = s'; lrecords = app rs [r]; ladded = [r] })
+
+(* F#: `appendManyIfCore` behind `appendManyIf`, and `Compacted.appendManyIfTo`'s core — the tip read
+   once, the head compared, then `chainOps` from the tip and `records @ added`. *)
+let append_many_if_from
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (apply: op -> st -> applied st rej)
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (enc_op: op -> string)
+  (from: anchor)
+  (expected: string)
+  (a: string)
+  (os: list op)
+  (s: st)
+  (rs: list (record op))
+  : Tot (cas (landed op st) (at_index rej)) =
+  let at = tip from rs in
+  if not (expected = at.aprev)
+  then StaleHead expected at.aprev
+  else
+    match chain_ops apply h show enc_op a at PZero os s with
+    | RefusedAt i e -> Domain (AtIndex i e)
+    | Chained s' added -> CasOk ({ lstate = s'; lrecords = app rs added; ladded = added })
+
+(* F#: `KeyIndex.tryFind` — the entry a key first produced, which the first-wins list holds first. *)
+let rec kfind (k: string) (idx: list kentry) : Tot (found kentry) (decreases idx) =
+  match idx with
+  | [] -> Missing
+  | e :: t -> if e.kkey = k then Found e else kfind k t
+
+(* F#: `OpStream.indexBatch` — the key bound to the FIRST record a landing added, first-wins, or the
+   index unchanged when it added none. The single verbs index their one record the same way. *)
+let index_batch (#op: eqtype) (key: string) (added: list (record op)) (idx: list kentry) : Tot (list kentry) =
+  match added with
+  | [] -> idx
+  | r :: _ -> kadd idx key r.rseq r.rhash
+
+(* F#: `appendIdempotentIf` — the key checked first, under any head; a fresh key is the
+   compare-and-append, its landing indexed. *)
+let append_idempotent_if_from
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (apply: op -> st -> applied st rej)
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (enc_op: op -> string)
+  (from: anchor)
+  (key: string)
+  (expected: string)
+  (a: string)
+  (o: op)
+  (s: st)
+  (idx: list kentry)
+  (rs: list (record op))
+  : Tot (cas (outcome op st) rej) =
+  match kfind key idx with
+  | Found e -> CasOk (Duplicate e)
+  | Missing ->
+    (match append_if_from apply h show enc_op from expected a o s rs with
+     | StaleHead x y -> StaleHead x y
+     | Domain e -> Domain e
+     | CasOk l -> CasOk (Appended l.lstate l.lrecords (index_batch key l.ladded idx)))
+
+(* F#: `appendManyIdempotentIf` and `Compacted.appendManyIdempotentIfTo`. *)
+let append_many_idempotent_if_from
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (apply: op -> st -> applied st rej)
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (enc_op: op -> string)
+  (from: anchor)
+  (key: string)
+  (expected: string)
+  (a: string)
+  (os: list op)
+  (s: st)
+  (idx: list kentry)
+  (rs: list (record op))
+  : Tot (cas (outcome op st) (at_index rej)) =
+  match kfind key idx with
+  | Found e -> CasOk (Duplicate e)
+  | Missing ->
+    (match append_many_if_from apply h show enc_op from expected a os s rs with
+     | StaleHead x y -> StaleHead x y
+     | Domain e -> Domain e
+     | CasOk l -> CasOk (Appended l.lstate l.lrecords (index_batch key l.ladded idx)))
+
+(* F#: `appendIdempotent` and `Compacted.appendIdempotentTo` — the key checked, then the plain append
+   at the tip, with no head to compare. *)
+let append_idempotent_from
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (apply: op -> st -> applied st rej)
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (enc_op: op -> string)
+  (from: anchor)
+  (key: string)
+  (a: string)
+  (o: op)
+  (s: st)
+  (idx: list kentry)
+  (rs: list (record op))
+  : Tot (applied (outcome op st) rej) =
+  match kfind key idx with
+  | Found e -> Applied (Duplicate e)
+  | Missing ->
+    let at = tip from rs in
+    (match apply o s with
+     | Refused e -> Refused e
+     | Applied s' ->
+       let r = append_rec h show enc_op at.aprev at.aseq a o in
+       Applied (Appended s' (app rs [r]) (kadd idx key r.rseq r.rhash)))
+
+(* ---- the list arithmetic the theorems spend ---- *)
+
+let rec tip_reads_the_head (#op: eqtype) (at: anchor) (rs: list (record op))
+  : Lemma (ensures tip at rs == ({ aseq = padd at.aseq (plen rs); aprev = last_hash at.aprev rs }))
+    (decreases rs) =
+  match rs with
+  | [] -> ()
+  | r :: t ->
+    tip_reads_the_head ({ aseq = PSucc at.aseq; aprev = r.rhash }) t;
+    padd_succ at.aseq (plen t)
+
+let rec snoc_is_app (#a: Type0) (l: list a) (x: a) : Lemma (ensures snoc l x == app l [x]) (decreases l) =
+  match l with
+  | [] -> ()
+  | _ :: t -> snoc_is_app t x
+
+let rec app_nil_right (#a: Type0) (l: list a) : Lemma (ensures app l [] == l) (decreases l) =
+  match l with
+  | [] -> ()
+  | _ :: t -> app_nil_right t
+
+let rec app_snoc (#a: Type0) (l: list a) (x: a) (m: list a)
+  : Lemma (ensures app (snoc l x) m == app l (x :: m)) (decreases l) =
+  match l with
+  | [] -> ()
+  | _ :: t -> app_snoc t x m
+
+let rec plen_snoc (#a: Type0) (l: list a) (x: a) : Lemma (ensures plen (snoc l x) == PSucc (plen l)) (decreases l) =
+  match l with
+  | [] -> ()
+  | _ :: t -> plen_snoc t x
+
+let rec last_hash_snoc (#op: eqtype) (p: string) (l: list (record op)) (r: record op)
+  : Lemma (ensures last_hash p (snoc l r) == r.rhash) (decreases l) =
+  match l with
+  | [] -> ()
+  | x :: t -> last_hash_snoc x.rhash t r
+
+let rec last_hash_app (#op: eqtype) (p: string) (l: list (record op)) (m: list (record op))
+  : Lemma (ensures last_hash p (app l m) == last_hash (last_hash p l) m) (decreases l) =
+  match l with
+  | [] -> ()
+  | x :: t -> last_hash_app x.rhash t m
+
+(* ---- the code is the specification ---- *)
+
+(* The landing `append_many_if_from` builds from `chain_ops`'s result. *)
+let of_chained (#op: eqtype) (#st: Type0) (#rej: Type0) (rs: list (record op)) (c: chained op st rej)
+  : Tot (applied (landed op st) (at_index rej)) =
+  match c with
+  | RefusedAt i e -> Refused (AtIndex i e)
+  | Chained s' added -> Applied ({ lstate = s'; lrecords = app rs added; ladded = added })
+
+(* `chainOps` from the stream's tip, numbering the batch from `i`, IS `append_with` folded over the
+   ops: one walk of the stream computes what one walk per op would. *)
+let rec chain_ops_is_append_each
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (apply: op -> st -> applied st rej)
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (enc_op: op -> string)
+  (from: anchor)
+  (a: string)
+  (i: pos)
+  (os: list op)
+  (s: st)
+  (rs: list (record op))
+  : Lemma
+    (ensures
+      of_chained rs
+        (chain_ops apply h show enc_op a
+          ({ aseq = padd from.aseq (plen rs); aprev = last_hash from.aprev rs }) i os s) ==
+      append_each apply h show enc_op from a i os s rs)
+    (decreases os) =
+  match os with
+  | [] -> app_nil_right rs
+  | o :: t ->
+    (match apply o s with
+     | Refused _ -> ()
+     | Applied s' ->
+       let r = append_rec h show enc_op (last_hash from.aprev rs) (padd from.aseq (plen rs)) a o in
+       let rs' = snoc rs r in
+       plen_snoc rs r;
+       last_hash_snoc from.aprev rs r;
+       chain_ops_is_append_each apply h show enc_op from a (PSucc i) t s' rs';
+       (match chain_ops apply h show enc_op a
+                ({ aseq = PSucc (padd from.aseq (plen rs)); aprev = r.rhash }) (PSucc i) t s' with
+        | RefusedAt _ _ -> ()
+        | Chained _ added -> app_snoc rs r added))
+
+(* THEOREM `cas-append`, the single verb. At the stream's head `appendIf` (`appendIfTo` on a
+   compacted stream) is the plain append, the witness's refusal forwarded as `Domain`; at any other
+   head it is `StaleHead (expected, actual)`, which reads nothing of the reducer, the state, the actor
+   or the op — nothing was applied and nothing was chained. *)
+let cas_append
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (apply: op -> st -> applied st rej)
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (enc_op: op -> string)
+  (from: anchor)
+  (expected: string)
+  (a: string)
+  (o: op)
+  (s: st)
+  (rs: list (record op))
+  : Lemma
+    (ensures
+      append_if_from apply h show enc_op from expected a o s rs ==
+      (if expected = last_hash from.aprev rs
+       then
+         (match append_with apply h show enc_op from a o s rs with
+          | Applied l -> CasOk l
+          | Refused e -> Domain e)
+       else StaleHead expected (last_hash from.aprev rs))) =
+  tip_reads_the_head from rs;
+  let r = append_rec h show enc_op (last_hash from.aprev rs) (padd from.aseq (plen rs)) a o in
+  snoc_is_app rs r
+
+(* THEOREM `cas-append`, the batch verb (Phase 867). At the head `appendManyIf` (`appendManyIfTo`)
+   is `append_each` — every op appended in turn, or, on the first the witness refuses, `Domain` with
+   its index and NOTHING kept, the ops before it included; an empty batch is the stream and state
+   unchanged. At any other head it is `StaleHead (expected, actual)`, the batch unread. *)
+let cas_append_many
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (apply: op -> st -> applied st rej)
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (enc_op: op -> string)
+  (from: anchor)
+  (expected: string)
+  (a: string)
+  (os: list op)
+  (s: st)
+  (rs: list (record op))
+  : Lemma
+    (ensures
+      append_many_if_from apply h show enc_op from expected a os s rs ==
+      (if expected = last_hash from.aprev rs
+       then
+         (match append_each apply h show enc_op from a PZero os s rs with
+          | Applied l -> CasOk l
+          | Refused e -> Domain e)
+       else StaleHead expected (last_hash from.aprev rs))) =
+  tip_reads_the_head from rs;
+  chain_ops_is_append_each apply h show enc_op from a PZero os s rs
+
+(* D317: a batch of one is the single verb, its refusal at index zero. *)
+let cas_batch_of_one
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (apply: op -> st -> applied st rej)
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (enc_op: op -> string)
+  (from: anchor)
+  (expected: string)
+  (a: string)
+  (o: op)
+  (s: st)
+  (rs: list (record op))
+  : Lemma
+    (ensures
+      append_many_if_from apply h show enc_op from expected a [o] s rs ==
+      (match append_if_from apply h show enc_op from expected a o s rs with
+       | CasOk l -> CasOk l
+       | StaleHead x y -> StaleHead x y
+       | Domain e -> Domain (AtIndex PZero e))) =
+  cas_append apply h show enc_op from expected a o s rs;
+  cas_append_many apply h show enc_op from expected a [o] s rs
+
+(* The plain append at the genesis anchor is section 7b's `append_full` ... *)
+let append_with_at_genesis
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (apply: op -> st -> applied st rej)
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (enc_op: op -> string)
+  (genesis: string)
+  (a: string)
+  (o: op)
+  (s: st)
+  (rs: list (record op))
+  : Lemma
+    (ensures
+      (match append_with apply h show enc_op ({ aseq = PZero; aprev = genesis }) a o s rs with
+       | Applied l -> l.lrecords == append_full h show enc_op genesis rs a o
+       | Refused _ -> True)) =
+  padd_zero (plen rs)
+
+(* ... and at a snapshot's boundary it is `append_to`, so through `append_after_compact` the
+   compacted stream's verbs land exactly the records the full stream's would. *)
+let append_with_at_boundary
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (apply: op -> st -> applied st rej)
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (enc_op: op -> string)
+  (snap: snapshot st)
+  (a: string)
+  (o: op)
+  (s: st)
+  (tail: list (record op))
+  : Lemma
+    (ensures
+      (match append_with apply h show enc_op ({ aseq = snap.sseq; aprev = snap.sprev }) a o s tail with
+       | Applied l -> l.lrecords == append_to h show enc_op snap tail a o
+       | Refused _ -> True)) =
+  ()
+
+(* A compacted stream's head is the head of the stream it was compacted from, so the compacted verbs'
+   guard decides exactly as the full stream's would. *)
+let compacted_head_is_the_head
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (pay: pos -> st -> string)
+  (apply: op -> st -> applied st rej)
+  (genesis: string)
+  (s0: st)
+  (rs: list (record op))
+  (n: pos)
+  (snap: snapshot st)
+  (tail: list (record op))
+  : Lemma
+    (requires compact h show pay apply genesis s0 rs n == Compacted snap tail)
+    (ensures last_hash snap.sprev tail == last_hash genesis rs) =
+  last_hash_split genesis n rs
+
+(* The plain batch onto a compacted stream lands what the plain batch onto the full stream lands: the
+   same refusal at the same index, or the same state and a stream whose compaction at the same
+   boundary is the compacted landing. `append_after_compact`, op by op. *)
+let rec append_each_after_compact
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (enc_op: op -> string)
+  (pay: pos -> st -> string)
+  (apply: op -> st -> applied st rej)
+  (genesis: string)
+  (s0: st)
+  (rs: list (record op))
+  (n: pos)
+  (snap: snapshot st)
+  (tail: list (record op))
+  (a: string)
+  (i: pos)
+  (os: list op)
+  (s: st)
+  : Lemma
+    (requires compact h show pay apply genesis s0 rs n == Compacted snap tail)
+    (ensures
+      (match append_each apply h show enc_op ({ aseq = PZero; aprev = genesis }) a i os s rs,
+             append_each apply h show enc_op ({ aseq = snap.sseq; aprev = snap.sprev }) a i os s tail with
+       | Refused e, Refused e' -> e == e'
+       | Applied l, Applied l' ->
+         l.lstate == l'.lstate /\ compact h show pay apply genesis s0 l.lrecords n == Compacted snap l'.lrecords
+       | _, _ -> False))
+    (decreases os) =
+  match os with
+  | [] -> ()
+  | o :: t ->
+    (match apply o s with
+     | Refused _ -> ()
+     | Applied s' ->
+       append_with_at_genesis apply h show enc_op genesis a o s rs;
+       append_with_at_boundary apply h show enc_op snap a o s tail;
+       append_after_compact h show enc_op pay apply genesis s0 rs n snap tail a o;
+       append_each_after_compact h show enc_op pay apply genesis s0
+         (append_full h show enc_op genesis rs a o) n snap (append_to h show enc_op snap tail a o) a (PSucc i) t s')
+
+(* THEOREM, the compacted twins: `appendManyIfTo` on the compaction answers what `appendManyIf` on the
+   full stream answers — the same `StaleHead` naming the same two heads, the same `Domain` at the same
+   index, or the same state with a stream whose compaction at the boundary is the compacted landing. *)
+let cas_compacted_answers_as_full
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (enc_op: op -> string)
+  (pay: pos -> st -> string)
+  (apply: op -> st -> applied st rej)
+  (genesis: string)
+  (s0: st)
+  (rs: list (record op))
+  (n: pos)
+  (snap: snapshot st)
+  (tail: list (record op))
+  (expected: string)
+  (a: string)
+  (os: list op)
+  (s: st)
+  : Lemma
+    (requires compact h show pay apply genesis s0 rs n == Compacted snap tail)
+    (ensures
+      (match append_many_if_from apply h show enc_op ({ aseq = PZero; aprev = genesis }) expected a os s rs,
+             append_many_if_from apply h show enc_op ({ aseq = snap.sseq; aprev = snap.sprev }) expected a os s tail with
+       | StaleHead x y, StaleHead x' y' -> x == x' /\ y == y'
+       | Domain e, Domain e' -> e == e'
+       | CasOk l, CasOk l' ->
+         l.lstate == l'.lstate /\ compact h show pay apply genesis s0 l.lrecords n == Compacted snap l'.lrecords
+       | _, _ -> False)) =
+  compacted_head_is_the_head h show pay apply genesis s0 rs n snap tail;
+  cas_append_many apply h show enc_op ({ aseq = PZero; aprev = genesis }) expected a os s rs;
+  cas_append_many apply h show enc_op ({ aseq = snap.sseq; aprev = snap.sprev }) expected a os s tail;
+  append_each_after_compact h show enc_op pay apply genesis s0 rs n snap tail a PZero os s
+
+(* ---- no lost update ---- *)
+
+(* PREMISE, named — AN APPEND MOVES THE HEAD: a run of one or more records chained from a head ends at
+   a different head. A lemma-valued parameter, as `hash_injective` is, never an `assume`. It is a
+   property of the hash over the record payload — no record's hash, nor any later one's in the same
+   run, is the head the run was chained from — and production's hash makes it an assumption, not a
+   fact: it fails for a hash that ignores its payload and returns its predecessor, and under it the
+   second writer of `cas_no_lost_update` lands. No other theorem in this section spends it. *)
+[@@ noextract_to "FSharp"]
+let append_moves_the_head (#op: eqtype) (h: string -> string -> string) (show: pos -> string) (enc_op: op -> string)
+  : Type =
+  prev: string -> i: pos -> cs: list (cstep op) ->
+  Lemma (requires Cons? cs) (ensures ~(last_hash prev (build_chain h show enc_op prev i cs) == prev))
+
+(* The steps one actor's batch is. *)
+let rec batch_steps (#op: eqtype) (a: string) (os: list op) : Tot (list (cstep op)) (decreases os) =
+  match os with
+  | [] -> []
+  | o :: t -> { cactor = a; cop = o } :: batch_steps a t
+
+(* The records `chainOps` adds are the chain `append` mints from the tip. *)
+let rec chain_ops_builds
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (apply: op -> st -> applied st rej)
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (enc_op: op -> string)
+  (a: string)
+  (at: anchor)
+  (i: pos)
+  (os: list op)
+  (s: st)
+  : Lemma
+    (ensures
+      (match chain_ops apply h show enc_op a at i os s with
+       | Chained _ added -> added == build_chain h show enc_op at.aprev at.aseq (batch_steps a os)
+       | RefusedAt _ _ -> True))
+    (decreases os) =
+  match os with
+  | [] -> ()
+  | o :: t ->
+    (match apply o s with
+     | Refused _ -> ()
+     | Applied s' ->
+       let r = append_rec h show enc_op at.aprev at.aseq a o in
+       chain_ops_builds apply h show enc_op a ({ aseq = PSucc at.aseq; aprev = r.rhash }) (PSucc i) t s')
+
+(* A batch that lands one or more records leaves the stream at a different head. *)
+let landing_moves_the_head
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (apply: op -> st -> applied st rej)
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (enc_op: op -> string)
+  (moves: append_moves_the_head h show enc_op)
+  (from: anchor)
+  (expected: string)
+  (a: string)
+  (os: list op)
+  (s: st)
+  (rs: list (record op))
+  : Lemma
+    (requires Cons? os)
+    (ensures
+      (match append_many_if_from apply h show enc_op from expected a os s rs with
+       | CasOk l -> ~(last_hash from.aprev l.lrecords == last_hash from.aprev rs)
+       | _ -> True)) =
+  tip_reads_the_head from rs;
+  let at = tip from rs in
+  chain_ops_builds apply h show enc_op a at PZero os s;
+  match chain_ops apply h show enc_op a at PZero os s with
+  | RefusedAt _ _ -> ()
+  | Chained _ added ->
+    last_hash_app from.aprev rs added;
+    moves at.aprev at.aseq (batch_steps a os)
+
+(* THEOREM `cas-no-lost-update`. Two writers read ONE head `h0` of one stream. Whichever lands a
+   non-empty batch first, the second — a batch of any ops, the empty batch included, or the single
+   verb — is refused `StaleHead h0 actual`, `actual` the head the first left, and so chains nothing
+   over it. Stated for both orders. Given `append_moves_the_head`. *)
+let cas_no_lost_update
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (apply: op -> st -> applied st rej)
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (enc_op: op -> string)
+  (moves: append_moves_the_head h show enc_op)
+  (from: anchor)
+  (rs: list (record op))
+  (a1: string)
+  (os1: list op)
+  (s1: st)
+  (a2: string)
+  (os2: list op)
+  (s2: st)
+  (o2: op)
+  : Lemma
+    (requires Cons? os1)
+    (ensures
+      (let h0 = last_hash from.aprev rs in
+       match append_many_if_from apply h show enc_op from h0 a1 os1 s1 rs with
+       | CasOk l1 ->
+         append_many_if_from apply h show enc_op from h0 a2 os2 s2 l1.lrecords ==
+         StaleHead h0 (last_hash from.aprev l1.lrecords) /\
+         append_if_from apply h show enc_op from h0 a2 o2 s2 l1.lrecords ==
+         StaleHead h0 (last_hash from.aprev l1.lrecords)
+       | _ -> True)) =
+  let h0 = last_hash from.aprev rs in
+  landing_moves_the_head apply h show enc_op moves from h0 a1 os1 s1 rs;
+  match append_many_if_from apply h show enc_op from h0 a1 os1 s1 rs with
+  | CasOk l1 ->
+    cas_append_many apply h show enc_op from h0 a2 os2 s2 l1.lrecords;
+    cas_append apply h show enc_op from h0 a2 o2 s2 l1.lrecords
+  | _ -> ()
+
+(* The same, in either order: of two writers from one head, the one that lands second is refused. *)
+let cas_no_lost_update_either_order
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (apply: op -> st -> applied st rej)
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (enc_op: op -> string)
+  (moves: append_moves_the_head h show enc_op)
+  (from: anchor)
+  (rs: list (record op))
+  (a1: string)
+  (os1: list op)
+  (s1: st)
+  (a2: string)
+  (os2: list op)
+  (s2: st)
+  : Lemma
+    (requires Cons? os1 /\ Cons? os2)
+    (ensures
+      (let h0 = last_hash from.aprev rs in
+       (match append_many_if_from apply h show enc_op from h0 a1 os1 s1 rs with
+        | CasOk l1 -> StaleHead? (append_many_if_from apply h show enc_op from h0 a2 os2 s2 l1.lrecords)
+        | _ -> True) /\
+       (match append_many_if_from apply h show enc_op from h0 a2 os2 s2 rs with
+        | CasOk l2 -> StaleHead? (append_many_if_from apply h show enc_op from h0 a1 os1 s1 l2.lrecords)
+        | _ -> True))) =
+  (match os2 with
+   | o2 :: _ -> cas_no_lost_update apply h show enc_op moves from rs a1 os1 s1 a2 os2 s2 o2);
+  (match os1 with
+   | o1 :: _ -> cas_no_lost_update apply h show enc_op moves from rs a2 os2 s2 a1 os1 s1 o1)
+
+(* ---- the idempotent append ---- *)
+
+let rec kmem_kfind (k: string) (idx: list kentry)
+  : Lemma (ensures kmem k idx == Found? (kfind k idx)) (decreases idx) =
+  match idx with
+  | [] -> ()
+  | _ :: t -> kmem_kfind k t
+
+let rec kfind_snoc (k: string) (idx: list kentry) (e: kentry)
+  : Lemma
+    (ensures
+      kfind k (snoc idx e) == (match kfind k idx with
+                               | Found x -> Found x
+                               | Missing -> if e.kkey = k then Found e else Missing))
+    (decreases idx) =
+  match idx with
+  | [] -> ()
+  | _ :: t -> kfind_snoc k t e
+
+(* A fresh key's index over the records a batch added, keying every one of them by the key, is the
+   key bound to the first of them: `index_onto` with every op projected to the key. *)
+let rec index_onto_one_key (#op: eqtype) (key: string) (idx: list kentry) (rs: list (record op))
+  : Lemma (requires kmem key idx) (ensures index_onto (fun (_: op) -> Found key) idx rs == idx) (decreases rs) =
+  match rs with
+  | [] -> ()
+  | _ :: t -> index_onto_one_key key idx t
+
+(* THEOREM `idempotent-append-converges`. Of `appendManyIdempotentIf` (`appendManyIdempotentIfTo`):
+   a key the index holds is `Duplicate` naming its entry, under every head and for every batch,
+   reducer, state and stream; a fresh key is the compare-and-append, and when it lands non-empty the
+   returned index binds the key to the batch's FIRST record — the record at the head's sequence,
+   linked to the head — leaves every other key's entry as it was, and is the first-wins rebuild of
+   the records the batch added with every op keyed by the key. So a retry of the landed batch under
+   the returned index is `Duplicate` of that entry, whatever the head has become. *)
+let idempotent_append_converges
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (apply: op -> st -> applied st rej)
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (enc_op: op -> string)
+  (from: anchor)
+  (key: string)
+  (expected: string)
+  (a: string)
+  (os: list op)
+  (s: st)
+  (idx: list kentry)
+  (rs: list (record op))
+  : Lemma
+    (ensures
+      (match kfind key idx with
+       | Found e -> append_many_idempotent_if_from apply h show enc_op from key expected a os s idx rs == CasOk (Duplicate e)
+       | Missing ->
+         append_many_idempotent_if_from apply h show enc_op from key expected a os s idx rs ==
+         (match append_many_if_from apply h show enc_op from expected a os s rs with
+          | CasOk l -> CasOk (Appended l.lstate l.lrecords (index_batch key l.ladded idx))
+          | StaleHead x y -> StaleHead x y
+          | Domain e -> Domain e) /\
+         (match append_many_if_from apply h show enc_op from expected a os s rs with
+          | CasOk l ->
+            index_batch key l.ladded idx == index_onto (fun (_: op) -> Found key) idx l.ladded /\
+            (forall (k: string). ~(k = key) ==> kfind k (index_batch key l.ladded idx) == kfind k idx) /\
+            (match l.ladded with
+             | [] -> index_batch key l.ladded idx == idx
+             | r :: _ ->
+               r.rseq == padd from.aseq (plen rs) /\ r.rprev == last_hash from.aprev rs /\
+               kfind key (index_batch key l.ladded idx) == Found (Mkkentry key r.rseq r.rhash))
+          | _ -> True))) =
+  kmem_kfind key idx;
+  match kfind key idx with
+  | Found _ -> ()
+  | Missing ->
+    tip_reads_the_head from rs;
+    let at = tip from rs in
+    (match chain_ops apply h show enc_op a at PZero os s with
+     | RefusedAt _ _ -> ()
+     | Chained _ added ->
+       (match added with
+        | [] -> ()
+        | r :: t ->
+          let e = Mkkentry key r.rseq r.rhash in
+          kfind_snoc key idx e;
+          let aux (k: string) : Lemma (~(k = key) ==> kfind k (snoc idx e) == kfind k idx) = kfind_snoc k idx e in
+          FStar.Classical.forall_intro aux;
+          kmem_kfind key (snoc idx e);
+          index_onto_one_key key (snoc idx e) t;
+          chain_ops_builds apply h show enc_op a at PZero os s))
+
+(* The retry, stated as the caller meets it: after a fresh key landed a non-empty batch, the same key
+   under the returned index is `Duplicate` of the batch's first record, for every head, batch,
+   reducer, state and stream the retry is made against. *)
+let idempotent_retry_converges
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (apply: op -> st -> applied st rej)
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (enc_op: op -> string)
+  (from: anchor)
+  (key: string)
+  (expected: string)
+  (a: string)
+  (os: list op)
+  (s: st)
+  (idx: list kentry)
+  (rs: list (record op))
+  (expected': string)
+  (a': string)
+  (os': list op)
+  (s': st)
+  (rs': list (record op))
+  : Lemma
+    (requires kfind key idx == Missing)
+    (ensures
+      (match append_many_idempotent_if_from apply h show enc_op from key expected a os s idx rs with
+       | CasOk (Appended _ _ idx1) ->
+         (match kfind key idx1 with
+          | Found e ->
+            append_many_idempotent_if_from apply h show enc_op from key expected' a' os' s' idx1 rs' ==
+            CasOk (Duplicate e)
+          | Missing -> idx1 == idx)
+       | _ -> True)) =
+  idempotent_append_converges apply h show enc_op from key expected a os s idx rs;
+  match append_many_idempotent_if_from apply h show enc_op from key expected a os s idx rs with
+  | CasOk (Appended _ _ idx1) -> idempotent_append_converges apply h show enc_op from key expected' a' os' s' idx1 rs'
+  | _ -> ()
+
+(* The single keyed verb is the batch of one, and the keyed append with no head to compare is the
+   keyed compare-and-append at the stream's own head. *)
+let idempotent_single_is_batch_of_one
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (apply: op -> st -> applied st rej)
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (enc_op: op -> string)
+  (from: anchor)
+  (key: string)
+  (expected: string)
+  (a: string)
+  (o: op)
+  (s: st)
+  (idx: list kentry)
+  (rs: list (record op))
+  : Lemma
+    (ensures
+      append_many_idempotent_if_from apply h show enc_op from key expected a [o] s idx rs ==
+      (match append_idempotent_if_from apply h show enc_op from key expected a o s idx rs with
+       | CasOk x -> CasOk x
+       | StaleHead x y -> StaleHead x y
+       | Domain e -> Domain (AtIndex PZero e)) /\
+      (match append_idempotent_if_from apply h show enc_op from key (last_hash from.aprev rs) a o s idx rs with
+       | CasOk x -> append_idempotent_from apply h show enc_op from key a o s idx rs == Applied x
+       | Domain e -> append_idempotent_from apply h show enc_op from key a o s idx rs == Refused e
+       | StaleHead _ _ -> False)) =
+  cas_batch_of_one apply h show enc_op from expected a o s rs;
+  tip_reads_the_head from rs
+
+(* ---- total replay ---- *)
+
+(* PREMISE of `total_witness_replays`, the theorem's own hypothesis rather than an assumption: the
+   witness's `Apply` never refuses. A lemma-valued parameter. *)
+[@@ noextract_to "FSharp"]
+let never_refuses (#op: eqtype) (#st: Type0) (#rej: Type0) (apply: op -> st -> applied st rej) : Type =
+  o: op -> s: st -> Lemma (ensures Applied? (apply o s))
+
+(* The state a reducer that never refuses answers (its refusal arm unreachable under the premise). *)
+let total_step (#op: eqtype) (#st: Type0) (#rej: Type0) (apply: op -> st -> applied st rej) (o: op) (s: st) : Tot st =
+  match apply o s with
+  | Applied s' -> s'
+  | Refused _ -> s
+
+(* The left fold of a step over a stream's ops, in order. *)
+let rec fold_ops (#op: eqtype) (#st: Type0) (f: op -> st -> st) (s: st) (rs: list (record op))
+  : Tot st (decreases rs) =
+  match rs with
+  | [] -> s
+  | r :: t -> fold_ops f (f r.rop s) t
+
+let rec replay_go_total
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (apply: op -> st -> applied st rej)
+  (nr: never_refuses apply)
+  (i: pos)
+  (s: st)
+  (rs: list (record op))
+  : Lemma (ensures replay_go apply i s rs == Replayed (fold_ops (total_step apply) s rs)) (decreases rs) =
+  match rs with
+  | [] -> ()
+  | r :: t ->
+    nr r.rop s;
+    replay_go_total apply nr (PSucc i) (total_step apply r.rop s) t
+
+(* THEOREM `total-witness-replays`. For a witness whose `Apply` never refuses, `replay` of EVERY
+   stream answers a state, and that state is the left fold of the reducer over the stream's ops — no
+   hypothesis on the chain, the hash or the stream's provenance: replay does not read them. The same
+   of `replayFrom` over a snapshot and any tail. *)
+let total_witness_replays
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (apply: op -> st -> applied st rej)
+  (nr: never_refuses apply)
+  (s0: st)
+  (rs: list (record op))
+  (snap: snapshot st)
+  (tail: list (record op))
+  : Lemma
+    (ensures
+      replay apply s0 rs == Replayed (fold_ops (total_step apply) s0 rs) /\
+      replay_from apply snap tail == Replayed (fold_ops (total_step apply) snap.sstate tail)) =
+  replay_go_total apply nr PZero s0 rs;
+  replay_go_total apply nr PZero snap.sstate tail
+
+(* With it, every in-range compaction of such a stream succeeds, its snapshot holding the fold of the
+   prefix. *)
+let total_witness_compacts
+  (#op: eqtype)
+  (#st: Type0)
+  (#rej: Type0)
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (pay: pos -> st -> string)
+  (apply: op -> st -> applied st rej)
+  (nr: never_refuses apply)
+  (genesis: string)
+  (s0: st)
+  (rs: list (record op))
+  (n: pos)
+  : Lemma
+    (requires within n rs)
+    (ensures
+      (let s = fold_ops (total_step apply) s0 (take n rs) in
+       let prev = hash_at_boundary genesis n rs in
+       compact h show pay apply genesis s0 rs n ==
+       Compacted ({ sseq = n; sstate = s; sprev = prev; shash = h prev (pay n s) }) (drop n rs))) =
+  replay_go_total apply nr PZero s0 (take n rs)
+
+(* ======================================================================================
    TWINS (Phase 309) — the extractor premise, sampled at this model. What a twin is, why it
    is here and how the list is evaluated are `Twin`'s (Phase 504), which every model opens.
    ====================================================================================== *)
@@ -4019,6 +5042,13 @@ let twin_tampered : list (record string) =
   match record_at twin_chain (PSucc PZero) with
   | Found r -> replace_at twin_chain (PSucc PZero) ({ r with rop = "z" })
   | Missing -> twin_chain
+
+let twin_apply (o: string) (s: string) : Tot (applied string string) =
+  if o = "bad" then Refused o else Applied (s ^ o)
+
+let twin_at : anchor = { aseq = PZero; aprev = "" }
+
+let twin_index : list kentry = kadd [] "k" PZero "h0"
 
 let twins : list twin = [
   { tname = "join-comma-joins";
@@ -4044,6 +5074,30 @@ let twins : list twin = [
   { tname = "merge-all-id-is-set-determined";
     tholds = (fun () ->
       merge_all_id twin_h twin_enc twin_le [ "b"; "a" ] "A" "x"
-      = merge_all_id twin_h twin_enc twin_le [ "a"; "b"; "a" ] "A" "x") } ]
+      = merge_all_id twin_h twin_enc twin_le [ "a"; "b"; "a" ] "A" "x") };
+  { tname = "append-if-refuses-a-stale-head-naming-both";
+    tholds = (fun () ->
+      append_if_from twin_apply twin_h twin_show twin_enc twin_at "stale" "A" "z" "" twin_chain
+      = StaleHead "stale" (last_hash "" twin_chain)) };
+  { tname = "append-if-at-the-head-appends";
+    tholds = (fun () ->
+      append_if_from twin_apply twin_h twin_show twin_enc twin_at (last_hash "" twin_chain) "A" "z" "" twin_chain
+      = CasOk ({ lstate = "z"; lrecords = append_full twin_h twin_show twin_enc "" twin_chain "A" "z";
+                 ladded = [ append_rec twin_h twin_show twin_enc (last_hash "" twin_chain) (plen twin_chain) "A" "z" ] })) };
+  { tname = "append-many-if-refused-part-way-keeps-nothing";
+    tholds = (fun () ->
+      append_many_if_from twin_apply twin_h twin_show twin_enc twin_at (last_hash "" twin_chain) "A" [ "z"; "bad"; "w" ] "" twin_chain
+      = Domain (AtIndex (PSucc PZero) "bad")) };
+  { tname = "append-many-if-of-no-ops-at-the-head-changes-nothing";
+    tholds = (fun () ->
+      append_many_if_from twin_apply twin_h twin_show twin_enc twin_at (last_hash "" twin_chain) "A" [] "s" twin_chain
+      = CasOk ({ lstate = "s"; lrecords = twin_chain; ladded = [] })) };
+  { tname = "a-held-key-is-its-entry-under-any-head";
+    tholds = (fun () ->
+      append_many_idempotent_if_from twin_apply twin_h twin_show twin_enc twin_at "k" "stale" "A" [ "bad" ] "" twin_index twin_chain
+      = CasOk (Duplicate (Mkkentry "k" PZero "h0"))) };
+  { tname = "a-never-refusing-replay-is-the-fold";
+    tholds = (fun () ->
+      replay (fun (o: string) (s: string) -> Applied #string #string (s ^ o)) "" twin_chain = Replayed "xy") } ]
 
 let _ = assert_norm (twins_hold twins == true)

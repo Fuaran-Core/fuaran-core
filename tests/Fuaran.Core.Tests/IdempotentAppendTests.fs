@@ -270,8 +270,8 @@ let tests =
 
               Expect.equal
                   (List.length results)
-                  6
-                  "fresh + duplicate + parity + composition laws, and the two Phase 223 guards"
+                  10
+                  "fresh + duplicate + parity + composition laws, the four Phase 867 batch laws, and the two Phase 223 guards"
 
               if results |> List.exists (fun r -> not r.Passed) then
                   let fails =

@@ -13,7 +13,7 @@
     "asset": "proofs-kit-<version>.tar",
     "manifest": "proofs/kit/asset.json",
     "builder": "pwsh proofs/kit/build-kit-asset.ps1",
-    "sha256": "5c77f0f5c08d8dff1b2cc3bfe93439cd03213aaae454550afe4854febeb0b096",
+    "sha256": "3a9b20b9fce31c28e2a11aa4b73e73208eb6ffa7b10952f69ff7e14dbea52b1f",
     "url": "https://github.com/Fuaran-Core/fuaran-core/releases/download/v<version>/proofs-kit-<version>.tar",
     "legs": {
       "$note": "Phase 641 (DECISIONS.md D250). The one asset carries two proof legs, and an adopter selects one with the `leg` field of its own proofs/proofs-kit.json (absent is `legacy`); the template caller hands the engine that leg's prover pin, and the engine reads the leg from it. `copies` is what an adopter on the leg commits from the asset and the engine holds to it; templates are copied once and edited on both legs and are never a tracked copy. The two legs share the engine, its tests, the roster, the check step and every guard on it, the oracle-independence guard and the host step.",

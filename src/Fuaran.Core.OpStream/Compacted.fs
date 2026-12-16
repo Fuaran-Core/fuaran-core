@@ -174,6 +174,63 @@ module Compacted =
                 let r = List.last c'.Tail
                 CompactedOutcome.Appended(state', c', KeyIndex.add key { Seq = r.Seq; Hash = r.Hash } index))
 
+    /// The batch compare-and-append core onto a compacted stream: the head check and the chaining at the
+    /// tip read once, answering the records the batch added beside the extended stream.
+    let private appendManyIfCore
+        (s: Stream<'Op, 'State, 'Rej>)
+        (expectedHead: string)
+        (actor: Actor)
+        (ops: 'Op list)
+        (state: 'State)
+        (c: Compacted<'Op, 'State>)
+        : Result<'State * Compacted<'Op, 'State> * OpRecord<'Op> list, AppendRejection<int * 'Rej>> =
+        let at = tip c
+
+        if expectedHead <> at.PrevHash then
+            Error(AppendRejection.StaleHead(expectedHead, at.PrevHash))
+        else
+            match OpStream.chainOps s actor at.Seq at.PrevHash ops state with
+            | Error e -> Error(AppendRejection.Domain e)
+            | Ok(state', added) -> Ok(state', { c with Tail = c.Tail @ added }, added)
+
+    /// Batch compare-and-append onto a compacted stream (`OpStream.appendManyIf`'s contract, Phase 867):
+    /// `StaleHead` naming both when `expectedHead` is not `head c`, nothing written; a part-way
+    /// refusal is `Domain (i, rej)`, `i` the op's index in `ops`, nothing written; otherwise every op
+    /// chained onto the tail from the boundary-aware tip, in one walk of the tail. An empty batch is
+    /// `Ok (state, c)` at the head and `StaleHead` elsewhere, and a batch of one is `appendIfTo`.
+    let appendManyIfTo
+        (s: Stream<'Op, 'State, 'Rej>)
+        (expectedHead: string)
+        (actor: Actor)
+        (ops: 'Op list)
+        (state: 'State)
+        (c: Compacted<'Op, 'State>)
+        : Result<'State * Compacted<'Op, 'State>, AppendRejection<int * 'Rej>> =
+        appendManyIfCore s expectedHead actor ops state c
+        |> Result.map (fun (state', c', _) -> state', c')
+
+    /// The idempotent batch compare-and-append onto a compacted stream
+    /// (`OpStream.appendManyIdempotentIf`'s contract, Phase 867): a key `index` holds is `Duplicate`
+    /// naming its entry, before or after the boundary, whatever the head, and nothing is written; a
+    /// fresh key is `appendManyIfTo`, and on success the index binds the key to the batch's FIRST
+    /// record (unchanged for an empty batch). Thread `keyIndex keyOf c` as the first `index`.
+    let appendManyIdempotentIfTo
+        (s: Stream<'Op, 'State, 'Rej>)
+        (key: string)
+        (expectedHead: string)
+        (actor: Actor)
+        (ops: 'Op list)
+        (state: 'State)
+        (index: KeyIndex)
+        (c: Compacted<'Op, 'State>)
+        : Result<CompactedOutcome<'Op, 'State>, AppendRejection<int * 'Rej>> =
+        match KeyIndex.tryFind key index with
+        | Some existing -> Ok(CompactedOutcome.Duplicate existing)
+        | None ->
+            appendManyIfCore s expectedHead actor ops state c
+            |> Result.map (fun (state', c', added) ->
+                CompactedOutcome.Appended(state', c', OpStream.indexBatch key added index))
+
     /// The key index of the whole history: `Keys` (the discarded prefix's) with the tail's keys
     /// folded on, first-wins — `KeyIndex.ofStream` of the uncompacted stream, rebuilt without it.
     let keyIndex (keyOf: 'Op -> string option) (c: Compacted<'Op, 'State>) : KeyIndex = indexOnto keyOf c.Keys c.Tail

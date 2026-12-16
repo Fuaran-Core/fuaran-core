@@ -354,13 +354,13 @@ module Families =
           ("Conformance.casLaws", stream, stronger, []),
           Guarded [ "accepted"; "refused"; "race arm" ],
           drawn
-              "match ≡ append compares a domain refusal with a CAS Domain rejection only when StreamGen draws one; the stale-head rejection beside it is built",
-          "OpStream.appendIf"
+              "match ≡ append compares a domain refusal with a CAS Domain rejection only when StreamGen draws one, and a batch refused part-way is built only after a drawn refusal; the stale-head rejections beside them are built",
+          "OpStream.appendIf OpStream.appendManyIf Compacted.appendManyIfTo"
           ("Conformance.idempotencyLaws", stream, stronger, []),
           Guarded [ "accepted"; "refused" ],
           drawn
               "fresh-key ≡ append and the CAS arm compare domain refusals only when StreamGen draws one; Duplicate and StaleHead are built",
-          "OpStream.appendIdempotent OpStream.appendIdempotentIf KeyIndex.add KeyIndex.ofStream KeyIndex.tryFind"
+          "OpStream.appendIdempotent OpStream.appendIdempotentIf OpStream.appendManyIdempotentIf Compacted.appendManyIdempotentIfTo KeyIndex.add KeyIndex.ofStream KeyIndex.tryFind"
           ("Conformance.hashFnLaws", stream, stronger, []),
           Guarded [ "tamper arm (reorder / drop / bit-flip / op-tamper / re-mint / distinguish)" ],
           drawn

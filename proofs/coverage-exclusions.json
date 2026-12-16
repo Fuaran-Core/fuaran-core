@@ -1583,13 +1583,11 @@
     },
     {
       "members": [
-        "Compacted.appendIdempotentTo",
-        "Compacted.appendIfTo",
         "Compacted.compactAt",
         "Compacted.verify"
       ],
       "class": "measured-elsewhere",
-      "reason": "Compacted-stream operations beside the modelled `appendTo` / `compactFrom` / `keyIndex` / `head`: conditional and idempotent appends, compaction at a sequence, replay and verify; the compacted-stream tests stand in.",
+      "reason": "Compacted-stream operations beside the modelled `appendTo` / `compactFrom` / `keyIndex` / `head` and the conditional and idempotent appends: compaction at a sequence and verify; the compacted-stream tests stand in.",
       "standIn": "tests/Fuaran.Core.Tests/OpStreamTests.fs"
     },
     {

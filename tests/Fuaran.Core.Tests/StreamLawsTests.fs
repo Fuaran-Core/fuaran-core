@@ -61,8 +61,8 @@ let casLawTests =
 
               Expect.equal
                   (List.length results)
-                  6
-                  "match + stale + race laws, the two Phase 223 guards, and the Phase 297 race-arm guard"
+                  11
+                  "match + stale + race laws, the five Phase 867 batch laws, the two Phase 223 guards, and the Phase 297 race-arm guard"
 
               if results |> List.exists (fun r -> not r.Passed) then
                   let fails =

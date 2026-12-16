@@ -2111,3 +2111,145 @@ let chainShapeTests =
               | Error(KeyedCaptureFault.Undecodable _) -> ()
               | other -> failtestf "a spliced reason read as %A" other
           } ]
+
+// ---- Phase 867: the compare-and-append takes a batch ----
+
+let private canon = OpStream.canonical OpStream.defaultHash sw
+let private tester = Human "tester"
+
+/// The base stream every batch case starts from: three accepted ops, state 6.
+let private baseStream () =
+    match build () with
+    | Ok(st, recs) -> st, recs, OpStream.head StreamConfig.canonical recs
+    | Error e -> failtestf "build failed: %A" e
+
+[<Tests>]
+let batchCasTests =
+    testList
+        "OpStream.appendManyIf"
+        [ testCase "at the head it is appendMany, byte for byte"
+          <| fun _ ->
+              let st, recs, head = baseStream ()
+
+              Expect.equal
+                  (OpStream.appendManyIf canon head tester [ Inc 1; Dec 2; Inc 4 ] st recs)
+                  (OpStream.appendMany canon tester [ Inc 1; Dec 2; Inc 4 ] st recs
+                   |> Result.mapError AppendRejection.Domain)
+                  "the batch at the head chains what appendMany chains"
+
+          testCase "at a stale head it is StaleHead naming both, for a batch and for the empty batch"
+          <| fun _ ->
+              let st, recs, head = baseStream ()
+
+              for ops in [ [ Inc 1; Inc 2 ]; [] ] do
+                  Expect.equal
+                      (OpStream.appendManyIf canon "stale" tester ops st recs)
+                      (Error(AppendRejection.StaleHead("stale", head)))
+                      (sprintf "a stale head refuses %A" ops)
+
+          testCase "an op refused part-way refuses the whole batch, naming its index, and chains nothing"
+          <| fun _ ->
+              let st, recs, head = baseStream ()
+
+              Expect.equal
+                  (OpStream.appendManyIf canon head tester [ Inc 1; Dec 100; Inc 1 ] st recs)
+                  (Error(AppendRejection.Domain(1, "would go negative")))
+                  "the second op is refused, and so is the batch"
+
+          testCase "an empty batch at the head is the state and the stream unchanged"
+          <| fun _ ->
+              let st, recs, head = baseStream ()
+              Expect.equal (OpStream.appendManyIf canon head tester [] st recs) (Ok(st, recs)) "nothing chained"
+
+          testCase "a fresh key binds the batch's FIRST record; a seen key is Duplicate at any head"
+          <| fun _ ->
+              let st, recs, head = baseStream ()
+              let index = KeyIndex.empty
+
+              match OpStream.appendManyIdempotentIf canon "k" head tester [ Inc 1; Inc 2 ] st index recs with
+              | Ok(AppendOutcome.Appended(st', recs', index')) ->
+                  let first = List.item (List.length recs) recs'
+                  Expect.equal (st', List.length recs') (9, List.length recs + 2) "both ops chained"
+
+                  Expect.equal
+                      (KeyIndex.tryFind "k" index')
+                      (Some { Seq = first.Seq; Hash = first.Hash })
+                      "the key names the batch's first record"
+
+                  let head' = OpStream.head StreamConfig.canonical recs'
+
+                  for h in [ head; head'; "stale" ] do
+                      Expect.equal
+                          (OpStream.appendManyIdempotentIf canon "k" h tester [ Dec 100 ] st' index' recs')
+                          (Ok(AppendOutcome.Duplicate { Seq = first.Seq; Hash = first.Hash }))
+                          (sprintf "the retry converges at head %s" h)
+              | other -> failtestf "a fresh key at the head must append, got %A" other
+
+          testCase "a fresh key with an empty batch indexes nothing; refused, the key stays fresh"
+          <| fun _ ->
+              let st, recs, head = baseStream ()
+
+              Expect.equal
+                  (OpStream.appendManyIdempotentIf canon "k" head tester [] st KeyIndex.empty recs)
+                  (Ok(AppendOutcome.Appended(st, recs, KeyIndex.empty)))
+                  "nothing landed, so nothing is named"
+
+              Expect.equal
+                  (OpStream.appendManyIdempotentIf canon "k" head tester [ Inc 1; Dec 100 ] st KeyIndex.empty recs)
+                  (Error(AppendRejection.Domain(1, "would go negative")))
+                  "a part-way refusal under a fresh key"
+
+              Expect.equal
+                  (OpStream.appendManyIdempotentIf canon "k" "stale" tester [ Inc 1 ] st KeyIndex.empty recs)
+                  (Error(AppendRejection.StaleHead("stale", head)))
+                  "a stale head under a fresh key"
+
+          testCase "the compacted twins answer as the plain verbs, from the boundary"
+          <| fun _ ->
+              let st, recs, head = baseStream ()
+
+              match compactedAt SnapshotMode.ChainOnly recs 2 with
+              | Error e -> failtestf "compact failed: %A" e
+              | Ok c ->
+                  match
+                      Compacted.appendManyIfTo canon head tester [ Inc 1; Inc 2 ] st c,
+                      OpStream.appendManyIf canon head tester [ Inc 1; Inc 2 ] st recs
+                  with
+                  | Ok(stC, c'), Ok(stP, recs') ->
+                      Expect.equal stC stP "the same state"
+                      Expect.equal (List.truncate 2 recs @ c'.Tail) recs' "the same whole history"
+                  | other -> failtestf "both must append at the head, got %A" other
+
+                  Expect.equal
+                      (Compacted.appendManyIfTo canon "stale" tester [] st c)
+                      (Error(AppendRejection.StaleHead("stale", head)))
+                      "an empty batch at a stale head"
+
+                  Expect.equal
+                      (Compacted.appendManyIfTo canon head tester [ Inc 1; Dec 100 ] st c)
+                      (Error(AppendRejection.Domain(1, "would go negative")))
+                      "a part-way refusal"
+
+                  let index = Compacted.keyIndex keyOf c
+                  let seen = Option.get (keyOf (List.head recs).Op)
+
+                  Expect.equal
+                      (Compacted.appendManyIdempotentIfTo canon seen "stale" tester [ Inc 1 ] st index c)
+                      (Ok(
+                          CompactedOutcome.Duplicate
+                              { Seq = 0
+                                Hash = (List.head recs).Hash }
+                      ))
+                      "a key from before the boundary converges, whatever the head"
+
+                  match Compacted.appendManyIdempotentIfTo canon "fresh" head tester [ Inc 1; Inc 2 ] st index c with
+                  | Ok(CompactedOutcome.Appended(_, c', index')) ->
+                      let first = List.item 1 c'.Tail
+
+                      Expect.equal
+                          (KeyIndex.tryFind "fresh" index')
+                          (Some { Seq = first.Seq; Hash = first.Hash })
+                          "the key names the batch's first record, at its original sequence"
+
+                      Expect.equal first.Seq 3 "numbered from the boundary"
+                  | other -> failtestf "a fresh key at the head must append, got %A" other ]
