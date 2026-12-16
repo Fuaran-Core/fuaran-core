@@ -271,7 +271,7 @@ module internal Instantiations =
     /// to, so an edge between two components runs from the higher number to the lower, and the
     /// numbers read downward are a topological order. Iterative, so a long chain of declarations does
     /// not exhaust the stack.
-    let private components
+    let internal components
         (successors: 'N -> 'E list)
         (target: 'E -> 'N)
         (nodes: 'N list)

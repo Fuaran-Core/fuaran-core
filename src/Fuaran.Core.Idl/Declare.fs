@@ -1918,10 +1918,24 @@ module Declare =
     /// instantiation. Either refusal is the check's whole answer, so no later rule, and no generator
     /// handed what the check admits, walks a type past the limit. A rule added below may rely on it:
     /// every type it is given, declared or built by substituting an instantiation's arguments, nests
-    /// at most [[TypeDepth.limit]] levels.
+    /// at most [[TypeDepth.limit]] levels. Next (Phase 896), a declared value on a cycle whose encoding
+    /// or whose value never ends is refused, naming the cycle ([[Encode.harmfulCycles]]); that refusal is
+    /// the check's whole answer too, so no later rule encodes such a default.
     let errors (idl: Idl) : VocabularyFault list =
+        let reached () =
+            match
+                Instantiations.closure
+                    (Instantiations.analysedAt Instantiations.wire idl)
+                    (Nesting.instantiationRoots idl)
+            with
+            | Instantiations.Closure.Finite(found, _) -> found
+            | _ -> []
+
         match Nesting.gate idl with
-        | [] -> boundedErrors idl
+        | [] ->
+            match Encode.harmfulCycles idl reached with
+            | [] -> boundedErrors idl
+            | cyclic -> cyclic
         | deep -> deep
 
     /// The declaration check as the one constructor of a [[CheckedIdl]] (Phase 877, DECISIONS.md D310): the
