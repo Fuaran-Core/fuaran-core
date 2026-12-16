@@ -883,7 +883,16 @@ module DefaultCycleDraws =
             doc "\"m\":{\"o\":{\"v\":2}}" ]
           "keyed-case", keyed Required b1, keyedDocs |> List.filter (fun d -> d <> doc "\"h\":{}")
           "optional-keyed-case", keyed Optional b1, keyedDocs
-          "optional-keyed-absent", keyed Optional (VRecord []), keyedDocs ]
+          "optional-keyed-absent", keyed Optional (VRecord []), keyedDocs
+          "inline-record",
+          vocabulary
+              k
+              []
+              [ record "R" [ field "h" (TRecord("H", [])) (OmitDefault(VRecord [ "g", VRecord [ "x", VInt 1 ] ])) ]
+                record "H" [ field "g" (TRecord("G", [])) Required ]
+                { record "G" [ field "x" TInt Required ] with
+                    Inline = true } ],
+          [ doc ""; doc "\"h\":{\"x\":1}"; doc "\"h\":{\"x\":2}" ] ]
 
     /// Print one line for each shape pinned by name and each of `count` vocabularies drawn from `seed`:
     /// its name or number, its links and its verdict ([[judge]]).
@@ -1195,4 +1204,9 @@ let typescriptOmitTest =
                     doc "\"h\":{\"ka\":\"q\"}"
                     doc "\"h\":{\"kb\":1}"
                     doc "\"h\":{\"kb\":2}" ]
-                  "an optional keyed case absent: at its default, written at its default, three cases present" ]
+                  "an optional keyed case absent: at its default, written at its default, three cases present"
+
+              Expect.equal
+                  (bytes "inline-record")
+                  [ doc ""; doc ""; doc "\"h\":{\"x\":2}" ]
+                  "an inline record: at its default, written at its default, another value" ]
