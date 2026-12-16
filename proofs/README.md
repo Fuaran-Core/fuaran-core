@@ -5242,7 +5242,7 @@ The rows no model section carries. An `assumed` row is classed in the contract t
 
 - <a id="row-host-sha256"></a>**`host-sha256`** — `host-premise` · fuaran-core#483
 
-  SHA-256 IS FIPS 180-4. Wherever this package names SHA-256 (the crypto digest a chain or a DAG is minted under, `OpStream.sha256Hash`; `Hash.sha256Hex`; every digest a conformance vector records as SHA-256) it is SHA-256 over bytes. The models take the hash as a parameter, and a host supplies it. This implementation computes it with its own pure FIPS 180-4 code, held at export to the runtime's own SHA-256 on every vector, and the probe `premiseSha256` holds a host's to the same answers: the FIPS 180-4 messages, every byte value, a million `a`, and every length at the padding boundaries (55, 56, 57, 63, 64, 65, 119 and 120 bytes).
+  SHA-256 IS FIPS 180-4. Wherever this package names SHA-256 (the crypto digest a chain or a DAG is minted under, `OpStream.sha256Hash`; `Hash.sha256Hex`; every digest a conformance vector records as SHA-256) it is SHA-256 over bytes. The models take the hash as a parameter, and a host supplies it. This implementation computes it with the runtime's own SHA-256 on .NET and with its own pure FIPS 180-4 code under Fable, the pure code held to the runtime's on every vector and over a Unicode and block-boundary corpus, and the probe `premiseSha256` holds a host's to the same answers: the FIPS 180-4 messages, every byte value, a million `a`, and every length at the padding boundaries (55, 56, 57, 63, 64, 65, 119 and 120 bytes).
 
   _Assumes:_ a host's SHA-256 is FIPS 180-4 SHA-256 on every input length.
 

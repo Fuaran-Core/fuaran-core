@@ -439,6 +439,17 @@ module Json =
 
 
 
+    /// The index of the first UTF-16 unit of `s` that is not part of a character (Phase 306): a
+    /// high surrogate (`D800`–`DBFF`) not followed at once by a low one, or a low surrogate
+    /// (`DC00`–`DFFF`) with no high one before it. `None` where `s` is well-formed UTF-16 — the
+    /// strings that have code points, and the only ones `parse` accepts. The index of
+    /// `Hash.firstIllFormedUnit`, the spine's one well-formedness rule (Phase 531).
+    let firstIllFormedUnit (s: string) : int option =
+        Hash.firstIllFormedUnit s |> Option.map _.Index
+
+    /// True where `s` is well-formed UTF-16 (`firstIllFormedUnit s = None`).
+    let isWellFormedUtf16 (s: string) : bool = (firstIllFormedUnit s).IsNone
+
     /// One step of a path into a value, innermost first while a scan holds it.
     type private Step =
         | Index of int
@@ -461,101 +472,40 @@ module Json =
         | RestItems of Step list * int * JVal list
         | RestMembers of Step list * (string * JVal) list
 
-    /// The first hit of a document-order scan — arrays by index, members in AUTHORED order, a
-    /// member's KEY before its value — as `(path, finding)`. `ofKey` reads a member key (its path
-    /// is the member's); `ofValue` reads a scalar. Iterative, for the reason the writer is, and a
-    /// path is only rendered for the hit.
-    let private firstInDocumentOrder
-        (ofKey: string -> string option)
-        (ofValue: JVal -> string option)
+    /// `what` holds an unpaired surrogate: which unit, and where — the ill-formed class's finding.
+    let private illFormedFinding (what: string) (s: string) : string option =
+        firstIllFormedUnit s
+        |> Option.map (fun k ->
+            what
+            + " holds the unpaired surrogate U+"
+            + (int s[k]).ToString("X4")
+            + " at unit "
+            + string k)
+
+    /// The first hit of each class of THE guard it is asked for, in ONE document-order walk (Phase
+    /// 781): arrays by index, members in AUTHORED order, a member's KEY before its value, and an
+    /// object's repeated name at the object, before its members. Each hit is `(path, finding)`. The
+    /// walk stops at the first hit of the EARLIEST class asked for (the guard's priority is
+    /// non-finite, ill-formed, repeated), so the guard over a clean value walks it once, not once a
+    /// class. Iterative, for the reason the writer is, and a path is only rendered for a hit.
+    let private scanFaults
+        (nonFinite: bool)
+        (illFormed: bool)
+        (repeated: bool)
         (v: JVal)
-        : (string * string) option =
+        : (string * string) option * (string * string) option * (string * string) option =
         let mutable stack = [ At([], v) ]
-        let mutable found = None
+        let mutable hitNonFinite = None
+        let mutable hitIllFormed = None
+        let mutable hitRepeated = None
 
-        while found.IsNone && not stack.IsEmpty do
-            match stack with
-            | [] -> ()
-            | At(path, x) :: rest ->
-                stack <- rest
+        let settled () =
+            if nonFinite then hitNonFinite.IsSome
+            elif illFormed then hitIllFormed.IsSome
+            elif repeated then hitRepeated.IsSome
+            else true
 
-                match x with
-                | JArr xs -> stack <- RestItems(path, 0, xs) :: stack
-                | JObj fields -> stack <- RestMembers(path, fields) :: stack
-                | scalar -> found <- ofValue scalar |> Option.map (fun finding -> pathText path, finding)
-            | RestItems(path, i, xs) :: rest ->
-                match xs with
-                | [] -> stack <- rest
-                | x :: tail -> stack <- At(Index i :: path, x) :: RestItems(path, i + 1, tail) :: rest
-            | RestMembers(path, fields) :: rest ->
-                match fields with
-                | [] -> stack <- rest
-                | (k, x) :: tail ->
-                    match ofKey k with
-                    | Some finding -> found <- Some(pathText (Key k :: path), finding)
-                    | None -> stack <- At(Key k :: path, x) :: RestMembers(path, tail) :: rest
-
-        found
-
-    /// The FIRST non-finite `JFloat` in `v`, in document order — arrays by index, object members in
-    /// AUTHORED order — as `(path, token)`: the path is `$` for the root, `[i]` for an array item and
-    /// `["key"]` for a member (the key under `escape`, so the path is unambiguous for any key), and
-    /// the token is `JVal.nonFiniteToken`'s. `None` where every float is finite. Public once
-    /// (Phase 299): it is the first class of THE guard (`firstRenderFault`, Phase 520) every guarded
-    /// writer refuses through, which each used to carry as a private copy. Iterative since Phase 306.
-    let firstNonFinite (v: JVal) : (string * string) option =
-        firstInDocumentOrder
-            (fun _ -> None)
-            (fun x ->
-                match x with
-                | JFloat f -> JVal.nonFiniteToken f
-                | _ -> None)
-            v
-
-    /// The index of the first UTF-16 unit of `s` that is not part of a character (Phase 306): a
-    /// high surrogate (`D800`–`DBFF`) not followed at once by a low one, or a low surrogate
-    /// (`DC00`–`DFFF`) with no high one before it. `None` where `s` is well-formed UTF-16 — the
-    /// strings that have code points, and the only ones `parse` accepts. The index of
-    /// `Hash.firstIllFormedUnit`, the spine's one well-formedness rule (Phase 531).
-    let firstIllFormedUnit (s: string) : int option =
-        Hash.firstIllFormedUnit s |> Option.map _.Index
-
-    /// True where `s` is well-formed UTF-16 (`firstIllFormedUnit s = None`).
-    let isWellFormedUtf16 (s: string) : bool = (firstIllFormedUnit s).IsNone
-
-    /// The FIRST string in `v` that is not well-formed UTF-16, in document order — a member's key
-    /// before its value — as `(path, description)`; the description names the unit and its index
-    /// and says whether the string is a member key. `None` where every string has code points.
-    /// The second class of THE guard (`firstRenderFault`; Phase 306).
-    let firstIllFormedString (v: JVal) : (string * string) option =
-        let describe (what: string) (s: string) : string option =
-            firstIllFormedUnit s
-            |> Option.map (fun k ->
-                what
-                + " holds the unpaired surrogate U+"
-                + (int s[k]).ToString("X4")
-                + " at unit "
-                + string k)
-
-        firstInDocumentOrder
-            (describe "a member key")
-            (fun x ->
-                match x with
-                | JStr s -> describe "a string" s
-                | _ -> None)
-            v
-
-    /// The FIRST object in `v` that carries a member name twice, in document order, as
-    /// `(path, description)`; the description names the member. `None` where every object's
-    /// names are distinct. The third class of THE guard (`firstRenderFault`; Phase 462): `render` writes such
-    /// an object as it stands, and `parse` refuses the text (`DuplicateMember`), so a value with a
-    /// repeated member is un-parseable wire from a guarded entry point, as an ill-formed string is.
-    /// Iterative, for the reason the writer and the scan above are: a value of any depth is answered.
-    let firstRepeatedMember (v: JVal) : (string * string) option =
-        let mutable stack = [ At([], v) ]
-        let mutable found = None
-
-        while found.IsNone && not stack.IsEmpty do
+        while not (settled ()) && not stack.IsEmpty do
             match stack with
             | [] -> ()
             | At(path, x) :: rest ->
@@ -564,11 +514,21 @@ module Json =
                 match x with
                 | JArr xs -> stack <- RestItems(path, 0, xs) :: stack
                 | JObj fields ->
-                    let seen = System.Collections.Generic.HashSet<string>(HashIdentity.Structural)
+                    if repeated && hitRepeated.IsNone then
+                        let seen = System.Collections.Generic.HashSet<string>(HashIdentity.Structural)
 
-                    match fields |> List.tryPick (fun (k, _) -> if seen.Add k then None else Some k) with
-                    | Some k -> found <- Some(pathText path, "the member name \"" + escape k + "\" is repeated")
-                    | None -> stack <- RestMembers(path, fields) :: stack
+                        match fields |> List.tryPick (fun (k, _) -> if seen.Add k then None else Some k) with
+                        | Some k ->
+                            hitRepeated <- Some(pathText path, "the member name \"" + escape k + "\" is repeated")
+                        | None -> ()
+
+                    stack <- RestMembers(path, fields) :: stack
+                | JFloat f when nonFinite && hitNonFinite.IsNone ->
+                    hitNonFinite <- JVal.nonFiniteToken f |> Option.map (fun token -> pathText path, token)
+                | JStr s when illFormed && hitIllFormed.IsNone ->
+                    hitIllFormed <-
+                        illFormedFinding "a string" s
+                        |> Option.map (fun finding -> pathText path, finding)
                 | _ -> ()
             | RestItems(path, i, xs) :: rest ->
                 match xs with
@@ -577,9 +537,43 @@ module Json =
             | RestMembers(path, fields) :: rest ->
                 match fields with
                 | [] -> stack <- rest
-                | (k, x) :: tail -> stack <- At(Key k :: path, x) :: RestMembers(path, tail) :: rest
+                | (k, x) :: tail ->
+                    if illFormed && hitIllFormed.IsNone then
+                        hitIllFormed <-
+                            illFormedFinding "a member key" k
+                            |> Option.map (fun finding -> pathText (Key k :: path), finding)
 
-        found
+                    stack <- At(Key k :: path, x) :: RestMembers(path, tail) :: rest
+
+        hitNonFinite, hitIllFormed, hitRepeated
+
+    /// The FIRST non-finite `JFloat` in `v`, in document order — arrays by index, object members in
+    /// AUTHORED order — as `(path, token)`: the path is `$` for the root, `[i]` for an array item and
+    /// `["key"]` for a member (the key under `escape`, so the path is unambiguous for any key), and
+    /// the token is `JVal.nonFiniteToken`'s. `None` where every float is finite. Public once
+    /// (Phase 299): it is the first class of THE guard (`firstRenderFault`, Phase 520) every guarded
+    /// writer refuses through, which each used to carry as a private copy. Iterative since Phase 306.
+    let firstNonFinite (v: JVal) : (string * string) option =
+        let hit, _, _ = scanFaults true false false v
+        hit
+
+    /// The FIRST string in `v` that is not well-formed UTF-16, in document order — a member's key
+    /// before its value — as `(path, description)`; the description names the unit and its index
+    /// and says whether the string is a member key. `None` where every string has code points.
+    /// The second class of THE guard (`firstRenderFault`; Phase 306).
+    let firstIllFormedString (v: JVal) : (string * string) option =
+        let _, hit, _ = scanFaults false true false v
+        hit
+
+    /// The FIRST object in `v` that carries a member name twice, in document order, as
+    /// `(path, description)`; the description names the member. `None` where every object's
+    /// names are distinct. The third class of THE guard (`firstRenderFault`; Phase 462): `render` writes such
+    /// an object as it stands, and `parse` refuses the text (`DuplicateMember`), so a value with a
+    /// repeated member is un-parseable wire from a guarded entry point, as an ill-formed string is.
+    /// Iterative, for the reason the writer and the scan above are: a value of any depth is answered.
+    let firstRepeatedMember (v: JVal) : (string * string) option =
+        let _, _, hit = scanFaults false false true v
+        hit
 
     /// THE GUARD (Phase 520): the first value of `v` with no canonical rendering of its own, as a
     /// typed `RenderFault`, or `None`. One function over the three classes, which every guarded
@@ -588,7 +582,8 @@ module Json =
     /// ([[firstIllFormedString]]), then a repeated member ([[firstRepeatedMember]]), each the first
     /// of its class in document order. `admitNonFinite` skips the first class, for a writer whose
     /// float slots spell a non-finite value as WIRE_FORMAT §7's quoted token and read it back by
-    /// their type (the IDL encoder, whose verbatim slots refuse it themselves).
+    /// their type (the IDL encoder, whose verbatim slots refuse it themselves). One walk answers all
+    /// three classes (Phase 781); until then each class was a walk of its own, three over a clean value.
     let firstRenderFault (admitNonFinite: bool) (v: JVal) : RenderFault option =
         let fault (cls: RenderFaultClass) (hit: (string * string) option) =
             hit
@@ -597,12 +592,11 @@ module Json =
                   Path = path
                   Detail = detail })
 
-        (if admitNonFinite then
-             None
-         else
-             fault RenderFaultClass.NonFiniteFloat (firstNonFinite v))
-        |> Option.orElseWith (fun () -> fault RenderFaultClass.IllFormedString (firstIllFormedString v))
-        |> Option.orElseWith (fun () -> fault RenderFaultClass.RepeatedMember (firstRepeatedMember v))
+        let nonFinite, illFormed, repeated = scanFaults (not admitNonFinite) true true v
+
+        fault RenderFaultClass.NonFiniteFloat nonFinite
+        |> Option.orElseWith (fun () -> fault RenderFaultClass.IllFormedString illFormed)
+        |> Option.orElseWith (fun () -> fault RenderFaultClass.RepeatedMember repeated)
 
     /// A `"kind"`-tagged object — the wire envelope every domain node/op serialises as.
     /// `tag` leads; `fields` follow in author order (camelCase keys by discipline).

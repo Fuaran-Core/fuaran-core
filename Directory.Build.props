@@ -2,18 +2,10 @@
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
-    <!-- Phase 294: an incomplete match over a closed union is an ERROR. The repository's promise rests
-         on closed unions with exhaustive matching, and FS0025 was a warning nobody read twice
-         (Phase 135's `Incremental.reasonString`, Phase 266's `(_, Anti)`). Escalated by number rather
-         than by TreatWarningsAsErrors, which would turn every other warning into a gate the day a
-         toolchain adds one. The extracted proof oracle switches FS0025 OFF in its own project file,
-         with the reason beside it.
-         FS0049 and FS0026 join it (DECISIONS.md D88): an uppercase identifier in a pattern that is
-         not a case in scope binds a VARIABLE, so the arm is a silent catch-all that matches every
-         value (`FoldConfluence.shapeTag` rendered all three conflict shapes as one once its union
-         became `[<RequireQualifiedAccess>]`); and a rule that can never be matched is dead code,
-         usually the arm that catch-all swallowed. Both were warnings a green build printed and
-         nobody read. The oracle needs no exception for either: the extracted code raises neither. -->
+    <!-- Phase 294: an incomplete match over a closed union (FS0025) is an ERROR, escalated by number
+         so a toolchain's new warning does not become a gate. FS0049 (an uppercase pattern identifier
+         that binds a variable, a silent catch-all) and FS0026 (a rule that never matches) join it
+         (DECISIONS.md D88). The extracted proof oracle switches FS0025 off in its own project file. -->
     <WarningsAsErrors>$(WarningsAsErrors);FS0025;FS0049;FS0026</WarningsAsErrors>
     <WarnOn>3390;$(WarnOn)</WarnOn>
     <!-- What each version changed, and the class it was cut as, is the release ledger:
@@ -28,12 +20,8 @@
     <RepositoryType>git</RepositoryType>
     <PackageTags>fuaran;typed-tree;ops;op-stream;conformance;fsharp;fable</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <!-- Phase 392: the stability record of the <Version> above, declared beside it so a downstream
-         version check can read each heading against the tags: a heading whose next word after the
-         version is DRAFT (the default marker) over a tagged version is reported there, as the
-         `Release ledger` test family reports it here (STABILITY.md "Versioning policy"). Since
-         Phase 397 the record is the ledger's index, which carries every slot's heading word for
-         word; since Phase 503 it is rendered from the slot files and that family holds it. -->
+    <!-- Phase 392: the release ledger's index, declared beside <Version> so a downstream version
+         check can read each slot's heading against the tags (STABILITY.md "Versioning policy"). -->
     <FuaranStabilityRecord>docs/releases/README.md</FuaranStabilityRecord>
   </PropertyGroup>
 
