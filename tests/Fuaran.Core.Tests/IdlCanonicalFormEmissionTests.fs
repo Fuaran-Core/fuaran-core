@@ -14,7 +14,13 @@ module Fuaran.Core.Tests.IdlCanonicalFormEmissionTests
 //  member emits, so the four layout fixtures holding one are pinned at that
 //  phase's emission; the flat twins hold none and keep their pins. The mini
 //  fixture was re-pinned at the 0.49.0 corpus pin, where it gained the node's
-//  `style` member, on builds of the same two commits.
+//  `style` member, on builds of the same two commits. The TypeScript reader's
+//  refusal of text beginning with `n` (Phase 733, D315.3) moves every module's
+//  reader, so the TypeScript pins are re-measured with that one template change
+//  applied: on builds of `dc5aa1b0`, and of `d0b0290c` for the four layout
+//  fixtures pinned at Phase 745, the mini fixture with its 0.49.0 source. Each
+//  build first reproduced, unchanged, the pins measured on it, and each value
+//  measured with the change equals today's emission.
 // ============================================================================
 
 open Expecto
@@ -31,89 +37,89 @@ let private sha256 (s: string) : string =
 /// collecting decoders, and the module with the vocabulary constants.
 let private before: (string * (string * string * string)) list =
     [ "mini",
-      ("0a459c666a3f244a81dd6546d1e1597e77bafb4695d3c5a412c080014a0118d7",
-       "34beb1254827088a5409692e594ce101b0be73b1ae14001d0875095d54c5e377",
-       "bf146ce1d604336ad28a4812ff9a8466fd77680d2912078d10f1bb0e50ee500f")
+      ("555ff0ed9410f1701a1c9e98ec9e8abb28b1c1ca548e181ec1ac3de613d9e2e6",
+       "22c41e6ad16c948e75425904b62cb4d5553aeaa447ed80fd125df1682d826238",
+       "887dbdc0cee48e7747533c224f5287d5ef086f18f6fc7fc1e5345594939ccdb8")
       "document",
-      ("236a673348048c700c444a998582d01f6c1362ee8c3946b3445558f279df5fe2",
-       "1c5f6764e346dee36ad1b9499055d1e3da38de3ef2f0e388cd454a4656328c29",
-       "b4746942ddaf386d4218fe816564f0f486b678a25bce603c585564a6fd6668da")
+      ("09ae608dd747aeaa12fb5542302880bd418e8a3a5f7eaffe4e7321f9f9ddd5f5",
+       "bd59606d2443ad5d776ac9af3878b0a1ed342d52e6f9db0a0a0d4c9f4a13cea5",
+       "6513521453bc74e14ad98b4d2dd74e1d9a37ed2a0666b95ef41484f6ee0a3fcf")
       "score",
-      ("ea0a60ee6a8c7f4a8a485573be71d981fe1500ad627bc91afdc750c2901c46d2",
-       "eb40507897578a77688849bdc3727d6f2ed03119063d604c8b059c0bc0b81563",
-       "14a6f29ad549814e931f013db3f7dc4eb751f248e9dfd010e55e8b8f7e2f9092")
+      ("cf90d64e1b8c667908ce645d8708dd97e2c7dbe93edcad76c963c69c765ce230",
+       "a211284460db74c763deaa73f50a1056441eea7db64bd5b5ebc8bf3ac571f875",
+       "32574a01aa20be0ff7b2bae86415569c78a1bd6f223e13132c7efb0402cb01ad")
       "reference",
-      ("2e3f1315141b8e551f6d25a68587269f71a4ba7bbb47deb920f46c096d03d770",
-       "1e4c5649814ee5d0ed25068980aa34915f7ab54c36f74439223f81bd4729004c",
-       "ead8863e59fe7ce205881bbd9d6097d106f85b7b14c6cfd97103073473b9f190")
+      ("7afb078eec17a9c188e995f1a42787b4a256aa7794a089f3ba7084870d36fb2a",
+       "d417bdf42bd7dcfc83bf0a1569a16cec5cb228a5d680b53866f3725054aaffc5",
+       "1835fe12560aa34b62be9c6a1536ec8709e2fdf9ec24362467f1893771ac5791")
       "reference, value coverage",
-      ("323ac416b9f7d2f7787badf87c042454f07f6dd2c061912ce406d98c4afcb512",
-       "9a32a65f62ae67e54970c7efdf6335c1030b7f1ed2a3c930edf8a6ba6b912420",
-       "501848ae5cc2f5e21507cedc81b8a9ef89afe0d45ef18ad1b2e86b8814c05c75")
+      ("2374420e1bcbb1462484ea199ce48f9b651abb5c6cd0a4722c5418e4b02b7b35",
+       "7ec41f973ebbc2f383be43bf49758d81db20b048c6d9e0c14bbfa2b91d3208ef",
+       "bd51cf5d87f1df02c9d4fefbf67ca0f253dd4dfd4b16db69fd6b6d9550f57587")
       "reference, unsorted coverage",
-      ("323ac416b9f7d2f7787badf87c042454f07f6dd2c061912ce406d98c4afcb512",
-       "9a32a65f62ae67e54970c7efdf6335c1030b7f1ed2a3c930edf8a6ba6b912420",
-       "501848ae5cc2f5e21507cedc81b8a9ef89afe0d45ef18ad1b2e86b8814c05c75")
+      ("2374420e1bcbb1462484ea199ce48f9b651abb5c6cd0a4722c5418e4b02b7b35",
+       "7ec41f973ebbc2f383be43bf49758d81db20b048c6d9e0c14bbfa2b91d3208ef",
+       "bd51cf5d87f1df02c9d4fefbf67ca0f253dd4dfd4b16db69fd6b6d9550f57587")
       "contracts",
-      ("a33d7e0a07de165d69663da0cf24f955ea14910615ac81dfe3e208c6347933f6",
-       "2158a50f4c8896c404f3f711a811b2a47d26e5473e5da5389b81886747f3800e",
-       "dbf11542d504f08a792cd056dfb0db02757f9ee703b5af7e6a30557d661b05d9")
+      ("cd76bf48c09f985f9b0a4ddd56f6c2ebe19008e2674350401c578b893c4fa9be",
+       "b10e1793cbb685d62b4b66314a3537828c58102f23850db1e11210d15be1b01c",
+       "b08364fc4ecc91cca32666aab3c77997bc3277830691b126d5f62c79df0866d1")
       "derive",
-      ("647523a32c35f07d3ac87fe5a3899964ae05290e9f924c2bc8e90aa62d859bbd",
-       "ab8e71e26f2b4577205d0f907890dc7ef1c3fe82c2a21fc97750ad779149c1c1",
-       "083b86d524cab25677b772b6c8d52902968e49dd184f3466bc18076e77059fc2")
+      ("a2a6673abd3656af7cf20d96137bb965c05f6ca077dd781748a3e9ce447b0450",
+       "25a05f406a4ade0d5e37a15d93d546a3e982a4527537265645be394089474448",
+       "78764bb5769c915a0914feb753aa226f9d2525432d195b687ec4d54f6cade784")
       "identity",
-      ("51bf6ccc6ace36f522fe1e6969298e167011b93f1c5e83e71f6134c311fa070f",
-       "d3f5914afcec927b8164d4745569e38d524998b790400204b2c1174396eb0ee5",
-       "38d57ce981388623423fc98a0996fa5189bb2a90da301b49338b7c5b1cbcfd35")
+      ("d6974b90a76fec54c9f48a5a19265db1cfa454e07c3318f211e7cfdf03a3a39f",
+       "9d4347962794c6ea4f9897094e3590f3e5de59ab73d416ca8047c496a6d9928a",
+       "98c0f0b75e2a3216763a1fff3b71ad799110e4a5091e6eb5e1def9f745dc19ca")
       "layout",
-      ("c2dd35ea01674f2c3eef43a2d9818e46fe9473315315f67cff12b10080309f74",
-       "6cdbbda20a72ffe0b02913de7f752918a082fe8cf4e521ca7af86c992087a0b8",
-       "664c58216f2aafeac2db7a8415e78ebeddca71f45509e2e014f9a5342513f644")
+      ("6504e2c979d8faea4a6951fbf346a682316db726f6fb88cb3f59a0e284e6a7e4",
+       "07c754e6872781636184d43e0aa174352872f9e6416974c67c3e9362177f8977",
+       "eeaee11be38b23767059e8adddd3302a0a6016f5a3a80079edfd304bf0647a91")
       "layout, flat twin",
-      ("5feb26f1b16736e13ed66a7c6d2cde60214c3598d10c0a6a32061a44020eb821",
-       "ee444ad114a080b6fa4e67850478be42d2647324103453eb3682e4fd21127fe6",
-       "a463e46645b02eb52fbde36d85c1297085786cdf3091b8f3d2e0a69ecba8380d")
+      ("c86326de9027c3f0978f8619d679a4326cf171f877d3963178e8ea61341e869b",
+       "e5255a33e5f26067ad96848892a0d9e9dd755900d4654a54b4a680e224da3ce1",
+       "c1185b29951d111140e3e3a282da6d0dfefc2475d57321a297cf579ade547db1")
       "layout, declared order",
-      ("07d2f6274c0bf0f022c9e401db9d0b6a3e454e03a5be87a584220fe6a03a656c",
-       "9f2b689a6bb7a57404ad88869fada788fa5075c2f7204ba57b4b3ec01a720fd5",
-       "528854ab11fe3969df0f158a326f2c0f59f5873b437e57096b7582fb8cc18be7")
+      ("db04ca9af065d0864915647730a00d0b3e2637ea068c3e3e14533b2d69a109a4",
+       "46bd19d5bc02750c6db84a49e24d025b75c1b383240476f3f8f17bfc4757dd77",
+       "4d66bd3e03f1fe8558faaf40322d1f86a26635cdb7c8ff189253faa26e1274a6")
       "layout, flat twin in declared order",
-      ("b54e0a7163ce2b77fedaf4923ab0ca12b5e7cad899d22ed5143845a7cba0db08",
-       "70dad910fdba5bed9429fcd42664d9394a6c2b57ed9278d0bf091eb7fb640a89",
-       "4433437dab499ee20ded09aa586152dcce4a10ea10db4338a6540eaf9c6a512b")
+      ("12586639a70bbdcfd83bb903c947ec1299673c988414cd6d3feb45321e14e713",
+       "884fa563e2f6827a5f1b9a24ff708e2fcb411e8a6f0c1e2ba92eec527f372e1f",
+       "9eda1f9bd9acb9f0bbde635e3386be1fb8098a5b1eeace0089559a253f8ed3bf")
       "layout holders",
-      ("ec6f193cf7a5de2ff1b16753402d2712915eed51648684ab93ce68a971cf97b9",
-       "8adbcb131f7322a2fd3cfc0d5fa4f90c3c8a68596cf29db032ef3ef11dbc27ba",
-       "ea7e516cf77edac62f45fc79bd478a519cd617326ab60b8bc4807b25d213bdd1")
+      ("7e6263c03e409df27432558d17275f612ef11ec07c66e4fd5eac489335ce3345",
+       "46bcdac4b5d9ee2a1bbbb763385fe38ecc3adcdd651afe1e65981d4626959ac7",
+       "83af72b07cbf14d186ea991c1d4f0956918261152a9552f8edb219c2cf16306b")
       "layout derived",
-      ("e176b9a2942ee56596fb3ba690ea60e8e7fb578db2ce599e6de98c3bb9434211",
-       "2a956ee567632ffbbf902f3a9740436baed46a96ea1232ddcb476ba18120ff69",
-       "1ad135400443d1a1d783247033ec2d41f1994f6f814d70df05de8914eef0afd7")
+      ("caea4589f151e8ccb9e9137dcf9fd5179a67a7ff35169f87c2b3313c8f3b1a59",
+       "c46d87c09670455c89a43f91619281c7df584910f9491b84dd58ae124825cd31",
+       "6872281a0cb9aa6d5781a43c0083a075c4e3c7e9ca3ed330030d7437b0691c09")
       "omit when empty, plain",
-      ("aac71ec44d6d24e35df113027f64774b0d9f81759611598e53d7f28f7ce0ed74",
-       "b6f58a81c3d0928669a3330749ff62e54ca946e7b3cce2fbe2fe1ebf72f24d5d",
-       "cf17b26d8f654890eeecf1220a5c2a2c58b44df55ae4db29467ea4910c26dcaa")
+      ("82227097ef5b7adda537f3e7b87fbf2895ed75f6cfc14573f3ee402d760a717d",
+       "1a521201140cfeade225407d50e27590776743e4a6a9426391a10e97f544eecb",
+       "92fcf9811c777ba01e214468ad6f9e769b8760668788fbbd92882a5570d069c5")
       "refusal corners",
-      ("938af31e05aafd338a322da4795b6190028bb3c6ad0943e4eff36dabc672eedb",
-       "bb9c9e7be68651ca894b6787b461425840ebd6150d7a05b5a57f3437fcc5b99e",
-       "f4e8934a4bc58e53d75de0ec35422ec03679f7a58b4c62c8bda9d4a6540d0e17")
+      ("3b79a71da4354d42023ba3513404358fd1ce83e68c96fc5550832b042e911619",
+       "c2cfcb36e5663fa553618fa910626edc99c52e7c30670d2c9115cec6da4d434a",
+       "56ffc2974bd4864d78dc990bf324bae4f5b3fe0c49cee7820d50e60de983a27a")
       "spec decoders",
-      ("e1613bb6607316cc0472f37bfcffac611455122994d91eff7271b12127ce4647",
-       "d4e4c8e4a0cac95ccfb2191bd602682cd51dd7c47a58a41e4b4b87c368443bcb",
-       "c8ba39a7ccf20a3e42e3ea697a035fd31bd5312ed65bed4039b777a2b8c51607")
+      ("16245237fadc6c0eb29fbf17af21d69489f36a44f1c74ee8440ada3cdeb4579c",
+       "98c4c964b73e33583cb8f542e5fe7a5ba060a2a86dd3445ebd21c6c45c9b83e5",
+       "6017043ef3bcf3e10bb8c0018887fc766ed0fbe6c6a92f48126e0fedb837eb6e")
       "wider defaults",
-      ("a42f1ca26aa08dd6ddd192da5cfd18c4f40bc231349ebf6a74dfdc69ab16c34b",
-       "7fd900e0b5c1c23805561ef592ecac07bacd9e8c348d5cff7e6c2fbeb2eb68d6",
-       "26b024050796e1333a08688c26aaa619eb72e1e3a6113d3d173767affdfe6c1b")
+      ("0c9303d11c9591bb0ee00e4e187cb457aabec300cbb1750344b7d1b1537e4af9",
+       "244a5266559077043f9c43b1538288d50a98e2a437e1dd310d769bfcb12d3512",
+       "a02a41672949067149f3b22d568340bfe078812d0d04470091a3c7c20a9a4f4b")
       "classify base",
-      ("48d6128ea230394985bb9d63fa72d20cee246cb2a984bac3a01de122b8da838b",
-       "289c159d0b62c629b1962065a4e33b20283f183983362be744b10a74043930dd",
-       "a1f1641023000cc1ed773cf2c847bc1b18f9903361400f532b2f8482261a010b")
+      ("4c3addde85f625e3aab538a7ae6f0b547f24dd043ed08192186d220a049bf343",
+       "2fa74c77939fcc825a48931d5b7c21503cb4a89c2f3a3a6611f12b8c021d3c65",
+       "10bcac22a3aacfd35a9e3e728bd4d82bd9c96d29c702ac9bbc43dc5c5ac3b256")
       "parameterised records",
-      ("33698f013b35b52af142d0be6569f68b2a6a03c82a7655e1c1cf9f5f177d2c3f",
-       "962a666d3979ba8c9859ab149313a9feaf7f994829847f222cb710ff8fa84589",
-       "ef9cca7bb07ae7c2269283aa39686cbce59c29018cac75150214c518bf023e4d") ]
+      ("c1ac4b223f381c9ca204808543edbce87fd652a9896490039fa885ce4b10d360",
+       "149df7f9126c899ebdaf0f7841069b24aabfe6b611aaf49ac3ff8a6cea87fcb2",
+       "df4f582d6cc3b6eedaecdb19ce75440a971b5a1d5ecf44743c9d74da26ca53d3") ]
 
 /// Each fixture vocabulary's F* model and proof script before the F* model carried the declarations
 /// (D290), over the kinds it models (every kind, when it models none); `refused <sha>` is the SHA-256 of

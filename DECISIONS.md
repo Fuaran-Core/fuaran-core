@@ -652,7 +652,8 @@ proofs kit's archive carries the `JsonParse` model (`models/JsonParse.fst`), so 
 The generated TypeScript reader (`Templates/ts-parse-leg.js`) answered the null sentence for any leading `n`, and
 now decides as D315.1 does, with the same two sentences (its own release entry, `phase-733-ts-reader.md`). It
 reports no position and no reader kind; the cross-host refusal law compares the code and the path, which did not
-move (`InvalidJson` at the root). The correction moves the emitted TypeScript of every vocabulary.
+move (`InvalidJson` at the root). The correction moves the emitted TypeScript of every vocabulary; the Phase 723
+pins were re-measured on the builds they were measured on, with the template change alone applied there.
 
 **Line delta** (git, `git diff --shortstat origin/main...HEAD` over the phase's commits, this record excluded): 11
 files, +92 −21. The reader +7 −3; the null-tolerance law +1 −1; the model +5 −2 and its extraction +4 −1; the tests
