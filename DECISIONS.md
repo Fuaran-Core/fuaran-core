@@ -382,19 +382,32 @@ measures it, `TypeDepth.measure`, iteratively, and every gate reads it and the c
   omit-at-default value and declared default as the encoder does, without recursion and with each parameter standing
   for the deepest argument it takes, and refuses the member, by name and in the bound's words, at the first level
   read past 64, before anything deeper is read; where a parameter's argument carries the literal, the walk that
-  judges it at each instantiation refuses it alike. A type the encoder builds beside a literal it reads (the
-  member's absent members, substituted with it) is at most one growth step past the bound.
+  judges it at each instantiation refuses it alike. The same walk reads the value a presence-keyed case
+  synthesises, at the member it synthesises, and a contract argument's omit-at-default value, and refuses them in
+  the same words, naming the case and the member or the method and the argument; it reads a node's envelope members
+  beside its kind's, as the encoder does. Each is read before any other rule renders it. The walk reads only the
+  value it is handed, a finite tree, each step to a smaller part, and never another declaration's synthesised values
+  or defaults (each is judged at its own declaration), so a value naming its own declaration, or synthesised values
+  reaching each other, are never entered and keep the answers they had. A type the encoder builds beside a literal
+  it reads (the member's absent members, substituted with it) is at most one growth step past the bound.
+- `Gen.fsharpValue` and `Gen.typescriptValue` read a caller's value through one traversal, which asks the same walk
+  first, its type included, and refuses a value read past the bound as an `UnsupportedConstruct` in its words.
 - `Artifact`'s writer raises an `ArgumentException` naming each type past the limit before it writes anything, and
   the sampler refuses such a vocabulary in the check's words before it draws: both take a vocabulary no check
   admitted.
 - The stability classifier is not held to the bound: it reads revisions written before it and has to go on reading
   them, and it reads every shape to the JSON reader's own limit on a one-megabyte stack.
 
-So every type a rule of the check, a generator or the sampler reads a type or a value at, declared or built by
-substituting an instantiation's arguments, nests at most 64 levels. One walk builds deeper types without reading
-anything at them: the walk that judges a literal at a declaration growing its own argument in classes deepens its
-cut until the literal is covered, and so builds instantiations to about two growth steps past the deepest root it is
-held at. Root and step are each held to 64, so it builds at most about three times the bound (187 levels at a root
+So every type a rule of the check or a generator reads a type or a value at, declared or built by substituting an
+instantiation's arguments, nests at most 64 levels. The sampler is held to it over the vocabulary it is handed, not
+over its own draws: a draw descends through a declaration growing its own argument as far as the sampler's depth
+lets it, and each level is read at a deeper type. Measured at `G<T> { next: G<step^s<T>>; v: T }`, with `next`
+optional, a list's or a keyed map's value as the step, 40 seeds each on a one-megabyte stack in a child process,
+Debug and Release: the longest chain drawn was 8, read at 10, 162 and 498 levels for a step of 1, 20 and 62, with
+no death, exactly as before this phase; with `next` required every draw is refused at the floor, before and after.
+One walk builds deeper types without reading anything at them: the walk that judges a literal at a declaration
+growing its own argument in classes deepens its cut until the literal is covered, and so builds instantiations to
+about two growth steps past the deepest root it is held at. Root and step are each held to 64, so it builds at most about three times the bound (187 levels at a root
 of 62 lists and a step of 62, answered on a one-megabyte stack); `D<T> { a: D<list<T>>; v: T = <61 deep> }` at
 `D<list^62<int>>`, which it admits, is one such. Every stage answers a type 128 levels deep in its costliest shape
 (a tuple, an applied record, an applied union, a keyed map's value) on a one-megabyte stack, Debug and Release, in a
@@ -429,6 +442,18 @@ members longer than that is finite and deeper than the sampler draws, and the de
 **D316.5 — a judge's verdict decomposes.** A brute-force test over small vocabularies holds the omit-at-default
 rule's verdict at every combination of arguments to the conjunction of its verdicts at each argument, as Phase 732's
 walk per parameter assumes, and the check's answer to the encoder's.
+
+**D316.6 — what a kind selection references includes a tuple, a set and a keyed map.** `Decl`'s walk over what a
+kind selection references descended into a list's element, a map's value and a reference's arguments, but not into
+a tuple's components, a set's elements or a keyed map's key and value: three composites were missed since they were
+added (Phase 639). A record, a union or an enum reached only through one was named, with its codec, by the F#
+module, the derived F# module and both TypeScript modules, and never declared, so none of them compiled. The walk
+descends into all three, which completes D309's claim that every vocabulary the check admits emits F# that
+compiles, and makes it true of the TypeScript modules too. Each placement the check admits (a record, a union and an
+enum as a tuple's component and a keyed map's value, an enum as a set's element and a keyed map's key) compiles
+under `dotnet fsi` and `tsc` and reads a document as the interpreter does. The wire reach (the order the F\* target
+and the schema print in) and the instantiations' `split` already descended into all three. Every module generated
+from each vocabulary Core commits, and from the UI vocabulary, is byte-identical.
 
 **What moved.** No seeded stream, vector, snapshot or generated artefact. Four tests whose vocabularies passed the
 bound keep their subjects at a shape within it: a chain of declarations doubling a parameter is sixty long, not
