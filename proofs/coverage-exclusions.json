@@ -2547,6 +2547,14 @@
       "class": "measured-elsewhere",
       "reason": "The one writer and the one freshness reading of a committed conformance file (Phase 508; public since Phase 543, D210): every exporter's committed file is held byte for byte to its render, so the freshness family reaches each of these through every emitted corpus file; the stand-in holds the layout, the cells and the first-difference reading (CRLF forgiven, a lost trailing newline not) directly.",
       "standIn": "tests/Fuaran.Core.Tests/ExportersTests.fs"
+    },
+    {
+      "members": [
+        "Idl.TypeDepth.measure"
+      ],
+      "class": "measured-elsewhere",
+      "reason": "The levels a type expression nests (Phase 750, D316.1): every gate of the bound reads it, so the check, the artifact's readers and writer, the sampler and the value printers reach it; the stand-in holds the level's definition in every shape, the measure equal to the artifact readers' own over every shape, each part shared in memory measured once, and each gate's refusal at 64 levels and 65.",
+      "standIn": "tests/Fuaran.Core.Tests/IdlInstantiationsTests.fs"
     }
   ]
 }
