@@ -384,7 +384,7 @@ module Json =
                     sb.Append(':') |> ignore
                     stack <- Value x :: Members(tail, false) :: rest
 
-        sb.ToString()
+        string sb
 
     /// THE writer of every named `Rendering` (Phase 520): `v` under `r`'s escape, member order and
     /// float rule, with no whitespace. Each string is escaped straight into the writer's builder
@@ -425,7 +425,7 @@ module Json =
         | EncodingProfile.V1 ->
             let sb = System.Text.StringBuilder()
             JsonString.escapeLegacyInto sb s
-            sb.ToString()
+            string sb
         | EncodingProfile.V2 -> JsonString.escape s
 
     /// `render` under a store's declared profile (Phase 360) — `Canonical.write (Rendering.ofProfile
@@ -464,7 +464,7 @@ module Json =
             | Index i -> sb.Append('[').Append(string i).Append(']') |> ignore
             | Key k -> sb.Append("[\"").Append(escape k).Append("\"]") |> ignore
 
-        sb.ToString()
+        string sb
 
     /// A frame of the document-order scan: a value at a path, or the rest of an array or object.
     type private Frame =

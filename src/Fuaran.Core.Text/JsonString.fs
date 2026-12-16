@@ -86,7 +86,7 @@ module JsonString =
         else
             let sb = System.Text.StringBuilder(s.Length + 16)
             appendEscapedFrom sb s first
-            sb.ToString()
+            string sb
 
     /// `escape s` appended to `sb` (Phase 365) — the same bytes, written into the caller's own builder,
     /// so a writer that is already building a document makes no intermediate string per value.
@@ -110,7 +110,7 @@ module JsonString =
             sb.Append('"') |> ignore
             appendEscapedFrom sb s first
             sb.Append('"') |> ignore
-            sb.ToString()
+            string sb
 
     /// The FROZEN `0.30.0` escape (`EncodingProfile.V1`) appended to `sb`: `\n`, `\r` and `\t` as the
     /// short escapes, every other control character as lower-case `\u00xx`, `"` and `\` escaped.
@@ -131,4 +131,4 @@ module JsonString =
         sb.Append('"') |> ignore
         escapeLegacyInto sb s
         sb.Append('"') |> ignore
-        sb.ToString()
+        string sb

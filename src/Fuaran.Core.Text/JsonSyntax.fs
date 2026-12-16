@@ -318,7 +318,7 @@ module JsonSyntax =
                 if scratch.Length = 0 then
                     input.Substring(start + 1, stop - start - 2)
                 else
-                    scratch.ToString()
+                    string scratch
 
             Ok(struct (value, stop))
         | Error r -> Error r

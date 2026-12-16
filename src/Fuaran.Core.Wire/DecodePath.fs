@@ -30,7 +30,7 @@ module DecodePath =
             | PathSegment.Index i -> sb.Append('[').Append(string i).Append(']') |> ignore
             | PathSegment.Key k -> sb.Append("[\"").Append(Json.escape k).Append("\"]") |> ignore
 
-        sb.ToString()
+        string sb
 
     /// One step into a value — the FIRST member of the key where a foreign document repeats one, as
     /// every combinator reads it.
