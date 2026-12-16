@@ -361,18 +361,21 @@ element, a map's value, a keyed map's key and value, a tuple's components, a ref
 declared wire form) is one level below it, and a reference to a named type is one level whatever it names. No value's
 depth is limited. Only types generated from a program, spelled out in full and never named, could reach it, and
 declaring an inner type as a record or a union of its own and naming it is the remedy the refusal states. One function
-measures it, `TypeDepth.measure`, iteratively, and every gate reads it and the constant. The check's rules for the
-bound are one internal module, `Nesting` (`src/Fuaran.Core.Idl/Nesting.fs`, compiled before `Declare`), which the
-sampler, the artifact's writer and the generators' value printer ask as the check does:
+measures it, `TypeDepth.measure`, iteratively and each part shared in memory once, and every gate reads it and the
+constant. The check's rules for the bound are one internal module, `Nesting` (`src/Fuaran.Core.Idl/Nesting.fs`,
+compiled before `Declare`), which the sampler, the artifact's writer and the generators' value printer ask as the
+check does:
 
 - `Declare.check` measures every declared type expression before any other rule walks one, and refuses one past the
   limit at its path, naming the declaration and the member and nothing else of the type; that refusal is the check's
   whole answer. Where none is, it refuses a member of a generic declaration whose type passes the limit at an
   instantiation the vocabulary reaches, naming the instantiation. The deepest argument each parameter position takes
-  is found from the depths of the arguments, by a longest-path worklist, without building one; a declaration with no
-  finite set of instantiations (`G<T> { next: G<list<T>> }`) is left to the walks that read arguments in classes, so
-  the check admits it, the F# and TypeScript entries emit it and the schema and the F\* target refuse it by name, as
-  before, and its deep instantiations are never built.
+  is found from the depths of the arguments, without building one, off the parameter graph of the declarations the
+  vocabulary reaches (Phase 732's): a position grows exactly where an edge inside its strongly connected component
+  expands, and the deepest arguments are one longest-path pass over the components in topological order. A declaration
+  with no finite set of instantiations (`G<T> { next: G<list<T>> }`) is left to the walks that read arguments in
+  classes, so the check admits it, the F# and TypeScript entries emit it and the schema and the F\* target refuse it
+  by name, as before, and its deep instantiations are never built.
 - `Artifact`'s readers measure each type object on the parsed document before decoding it, with a measure the suite
   holds equal to `TypeDepth.measure` over every shape, and refuse one past the limit in the check's words; the JSON
   reader keeps its own depth limit, which still answers past it.
@@ -418,6 +421,18 @@ every literal it reads: it runs after the nesting rules, in `errors`'s body, and
 declaration and the instantiation it reads; a walk over the declaration GRAPH, whose length the bound does not limit,
 keeps its own work list rather than recursing. A value's own depth is not bounded, so a rule walking a literal walks
 it without recursion too.
+
+**Corrected before release: what the bound costs.** As first written, the measure read a type as a tree. An
+instantiated type shares its parts (a substitution places one argument at every position naming its parameter), so
+a chain of declarations each applying the next at `tuple<T, T>` cost 2^k visits at its k-th: measured on Debug, a
+chain of 26 with a default at its end took 5.9 s, one of 28 took 23 s, and from 40 the check gave no answer, where
+it had answered in under 0.1 s. The deepest arguments were found by a worklist that called a position growing only
+after more passes than twice the positions, each pass offered down every declaration it reaches: a chain of a
+thousand declarations whose first grows took about two thousand passes, four seconds where it had taken under one,
+and ten references to one declaration at different depths crossed that count with no cycle at all, so a member 71
+levels deep at the instantiation they reach was admitted. Both are as stated above now: a doubling chain of 40, 60
+or 70 declarations is answered at once, the thousand declarations in about the time they took before the bound,
+and the ten references are refused at the member past it.
 
 **D316.2 — the declaration graph's walks are iterative.** `Decl`'s walk over what a kind selection references and its
 wire reach (the order the F\* target and the schema print in) keep an explicit work list, the second stepping in the
