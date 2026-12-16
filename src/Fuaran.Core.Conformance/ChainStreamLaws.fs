@@ -533,6 +533,43 @@ module internal ChainStreamLaws =
 
         LawKit.results [ described; many; cas; read; captures ]
 
+    /// Phase 867 — `recs` compacted at a drawn boundary (`ChainOnly`, its prefix keyed by `keyOf`): the
+    /// compacted stream a batch twin is held against the plain verb over the whole history.
+    let private compactDrawn
+        (s: Stream<'Op, 'State, 'Rej>)
+        (keyOf: 'Op -> string option)
+        (state0: 'State)
+        (rng: LawKit.Draws)
+        (recs: OpRecord<'Op> list)
+        : Result<Compacted<'Op, 'State>, SnapshotFault<'Rej>> =
+        Compacted.compactAt
+            SnapshotMode.ChainOnly
+            s
+            (fun _ -> "")
+            keyOf
+            state0
+            recs
+            (rng.IntBelow(List.length recs + 1))
+
+    /// Phase 867 — whether a compacted stream `c'` a twin answered is the plain verb's `recs'`: the
+    /// boundary and the prefix's keys untouched, and the prefix `c` discarded plus the new tail is
+    /// exactly the whole stream the plain verb extended.
+    let private sameHistory
+        (recs: OpRecord<'Op> list)
+        (c: Compacted<'Op, 'State>)
+        (c': Compacted<'Op, 'State>)
+        (recs': OpRecord<'Op> list)
+        : bool =
+        c'.Snapshot = c.Snapshot
+        && c'.Keys = c.Keys
+        && List.truncate c.Snapshot.Seq recs @ c'.Tail = recs'
+
+    /// Phase 867 — a single-op rejection read as a batch of one's: the refused op is the batch's first.
+    let private asBatchOfOne (rejection: AppendRejection<'Rej>) : AppendRejection<int * 'Rej> =
+        match rejection with
+        | AppendRejection.StaleHead(expected, actual) -> AppendRejection.StaleHead(expected, actual)
+        | AppendRejection.Domain e -> AppendRejection.Domain(0, e)
+
     /// The compare-and-append (CAS) laws (Phase 79) — certify `OpStream.appendIf` is a sound
     /// optimistic-concurrency primitive over a domain's `StreamWitness`. Three properties:
     /// **match ≡ append** (`appendIf` with the stream's *true* head produces exactly what `append`
@@ -543,6 +580,13 @@ module internal ChainStreamLaws =
     /// captured one base head, committed in either order, yield exactly one success and one `StaleHead`
     /// — the CAS admits a single winner under any serialisation). Seed-replayable; a counterexample
     /// carries the seed + iteration. `'State` / `'Op` / `'Rej` need equality.
+    ///
+    /// **The batch form (Phase 867)**, in five cells over a pass of its own: `appendManyIf` at the head
+    /// is `appendMany`; at a stale head it is `StaleHead` naming both, an empty batch included, and an
+    /// empty batch at the head is the stream unchanged; a batch refused part-way is `Domain` naming the
+    /// refused op's index and chains nothing (counted on the refused-op guard, since only a drawn
+    /// refusal builds it); a batch of one is `appendIf`; and the compacted twin `Compacted.appendManyIfTo`
+    /// answers as the plain verb over the whole history, at a drawn boundary.
     let casLaws
         (sw: StreamWitness<'Op, 'State, 'Rej>)
         (gen: StreamGen<'Op, 'State>)
@@ -638,12 +682,133 @@ module internal ChainStreamLaws =
                 )
             | _ -> ())
 
-        LawKit.results [ matchLaw; staleLaw; raceLaw ]
+        // ---- Phase 867: the batch compare-and-append, plain and compacted ----
+        // A pass of its own on a forked stream, so every draw the three laws above make replays as it did.
+        let batchMatchLaw =
+            LawKit.LawCell "appendManyIf with the true head ≡ appendMany (all or none)"
+
+        let batchStaleLaw =
+            LawKit.LawCell
+                "appendManyIf with a stale head rejects naming both heads, chaining nothing; an empty batch is Ok unchanged at the head and StaleHead elsewhere"
+
+        let batchPartLaw =
+            LawKit.LawCell(
+                "a batch refused part-way is Domain naming the refused op's index, and chains nothing (plain and compacted)",
+                Some "refused op"
+            )
+
+        let batchOneLaw = LawKit.LawCell "appendManyIf of a batch of one ≡ appendIf"
+
+        let batchCompactedLaw =
+            LawKit.LawCell
+                "Compacted.appendManyIfTo answers as appendManyIf over the whole history, at the head and stale"
+
+        // The part-way arm runs only when a drawn prefix applies AND a refused op can be drawn after it.
+        let mutable partWay = 0
+
+        LawKit.run (runner.Fork 867) iterations (fun rng _ at ->
+            let s = OpStream.canonical hashFn sw
+            let state, recs, _ = LawKit.buildChain hashFn sw gen rng
+            let baseHead = OpStream.head StreamConfig.canonical recs
+            let staleHead = baseHead + "!" // guaranteed ≠ baseHead
+            let batch = List.init (rng.IntBelow 4) (fun _ -> rng.Draw gen.Op)
+
+            // ---- at the head ≡ appendMany ----
+            let viaCas = OpStream.appendManyIf s baseHead actor batch state recs
+
+            batchMatchLaw.Check(
+                (match OpStream.appendMany s actor batch state recs, viaCas with
+                 | Ok a, Ok b -> a = b
+                 | Error e, Error(AppendRejection.Domain e2) -> e = e2
+                 | _ -> false),
+                fun () -> at (sprintf "appendManyIf(trueHead) ≢ appendMany over %d ops (got %A)" batch.Length viaCas)
+            )
+
+            // ---- a stale head refuses the drawn batch and the empty one; the empty batch at the head is a no-op ----
+            let stale = Error(AppendRejection.StaleHead(staleHead, baseHead))
+            let viaStale = OpStream.appendManyIf s staleHead actor batch state recs
+
+            batchStaleLaw.Check(
+                viaStale = stale
+                && OpStream.appendManyIf s staleHead actor [] state recs = stale
+                && OpStream.appendManyIf s baseHead actor [] state recs = Ok(state, recs),
+                fun () -> at (sprintf "appendManyIf(staleHead) did not refuse naming both heads (got %A)" viaStale)
+            )
+
+            // ---- a batch of one ≡ appendIf, at the head and stale ----
+            let one = rng.Draw gen.Op
+
+            let oneOk (head: string) =
+                OpStream.appendManyIf s head actor [ one ] state recs = (OpStream.appendIf s head actor one state recs
+                                                                         |> Result.mapError asBatchOfOne)
+
+            batchOneLaw.Check(oneOk baseHead && oneOk staleHead, fun () -> at "appendManyIf [op] ≢ appendIf op")
+
+            // ---- the compacted twin, over the same batch ----
+            match compactDrawn s (fun _ -> None) gen.State0 rng recs with
+            | Error fault ->
+                batchCompactedLaw.Check(false, fun () -> at (sprintf "the base chain did not compact: %A" fault))
+            | Ok c ->
+                let twinOk (head: string) (ops: 'Op list) =
+                    match
+                        OpStream.appendManyIf s head actor ops state recs,
+                        Compacted.appendManyIfTo s head actor ops state c
+                    with
+                    | Ok(sA, recsA), Ok(sC, c') -> sA = sC && sameHistory recs c c' recsA
+                    | Error e, Error e2 -> e = e2
+                    | _ -> false
+
+                batchCompactedLaw.Check(
+                    twinOk baseHead batch
+                    && twinOk staleHead batch
+                    && twinOk baseHead []
+                    && twinOk staleHead [],
+                    fun () -> at (sprintf "appendManyIfTo ≢ appendManyIf at boundary %d" c.Snapshot.Seq)
+                )
+
+                // ---- part-way: an applying prefix, then an op the witness refuses after it, then one more ----
+                let prefix = List.init (1 + rng.IntBelow 3) (fun _ -> rng.Draw gen.Op)
+
+                match OpStream.appendMany s actor prefix state recs with
+                | Error _ -> ()
+                | Ok(afterPrefix, _) ->
+                    match LawKit.drawDistinct rng gen.Op (fun o -> Result.isError (sw.Apply o afterPrefix)) with
+                    | None -> ()
+                    | Some bad ->
+                        match sw.Apply bad afterPrefix with
+                        | Ok _ -> ()
+                        | Error e ->
+                            partWay <- partWay + 1
+                            let whole = prefix @ [ bad; rng.Draw gen.Op ]
+                            let refused = AppendRejection.Domain(List.length prefix, e)
+                            let viaPlain = OpStream.appendManyIf s baseHead actor whole state recs
+
+                            batchPartLaw.Check(
+                                viaPlain = Error refused
+                                && Compacted.appendManyIfTo s baseHead actor whole state c = Error refused,
+                                fun () ->
+                                    at (
+                                        sprintf
+                                            "a batch refused at op %d was not Domain naming it (got %A)"
+                                            (List.length prefix)
+                                            viaPlain
+                                    )
+                            ))
+
+        LawKit.results
+            [ matchLaw
+              staleLaw
+              raceLaw
+              batchMatchLaw
+              batchStaleLaw
+              batchPartLaw
+              batchOneLaw
+              batchCompactedLaw ]
         // Phase 223 — `Guarded ["accepted"; "refused"]`, after the subject laws so their positions
         // are unchanged. A StreamGen that never draws a refused op leaves `match ≡ append`
         // certified on the accept path alone, and green.
         @ [ LawKit.guard runner "accepted op" [ "accepted", accepted ]
-            LawKit.guard runner "refused op" [ "refused", refused ]
+            LawKit.guard runner "refused op" [ "refused", refused; "refused part-way in a batch", partWay ]
             LawKit.guard runner "race arm" [ "both apply", races ] ]
 
     // ---- idempotent append (Phase 82) ----
@@ -669,6 +834,13 @@ module internal ChainStreamLaws =
     /// treats them as retries of one invocation (the caller's contract, certified as given).
     /// Seed-replayable; a counterexample carries the seed + iteration. `'State` / `'Op` / `'Rej`
     /// need equality.
+    ///
+    /// **The idempotent batch (Phase 867)**, in four cells over a pass of its own:
+    /// `appendManyIdempotentIf` with a fresh key is `appendManyIf`, the index binding the key to the
+    /// batch's first record (and unchanged for an empty batch, which chains nothing); a seen key is
+    /// `Duplicate` naming its entry under the true and a stale head; a batch of one is
+    /// `appendIdempotentIf`; and the compacted twin `Compacted.appendManyIdempotentIfTo` answers as the
+    /// plain verb over the whole history, at a drawn boundary, its index the rebuild's.
     let idempotencyLaws
         (keyOf: 'Op -> string)
         (sw: StreamWitness<'Op, 'State, 'Rej>)
@@ -877,7 +1049,141 @@ module internal ChainStreamLaws =
 
                 casLaw.Check(matchOk, fun () -> at "appendIdempotentIf(fresh key, true head) ≢ append"))
 
-        LawKit.results [ freshLaw; dupLaw; parityLaw; casLaw ]
+        // ---- Phase 867: the idempotent batch, plain and compacted ----
+        // A pass of its own on a forked stream, so every draw the four laws above make replays as it did.
+        let batchFreshLaw =
+            LawKit.LawCell
+                "appendManyIdempotentIf with a fresh key ≡ appendManyIf, the index binding the key to the batch's first record (unchanged for an empty batch or a refusal)"
+
+        let batchDupLaw =
+            LawKit.LawCell
+                "a seen key on a batch is Duplicate naming its first entry under the true and a stale head (nothing chained)"
+
+        let batchOneLaw =
+            LawKit.LawCell "appendManyIdempotentIf of a batch of one ≡ appendIdempotentIf"
+
+        let batchCompactedLaw =
+            LawKit.LawCell
+                "Compacted.appendManyIdempotentIfTo answers as appendManyIdempotentIf over the whole history, at the head and stale"
+
+        LawKit.run (runner.Fork 867) iterations (fun rng _ at ->
+            let s = OpStream.canonical hashFn sw
+            let state, recs, _ = LawKit.buildChain hashFn sw gen rng
+            // The base index is the rebuild of the base chain — what a caller re-reading the stream holds.
+            let index = KeyIndex.ofStream keyOf recs
+            let baseHead = OpStream.head StreamConfig.canonical recs
+            let staleHead = baseHead + "!" // guaranteed ≠ baseHead
+
+            // ---- a fresh key: the batch compare-and-append, the key bound to the batch's first record ----
+            match LawKit.drawDistinct rng gen.Op (fun o -> (KeyIndex.tryFind (keyOf o) index).IsNone) with
+            | None -> ()
+            | Some op0 ->
+                let key = keyOf op0
+                let batch = op0 :: List.init (rng.IntBelow 3) (fun _ -> rng.Draw gen.Op)
+
+                let viaIdem =
+                    OpStream.appendManyIdempotentIf s key baseHead actor batch state index recs
+
+                let atHead =
+                    match OpStream.appendManyIf s baseHead actor batch state recs, viaIdem with
+                    | Ok(sA, recsA), Ok(AppendOutcome.Appended(sI, recsI, idxI)) ->
+                        let first = List.item (List.length recs) recsA
+
+                        sA = sI
+                        && recsA = recsI
+                        && idxI = KeyIndex.add key { Seq = first.Seq; Hash = first.Hash } index
+                    | Error e, Error e2 -> e = e2
+                    | _ -> false
+
+                let stale = Error(AppendRejection.StaleHead(staleHead, baseHead))
+
+                batchFreshLaw.Check(
+                    atHead
+                    && OpStream.appendManyIdempotentIf s key staleHead actor batch state index recs = stale
+                    && OpStream.appendManyIdempotentIf s key staleHead actor [] state index recs = stale
+                    && OpStream.appendManyIdempotentIf s key baseHead actor [] state index recs = Ok(
+                        AppendOutcome.Appended(state, recs, index)
+                    ),
+                    fun () -> at (sprintf "appendManyIdempotentIf(fresh key) ≢ appendManyIf (got %A)" viaIdem)
+                )
+
+                let oneOk (head: string) =
+                    OpStream.appendManyIdempotentIf s key head actor [ op0 ] state index recs = (OpStream.appendIdempotentIf
+                                                                                                     s
+                                                                                                     key
+                                                                                                     head
+                                                                                                     actor
+                                                                                                     op0
+                                                                                                     state
+                                                                                                     index
+                                                                                                     recs
+                                                                                                 |> Result.mapError
+                                                                                                     asBatchOfOne)
+
+                batchOneLaw.Check(
+                    oneOk baseHead && oneOk staleHead,
+                    fun () -> at "appendManyIdempotentIf [op] ≢ appendIdempotentIf op"
+                )
+
+            // ---- a seen key converges on its entry under any head, whatever the batch ----
+            if not (List.isEmpty recs) then
+                let key = keyOf (List.item (rng.IntBelow(List.length recs)) recs).Op
+                let batch = List.init (rng.IntBelow 3) (fun _ -> rng.Draw gen.Op)
+
+                match KeyIndex.tryFind key index with
+                | None ->
+                    batchDupLaw.Check(false, fun () -> at (sprintf "keyOf is not a function: %s indexes nothing" key))
+                | Some entry ->
+                    let dupAt (head: string) =
+                        OpStream.appendManyIdempotentIf s key head actor batch state index recs = Ok(
+                            AppendOutcome.Duplicate entry
+                        )
+
+                    batchDupLaw.Check(
+                        dupAt baseHead && dupAt staleHead,
+                        fun () -> at (sprintf "a seen key on a batch did not converge on %A" entry)
+                    )
+
+            // ---- the compacted twin, a drawn key (fresh or seen) at both heads ----
+            match compactDrawn s (keyOf >> Some) gen.State0 rng recs with
+            | Error fault ->
+                batchCompactedLaw.Check(false, fun () -> at (sprintf "the base chain did not compact: %A" fault))
+            | Ok c ->
+                let op0 = rng.Draw gen.Op
+                let key = keyOf op0
+                let batch = op0 :: List.init (rng.IntBelow 3) (fun _ -> rng.Draw gen.Op)
+                let indexC = Compacted.keyIndex (keyOf >> Some) c
+
+                let twinOk (head: string) (ops: 'Op list) =
+                    match
+                        OpStream.appendManyIdempotentIf s key head actor ops state index recs,
+                        Compacted.appendManyIdempotentIfTo s key head actor ops state indexC c
+                    with
+                    | Ok(AppendOutcome.Duplicate e), Ok(CompactedOutcome.Duplicate e2) -> e = e2
+                    | Ok(AppendOutcome.Appended(sA, recsA, idxA)), Ok(CompactedOutcome.Appended(sC, c', idxC)) ->
+                        sA = sC && idxA = idxC && sameHistory recs c c' recsA
+                    | Error e, Error e2 -> e = e2
+                    | _ -> false
+
+                batchCompactedLaw.Check(
+                    indexC = index
+                    && twinOk baseHead batch
+                    && twinOk staleHead batch
+                    && twinOk baseHead []
+                    && twinOk staleHead [],
+                    fun () ->
+                        at (sprintf "appendManyIdempotentIfTo ≢ appendManyIdempotentIf at boundary %d" c.Snapshot.Seq)
+                ))
+
+        LawKit.results
+            [ freshLaw
+              dupLaw
+              parityLaw
+              casLaw
+              batchFreshLaw
+              batchDupLaw
+              batchOneLaw
+              batchCompactedLaw ]
         // Phase 223 — `Guarded ["accepted"; "refused"]`, after the subject laws. A StreamGen that
         // never draws a refused fresh op leaves the verbatim-forwarding half of `fresh ≡ append`
         // and of the true-head CAS arm certified by nothing, and green.
