@@ -19806,6 +19806,16 @@ than at the head of `Tree.fs`, because the digest is consumed across the spine a
 never touch a tree. `fnv1a` and `foldSep` are byte-identical through the move — pinned by their own
 vectors in the suite, since every stored content hash downstream folds through them.
 
+**Amended 2026-12-16 (Phase 781) — on .NET the digest is the platform's SHA-256; under Fable it is the
+pure one.** "`Hash` ships a pinned pure SHA-256" and "pure `uint32` arithmetic, no
+`System.Security.Cryptography`" above are no longer true of the .NET build. There `Hash.sha256Bytes`,
+`Hash.sha256HexOfBytes` and `Hash.sha256Hex` compute through
+`System.Security.Cryptography.SHA256.HashData`. Under `FABLE_COMPILER` the pure F# body is unchanged
+and is what they run. On .NET that body stays compiled, as the internal `Hash.sha256BytesPure`, and the
+suite holds it to the platform digest, so the Fable build's digest is still pinned to the same bytes.
+The public surface, its outputs and the FIPS vectors do not move, and GP3 still holds: the platform
+digest is a hash, not a key, a MAC or a signer.
+
 ## 2026-08-20 — D14: the IDL engine ships; a vocabulary does not
 
 **Status:** Amended-by D57 — carried into `proofs/` by D41; its fixture is deleted in place (Phase 123)
