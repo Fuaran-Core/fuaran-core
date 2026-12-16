@@ -1316,6 +1316,26 @@ re-read picks up any own-earlier append — and retry; matched head ≡ `append`
 `Conformance.idempotencyLaws` certifies fresh≡append, duplicate convergence, rebuild parity, and the
 idempotency-before-CAS ordering — seed-replayable.
 
+## The batch compare-and-append (Phase 867)
+
+`OpStream.appendManyIf : Stream -> expectedHead -> Actor -> ops -> state -> records -> Result<state * records,
+AppendRejection<int * 'Rej>>` hangs several ops from one expected head, all or none. At the stream's head it is
+`appendMany`, byte for byte, in one walk of the stream; at any other head it is `StaleHead (expected, actual)` and
+nothing is chained; an op the witness refuses part-way refuses the whole batch as `Domain (index in ops, rejection)`,
+and nothing is chained. An empty batch is decided by the head alone: the state and stream unchanged at the head,
+`StaleHead` elsewhere. A batch of one is `appendIf` with `Domain (0, rej)` for `Domain rej`.
+`OpStream.appendManyIdempotentIf` checks its one key first, as `appendIdempotentIf` does: a key the index holds is
+`Duplicate` naming its entry under any head; a fresh key is `appendManyIf`, and on success the index binds the key to
+the batch's FIRST record (first-wins; unchanged for an empty batch, which names nothing). `Compacted.appendManyIfTo`
+and `Compacted.appendManyIdempotentIfTo` answer the same over a compacted stream, from its boundary.
+
+The contract is stability-critical (DECISIONS.md D317): the empty-batch answers, the first-record binding and the
+refused op's index in `Domain` are each breaking to change. Adding a verb beside them is additive. Value-level only,
+as `appendIf` is: the host serialises read-check-append against its storage. `Conformance.casLaws` (five cells) and
+`Conformance.idempotencyLaws` (four cells) certify the batch forms and their compacted twins, so the families export's
+`cases` cells move `casLaws` 600 → 1600 and `idempotencyLaws` 800 → 1600 for the downstream law registry that reads
+`docs/conformance-families.json`; its schema, its ids and every other row are unchanged.
+
 ## Proposal arbitration (Phase 85)
 
 `Arbitration.arbitrate : NodeWitness -> IdWitness -> 'Node -> OpScriptProposal list -> Arbitration`
