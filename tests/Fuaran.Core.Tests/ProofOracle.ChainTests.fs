@@ -668,6 +668,515 @@ let private payloadSpliceDifferential
 
     Differential.seeded iterations (ConfRng.ofSeed seed) step walkerTally
 
+// ---------------------------------------------------------------------------
+//  Phase 868 — `proofs/Chain.fst` section 9: the compare-and-append, the idempotent append and
+//  total replay, as the extracted model computes them, beside the SHIPPED verbs.
+//
+//  Every verb the section models is run on both sides over one seeded pool of counter streams: the
+//  single and batch compare-and-append, the single and batch keyed forms and the keyed append with no
+//  head, on the stream from its genesis and on every compaction of it from its snapshot's boundary.
+//  The draws are the true head and a stale one; an empty batch, a batch of one, a batch the witness
+//  refuses part-way and random batches; a key the index holds and a fresh one. Each answer is compared
+//  WHOLE — the landing's state and every record, the refusal's index and rejection, both heads of a
+//  `StaleHead`, the index a keyed landing returns as a set of entries, the entry a `Duplicate` names,
+//  and on a compacted stream that the snapshot and `Keys` did not move. The tally below holds that
+//  every one of those classes was actually met, so a generator that stopped drawing one goes red by
+//  name rather than passing on agreement over nothing.
+// ---------------------------------------------------------------------------
+
+/// The witness's reducer, as the model takes it — the ONLY thing sections 7 and 9 ask of a domain.
+let chainApply (w: StreamWitness<'Op, 'State, 'Rej>) (op: 'Op) (st: 'State) : Chain.applied<'State, 'Rej> =
+    match w.Apply op st with
+    | Ok s -> Chain.Applied s
+    | Error e -> Chain.Refused e
+
+type private CounterRecord = Chain.record<Counter.CounterOp>
+
+/// One verb's whole answer, on one footing for production and the model.
+type private CasVerdict =
+    | Landed of state: int * records: CounterRecord list
+    | LandedKeyed of state: int * records: CounterRecord list * index: Set<string * int * string>
+    | Duplicate of seq: int * hash: string
+    | Stale of expected: string * actual: string
+    | RefusedOne of rejection: string
+    | RefusedAt of index: int * rejection: string
+    | BoundaryMoved
+
+/// A key index as the set of its entries — the model keeps a first-wins list, production a map. The
+/// compacted-stream suite compares through these too.
+let ofModelIndex (idx: Chain.kentry list) : Set<string * int * string> =
+    idx |> List.map (fun e -> e.kkey, intOfPos e.kseq, e.khash) |> Set.ofList
+
+let ofProdIndex (idx: KeyIndex) : Set<string * int * string> =
+    idx.Seen
+    |> Map.toList
+    |> List.map (fun (k, e) -> k, e.Seq, e.Hash)
+    |> Set.ofList
+
+/// Production's `Map` index as the model's first-wins list. A map holds each key once, so the list's
+/// order is unobservable to `kfind`.
+let private toModelIndex (idx: KeyIndex) : Chain.kentry list =
+    idx.Seen
+    |> Map.toList
+    |> List.map (fun (k, e) ->
+        { Chain.kkey = k
+          Chain.kseq = posOfInt e.Seq
+          Chain.khash = e.Hash })
+
+let private modelOne (r: Chain.cas<Chain.landed<Counter.CounterOp, int>, string>) : CasVerdict =
+    match r with
+    | Chain.CasOk l -> Landed(l.lstate, l.lrecords)
+    | Chain.StaleHead(e, a) -> Stale(e, a)
+    | Chain.Domain rej -> RefusedOne rej
+
+let private modelBatch (r: Chain.cas<Chain.landed<Counter.CounterOp, int>, Chain.at_index<string>>) : CasVerdict =
+    match r with
+    | Chain.CasOk l -> Landed(l.lstate, l.lrecords)
+    | Chain.StaleHead(e, a) -> Stale(e, a)
+    | Chain.Domain(Chain.AtIndex(i, rej)) -> RefusedAt(intOfPos i, rej)
+
+let private modelOutcome (o: Chain.outcome<Counter.CounterOp, int>) : CasVerdict =
+    match o with
+    | Chain.Appended(s, rs, idx) -> LandedKeyed(s, rs, ofModelIndex idx)
+    | Chain.Duplicate e -> Duplicate(intOfPos e.kseq, e.khash)
+
+let private modelKeyed
+    (ofRej: 'R -> CasVerdict)
+    (r: Chain.cas<Chain.outcome<Counter.CounterOp, int>, 'R>)
+    : CasVerdict =
+    match r with
+    | Chain.CasOk o -> modelOutcome o
+    | Chain.StaleHead(e, a) -> Stale(e, a)
+    | Chain.Domain rej -> ofRej rej
+
+let private modelAtIndex (Chain.AtIndex(i, rej): Chain.at_index<string>) : CasVerdict = RefusedAt(intOfPos i, rej)
+
+let private prodRejection (ofRej: 'R -> CasVerdict) (r: AppendRejection<'R>) : CasVerdict =
+    match r with
+    | AppendRejection.StaleHead(e, a) -> Stale(e, a)
+    | AppendRejection.Domain rej -> ofRej rej
+
+let private prodAtIndex (i: int, rej: string) : CasVerdict = RefusedAt(i, rej)
+
+let private prodLanded
+    (ofRej: 'R -> CasVerdict)
+    (r: Result<int * OpRecord<Counter.CounterOp> list, AppendRejection<'R>>)
+    =
+    match r with
+    | Ok(s, rs) -> Landed(s, toChainRecords rs)
+    | Error e -> prodRejection ofRej e
+
+let private prodOutcome (o: AppendOutcome<Counter.CounterOp, int>) : CasVerdict =
+    match o with
+    | AppendOutcome.Appended(s, rs, idx) -> LandedKeyed(s, toChainRecords rs, ofProdIndex idx)
+    | AppendOutcome.Duplicate e -> Duplicate(e.Seq, e.Hash)
+
+/// A compacted landing is its tail, provided the snapshot and the prefix's keys did not move.
+let private prodCompacted
+    (c: Compacted<Counter.CounterOp, int>)
+    (ofRej: 'R -> CasVerdict)
+    (r: Result<int * Compacted<Counter.CounterOp, int>, AppendRejection<'R>>)
+    =
+    match r with
+    | Ok(s, c') when c'.Snapshot = c.Snapshot && c'.Keys = c.Keys -> Landed(s, toChainRecords c'.Tail)
+    | Ok _ -> BoundaryMoved
+    | Error e -> prodRejection ofRej e
+
+let private prodCompactedOutcome (c: Compacted<Counter.CounterOp, int>) (o: CompactedOutcome<Counter.CounterOp, int>) =
+    match o with
+    | CompactedOutcome.Appended(s, c', idx) when c'.Snapshot = c.Snapshot && c'.Keys = c.Keys ->
+        LandedKeyed(s, toChainRecords c'.Tail, ofProdIndex idx)
+    | CompactedOutcome.Appended _ -> BoundaryMoved
+    | CompactedOutcome.Duplicate e -> Duplicate(e.Seq, e.Hash)
+
+let private casStream (hashFn: HashFn) : Stream<Counter.CounterOp, int, string> =
+    OpStream.canonical hashFn Counter.witness
+
+let private casActor: Actor = Human "w"
+
+let private casKeyOf (op: Counter.CounterOp) : string = Counter.encode op
+
+/// A seeded pool of counter streams, lengths 0..7, built through production's `append` (a drawn op
+/// the domain refuses does not extend the stream), each with the state it replays to.
+let private casPool (seed: int) (count: int) : (int * OpRecord<Counter.CounterOp> list) list =
+    let rng = System.Random seed
+
+    [ for _ in 1..count do
+          let len = rng.Next 8
+          let mutable st = 0
+          let mutable rs = OpStream.empty
+
+          for _ in 1..len do
+              let op =
+                  if rng.Next 3 = 0 then
+                      Counter.Dec(rng.Next 4)
+                  else
+                      Counter.Inc(rng.Next 5)
+
+              match OpStream.append (casStream OpStream.defaultHash) casActor op st rs with
+              | Ok(st', rs') ->
+                  st <- st'
+                  rs <- rs'
+              | Error _ -> ()
+
+          yield st, rs ]
+
+/// The batches drawn against one stream: the empty batch, a batch of one, a batch the witness refuses
+/// part-way (an increment it accepts, then a decrement below zero), and two random batches.
+let private casBatches (rng: System.Random) (st: int) : Counter.CounterOp list list =
+    let randomOp () =
+        if rng.Next 3 = 0 then
+            Counter.Dec(rng.Next 6)
+        else
+            Counter.Inc(rng.Next 5)
+
+    [ []
+      [ randomOp () ]
+      [ Counter.Inc 1; Counter.Dec(st + 100); Counter.Inc 2 ]
+      [ for _ in 1 .. 1 + rng.Next 4 -> randomOp () ]
+      [ for _ in 1 .. 1 + rng.Next 4 -> randomOp () ] ]
+
+/// The classes the CAS twin must meet, each counted where both sides gave the same answer.
+let private casClasses =
+    [ "Compared"
+      "Landed"
+      "LandedKeyed"
+      "Stale"
+      "RefusedOne"
+      "RefusedAtZero"
+      "RefusedPartWay"
+      "EmptyBatchLanded"
+      "Duplicate"
+      "Compacted" ]
+
+/// Run every section-9 verb on both sides over the pool; answer the disagreements (at most `cap`
+/// rendered) and the tally of the classes met.
+let casDifferential (hashFn: HashFn) (modelHash: HashFn) (seed: int) (cap: int) : string list * Map<string, int> =
+    let s = casStream hashFn
+    let apply = chainApply Counter.witness
+    let enc = Counter.encode
+    let actor = Actor.encode casActor
+    let mutable tally = casClasses |> List.map (fun c -> c, 0) |> Map.ofList
+    let mutable disagreements: string list = []
+    let rng = System.Random(seed + 1)
+    let bump (c: string) = tally <- Map.add c (tally[c] + 1) tally
+
+    let compare (what: string) (compacted: bool) (batch: Counter.CounterOp list) (p: CasVerdict) (m: CasVerdict) =
+        bump "Compared"
+
+        if p <> m then
+            if List.length disagreements < cap then
+                disagreements <- sprintf "%s: production %A, model %A" what p m :: disagreements
+        else
+            if compacted then
+                bump "Compacted"
+
+            match p with
+            | Landed _ ->
+                bump "Landed"
+
+                if List.isEmpty batch then
+                    bump "EmptyBatchLanded"
+            | LandedKeyed _ -> bump "LandedKeyed"
+            | Stale _ -> bump "Stale"
+            | RefusedOne _ -> bump "RefusedOne"
+            | RefusedAt(0, _) -> bump "RefusedAtZero"
+            | RefusedAt _ -> bump "RefusedPartWay"
+            | Duplicate _ -> bump "Duplicate"
+            | BoundaryMoved -> ()
+
+    for st, rs in casPool seed 40 do
+        let head = OpStream.head s.Config rs
+        let staleHead = if List.isEmpty rs then "stale" else (List.last rs).PrevHash
+        let index = KeyIndex.ofStream casKeyOf rs
+        let heldKey = rs |> List.tryHead |> Option.map (fun r -> casKeyOf r.Op)
+        let keys = [ Some "fresh-key"; heldKey ] |> List.choose id
+        let mrs = toChainRecords rs
+
+        let fromGenesis =
+            { Chain.aseq = Chain.PZero
+              Chain.aprev = s.Config.Genesis }
+
+        for batch in casBatches rng st do
+            let one = batch |> List.tryHead |> Option.defaultValue (Counter.Inc 1)
+
+            for expected in [ head; staleHead ] do
+                let tag =
+                    sprintf "stream of %d, batch %A, expected %s" (List.length rs) batch expected
+
+                compare
+                    ("appendIf " + tag)
+                    false
+                    [ one ]
+                    (prodLanded RefusedOne (OpStream.appendIf s expected casActor one st rs))
+                    (modelOne (Chain.append_if_from apply modelHash showPos enc fromGenesis expected actor one st mrs))
+
+                compare
+                    ("appendManyIf " + tag)
+                    false
+                    batch
+                    (prodLanded prodAtIndex (OpStream.appendManyIf s expected casActor batch st rs))
+                    (modelBatch (
+                        Chain.append_many_if_from apply modelHash showPos enc fromGenesis expected actor batch st mrs
+                    ))
+
+                for key in keys do
+                    compare
+                        (sprintf "appendIdempotentIf %s, key %s" tag key)
+                        false
+                        [ one ]
+                        (match OpStream.appendIdempotentIf s key expected casActor one st index rs with
+                         | Ok o -> prodOutcome o
+                         | Error e -> prodRejection RefusedOne e)
+                        (modelKeyed
+                            RefusedOne
+                            (Chain.append_idempotent_if_from
+                                apply
+                                modelHash
+                                showPos
+                                enc
+                                fromGenesis
+                                key
+                                expected
+                                actor
+                                one
+                                st
+                                (toModelIndex index)
+                                mrs))
+
+                    compare
+                        (sprintf "appendManyIdempotentIf %s, key %s" tag key)
+                        false
+                        batch
+                        (match OpStream.appendManyIdempotentIf s key expected casActor batch st index rs with
+                         | Ok o -> prodOutcome o
+                         | Error e -> prodRejection prodAtIndex e)
+                        (modelKeyed
+                            modelAtIndex
+                            (Chain.append_many_idempotent_if_from
+                                apply
+                                modelHash
+                                showPos
+                                enc
+                                fromGenesis
+                                key
+                                expected
+                                actor
+                                batch
+                                st
+                                (toModelIndex index)
+                                mrs))
+
+            for key in keys do
+                compare
+                    (sprintf "appendIdempotent stream of %d, op %A, key %s" (List.length rs) one key)
+                    false
+                    [ one ]
+                    (match OpStream.appendIdempotent s key casActor one st index rs with
+                     | Ok o -> prodOutcome o
+                     | Error rej -> RefusedOne rej)
+                    (match
+                        Chain.append_idempotent_from
+                            apply
+                            modelHash
+                            showPos
+                            enc
+                            fromGenesis
+                            key
+                            actor
+                            one
+                            st
+                            (toModelIndex index)
+                            mrs
+                     with
+                     | Chain.Applied o -> modelOutcome o
+                     | Chain.Refused rej -> RefusedOne rej)
+
+            // ---- every compaction of the stream, from its snapshot's boundary ----
+            for n in 0 .. List.length rs do
+                match Compacted.compactAt SnapshotMode.Strict s string (casKeyOf >> Some) 0 rs n with
+                | Error f -> failtestf "the pool's stream of %d did not compact at %d: %A" (List.length rs) n f
+                | Ok c ->
+                    let cHead = Compacted.head c
+                    let cIndex = Compacted.keyIndex (casKeyOf >> Some) c
+                    let mtail = toChainRecords c.Tail
+
+                    let fromBoundary =
+                        { Chain.aseq = posOfInt c.Snapshot.Seq
+                          Chain.aprev = c.Snapshot.PrevHash }
+
+                    for expected in [ cHead; staleHead ] do
+                        let tag =
+                            sprintf "compacted at %d of %d, batch %A, expected %s" n (List.length rs) batch expected
+
+                        compare
+                            ("appendIfTo " + tag)
+                            true
+                            [ one ]
+                            (prodCompacted c RefusedOne (Compacted.appendIfTo s expected casActor one st c))
+                            (modelOne (
+                                Chain.append_if_from
+                                    apply
+                                    modelHash
+                                    showPos
+                                    enc
+                                    fromBoundary
+                                    expected
+                                    actor
+                                    one
+                                    st
+                                    mtail
+                            ))
+
+                        compare
+                            ("appendManyIfTo " + tag)
+                            true
+                            batch
+                            (prodCompacted c prodAtIndex (Compacted.appendManyIfTo s expected casActor batch st c))
+                            (modelBatch (
+                                Chain.append_many_if_from
+                                    apply
+                                    modelHash
+                                    showPos
+                                    enc
+                                    fromBoundary
+                                    expected
+                                    actor
+                                    batch
+                                    st
+                                    mtail
+                            ))
+
+                        for key in keys do
+                            compare
+                                (sprintf "appendManyIdempotentIfTo %s, key %s" tag key)
+                                true
+                                batch
+                                (match Compacted.appendManyIdempotentIfTo s key expected casActor batch st cIndex c with
+                                 | Ok o -> prodCompactedOutcome c o
+                                 | Error e -> prodRejection prodAtIndex e)
+                                (modelKeyed
+                                    modelAtIndex
+                                    (Chain.append_many_idempotent_if_from
+                                        apply
+                                        modelHash
+                                        showPos
+                                        enc
+                                        fromBoundary
+                                        key
+                                        expected
+                                        actor
+                                        batch
+                                        st
+                                        (toModelIndex cIndex)
+                                        mtail))
+
+                    for key in keys do
+                        compare
+                            (sprintf
+                                "appendIdempotentTo compacted at %d of %d, op %A, key %s"
+                                n
+                                (List.length rs)
+                                one
+                                key)
+                            true
+                            [ one ]
+                            (match Compacted.appendIdempotentTo s key casActor one st cIndex c with
+                             | Ok o -> prodCompactedOutcome c o
+                             | Error rej -> RefusedOne rej)
+                            (match
+                                Chain.append_idempotent_from
+                                    apply
+                                    modelHash
+                                    showPos
+                                    enc
+                                    fromBoundary
+                                    key
+                                    actor
+                                    one
+                                    st
+                                    (toModelIndex cIndex)
+                                    mtail
+                             with
+                             | Chain.Applied o -> modelOutcome o
+                             | Chain.Refused rej -> RefusedOne rej)
+
+    List.rev disagreements, tally
+
+/// The second of two writers from one head, on both sides: writer one lands `first` from `h0`, then
+/// writer two tries `second` from the same `h0`. Answers production's and the model's verdicts.
+let private secondWriter
+    (hashFn: HashFn)
+    (st: int)
+    (rs: OpRecord<Counter.CounterOp> list)
+    (first: Counter.CounterOp list)
+    (second: Counter.CounterOp list)
+    : CasVerdict * CasVerdict =
+    let s = casStream hashFn
+    let h0 = OpStream.head s.Config rs
+    let actor = Actor.encode casActor
+
+    let fromGenesis =
+        { Chain.aseq = Chain.PZero
+          Chain.aprev = s.Config.Genesis }
+
+    let p =
+        match OpStream.appendManyIf s h0 casActor first st rs with
+        | Ok(st1, rs1) -> prodLanded prodAtIndex (OpStream.appendManyIf s h0 casActor second st1 rs1)
+        | Error e -> prodRejection prodAtIndex e
+
+    let m =
+        match
+            Chain.append_many_if_from
+                (chainApply Counter.witness)
+                hashFn
+                showPos
+                Counter.encode
+                fromGenesis
+                h0
+                actor
+                first
+                st
+                (toChainRecords rs)
+        with
+        | Chain.CasOk l1 ->
+            modelBatch (
+                Chain.append_many_if_from
+                    (chainApply Counter.witness)
+                    hashFn
+                    showPos
+                    Counter.encode
+                    fromGenesis
+                    h0
+                    actor
+                    second
+                    l1.lstate
+                    l1.lrecords
+            )
+        | other -> modelBatch other
+
+    p, m
+
+/// A reducer that never refuses: the counter with its floor removed.
+let private neverRefuses: StreamWitness<Counter.CounterOp, int, string> =
+    { Counter.witness with
+        Apply =
+            fun op st ->
+                Ok(
+                    match op with
+                    | Counter.Inc n -> st + n
+                    | Counter.Dec n -> st - n
+                ) }
+
+let private foldCounter (st: int) (rs: OpRecord<Counter.CounterOp> list) : int =
+    rs
+    |> List.fold
+        (fun s r ->
+            match r.Op with
+            | Counter.Inc n -> s + n
+            | Counter.Dec n -> s - n)
+        st
+
 [<Tests>]
 let tests =
     testList
@@ -1320,4 +1829,93 @@ let tests =
                       ChainIntact
                       (sprintf "%s: under a payload-blind hash production cannot see the splice" what)
 
-                  Expect.equal m ChainIntact (sprintf "%s: nor can the model" what) ]
+                  Expect.equal m ChainIntact (sprintf "%s: nor can the model" what)
+
+          // ---- Phase 868 — the compare-and-append, the idempotent append and total replay ----
+
+          testCase
+              "the compare-and-append oracle answers as every shipped verb, plain and compacted, keyed and unkeyed, at the head and off it"
+          <| fun _ ->
+              let disagreements, tally =
+                  casDifferential OpStream.defaultHash OpStream.defaultHash 868 10
+
+              Expect.isEmpty
+                  disagreements
+                  (sprintf
+                      "the model answers what production answers, verb for verb:\n%s"
+                      (String.concat "\n" disagreements))
+
+              for KeyValue(cls, n) in tally do
+                  Expect.isGreaterThan n 0 (sprintf "the pool met the class %s (tally %A)" cls tally)
+
+              printfn "Proofs.Oracle CAS twin tally: %A" tally
+
+          testCase
+              "a compare-and-append model handed a DIFFERENT hash disagrees with production — the comparison can lose"
+          <| fun _ ->
+              let disagreements, _ = casDifferential OpStream.defaultHash swappedHash 868 1
+              Expect.isNonEmpty disagreements "a model hashing differently mints different records and heads"
+
+          testCase
+              "of two writers from one head the second is refused on both sides, and a hash that returns its predecessor lets it land"
+          <| fun _ ->
+              let pool = casPool 8681 30 |> List.filter (fun (_, rs) -> not (List.isEmpty rs))
+              Expect.isNonEmpty pool "the pool holds non-empty streams"
+              let stuck: HashFn = fun prev _ -> prev
+
+              for st, rs in pool do
+                  for second in [ []; [ Counter.Inc 3 ]; [ Counter.Inc 1; Counter.Inc 2 ] ] do
+                      let p, m =
+                          secondWriter OpStream.defaultHash st rs [ Counter.Inc 1; Counter.Inc 2 ] second
+
+                      Expect.equal p m "production and the model answer the second writer alike"
+
+                      match p with
+                      | Stale(expected, actual) ->
+                          Expect.equal
+                              expected
+                              (OpStream.head (casStream OpStream.defaultHash).Config rs)
+                              "it names the head both writers read"
+
+                          Expect.notEqual actual expected "and the head the first writer left"
+                      | other -> failtestf "the second writer was not refused: %A" other
+
+                      let p', m' = secondWriter stuck st rs [ Counter.Inc 1; Counter.Inc 2 ] second
+                      Expect.equal p' m' "under the stuck hash production and the model still agree"
+
+                      match p' with
+                      | Landed _ -> ()
+                      | other -> failtestf "under a hash that returns its predecessor the second writer lands: %A" other
+
+          testCase
+              "a never-refusing witness replays every stream of the pool to the fold, in production and in the model"
+          <| fun _ ->
+              let pool = casPool 8682 40
+
+              Expect.isNonEmpty
+                  (pool |> List.filter (fun (_, rs) -> List.length rs > 2))
+                  "the pool holds streams to fold"
+
+              for _, rs in pool do
+                  let folded = foldCounter 0 rs
+                  let mrs = toChainRecords rs
+                  Expect.equal (OpStream.replay neverRefuses 0 rs) (Ok folded) "production's replay is the fold"
+
+                  Expect.equal
+                      (Chain.replay (chainApply neverRefuses) 0 mrs)
+                      (Chain.Replayed folded)
+                      "the model's replay is the fold"
+
+                  Expect.equal
+                      (Chain.fold_ops (Chain.total_step (chainApply neverRefuses)) 0 mrs)
+                      folded
+                      "the theorem's fold is the fold"
+
+                  // The control: a witness that refuses every op halts on a non-empty stream, so the
+                  // never-refusing answer above is not one every witness gives.
+                  let refusesAll =
+                      { neverRefuses with
+                          Apply = fun _ _ -> Error "refused" }
+
+                  if not (List.isEmpty rs) then
+                      Expect.equal (OpStream.replay refusesAll 0 rs) (Error(0, "refused")) "a refusing witness halts" ]

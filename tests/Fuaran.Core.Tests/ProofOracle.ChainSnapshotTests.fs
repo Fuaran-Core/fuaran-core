@@ -52,12 +52,6 @@ let private toModelReplayed (v: ReplayVerdict<'State, 'Rej>) : Chain.replayed<'S
     | ReplayedTo s -> Chain.Replayed s
     | HaltedAt(i, e) -> Chain.Halted(posOfInt i, e)
 
-/// The witness's reducer, as the model takes it — the ONLY thing section 7 asks of a domain.
-let chainApply (w: StreamWitness<'Op, 'State, 'Rej>) (op: 'Op) (st: 'State) : Chain.applied<'State, 'Rej> =
-    match w.Apply op st with
-    | Ok s -> Chain.Applied s
-    | Error e -> Chain.Refused e
-
 /// Production's two compaction entry points. They differ in the snapshot's hash pre-image and in
 /// nothing else, which is why the model takes the payload as a parameter.
 let private prodCompact

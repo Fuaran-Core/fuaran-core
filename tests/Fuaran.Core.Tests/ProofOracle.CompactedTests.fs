@@ -44,15 +44,6 @@ let private keyOf (op: CounterOp) : string option = Some(encode op)
 
 let private modelKeyOf (op: CounterOp) : Chain.found<string> = Chain.Found(encode op)
 
-/// A key index as the set of its entries — the model keeps a first-wins list, production a map.
-let private ofModelIndex (idx: Chain.kentry list) : Set<string * int * string> =
-    idx |> List.map (fun e -> e.kkey, intOfPos e.kseq, e.khash) |> Set.ofList
-
-let private ofProdIndex (idx: KeyIndex) : Set<string * int * string> =
-    idx.Seen
-    |> Map.toList
-    |> List.map (fun (k, e) -> k, e.Seq, e.Hash)
-    |> Set.ofList
 
 /// A seeded pool of counter streams, lengths 0..7, built through production's `append` (a drawn op
 /// the domain refuses does not extend the stream).

@@ -1562,6 +1562,425 @@ let splice_changes = (fun ( cs  :  Prims.list<cstep<'op>> ) ( sp  :  splice<'op>
      end)
      end))
 
+type anchor = {aseq : pos; aprev : Prims.string}
+
+
+let __proj__Mkanchor__item__aseq : anchor  ->  pos = (fun ( projectee  :  anchor ) -> (match (projectee) with
+| {aseq = aseq; aprev = aprev} -> begin
+     aseq
+     end))
+
+
+let __proj__Mkanchor__item__aprev : anchor  ->  Prims.string = (fun ( projectee  :  anchor ) -> (match (projectee) with
+| {aseq = aseq; aprev = aprev} -> begin
+     aprev
+     end))
+
+
+let rec tip = (fun ( at  :  anchor ) ( rs  :  Prims.list<record<'op>> ) -> (match (rs) with
+| [] -> begin
+     at
+     end
+| (r)::t -> begin
+     (tip {aseq = PSucc (at.aseq); aprev = r.rhash} t)
+     end))
+
+type landed<'op, 'st> = {lstate : 'st; lrecords : Prims.list<record<'op>>; ladded : Prims.list<record<'op>>}
+
+
+let __proj__Mklanded__item__lstate = (fun ( projectee  :  landed<'op, 'st> ) -> (match (projectee) with
+| {lstate = lstate; lrecords = lrecords; ladded = ladded} -> begin
+     lstate
+     end))
+
+
+let __proj__Mklanded__item__lrecords = (fun ( projectee  :  landed<'op, 'st> ) -> (match (projectee) with
+| {lstate = lstate; lrecords = lrecords; ladded = ladded} -> begin
+     lrecords
+     end))
+
+
+let __proj__Mklanded__item__ladded = (fun ( projectee  :  landed<'op, 'st> ) -> (match (projectee) with
+| {lstate = lstate; lrecords = lrecords; ladded = ladded} -> begin
+     ladded
+     end))
+
+type cas<'ok, 'rej> =
+| CasOk of 'ok
+| StaleHead of Prims.string * Prims.string
+| Domain of 'rej
+
+
+let uu___is_CasOk = (fun ( projectee  :  cas<'ok, 'rej> ) -> (match (projectee) with
+| CasOk (_0) -> begin
+     true
+     end
+| uu___ -> begin
+     false
+     end))
+
+
+let __proj__CasOk__item___0 = (fun ( projectee  :  cas<'ok, 'rej> ) -> (match (projectee) with
+| CasOk (_0) -> begin
+     _0
+     end))
+
+
+let uu___is_StaleHead = (fun ( projectee  :  cas<'ok, 'rej> ) -> (match (projectee) with
+| StaleHead (_0, _1) -> begin
+     true
+     end
+| uu___ -> begin
+     false
+     end))
+
+
+let __proj__StaleHead__item___0 = (fun ( projectee  :  cas<'ok, 'rej> ) -> (match (projectee) with
+| StaleHead (_0, _1) -> begin
+     _0
+     end))
+
+
+let __proj__StaleHead__item___1 = (fun ( projectee  :  cas<'ok, 'rej> ) -> (match (projectee) with
+| StaleHead (_0, _1) -> begin
+     _1
+     end))
+
+
+let uu___is_Domain = (fun ( projectee  :  cas<'ok, 'rej> ) -> (match (projectee) with
+| Domain (_0) -> begin
+     true
+     end
+| uu___ -> begin
+     false
+     end))
+
+
+let __proj__Domain__item___0 = (fun ( projectee  :  cas<'ok, 'rej> ) -> (match (projectee) with
+| Domain (_0) -> begin
+     _0
+     end))
+
+type at_index<'rej> =
+| AtIndex of pos * 'rej
+
+
+let uu___is_AtIndex = (fun ( projectee  :  at_index<'rej> ) -> true)
+
+
+let __proj__AtIndex__item___0 = (fun ( projectee  :  at_index<'rej> ) -> (match (projectee) with
+| AtIndex (_0, _1) -> begin
+     _0
+     end))
+
+
+let __proj__AtIndex__item___1 = (fun ( projectee  :  at_index<'rej> ) -> (match (projectee) with
+| AtIndex (_0, _1) -> begin
+     _1
+     end))
+
+type outcome<'op, 'st> =
+| Appended of 'st * Prims.list<record<'op>> * Prims.list<kentry>
+| Duplicate of kentry
+
+
+let uu___is_Appended = (fun ( projectee  :  outcome<'op, 'st> ) -> (match (projectee) with
+| Appended (_0, _1, _2) -> begin
+     true
+     end
+| uu___ -> begin
+     false
+     end))
+
+
+let __proj__Appended__item___0 = (fun ( projectee  :  outcome<'op, 'st> ) -> (match (projectee) with
+| Appended (_0, _1, _2) -> begin
+     _0
+     end))
+
+
+let __proj__Appended__item___1 = (fun ( projectee  :  outcome<'op, 'st> ) -> (match (projectee) with
+| Appended (_0, _1, _2) -> begin
+     _1
+     end))
+
+
+let __proj__Appended__item___2 = (fun ( projectee  :  outcome<'op, 'st> ) -> (match (projectee) with
+| Appended (_0, _1, _2) -> begin
+     _2
+     end))
+
+
+let uu___is_Duplicate = (fun ( projectee  :  outcome<'op, 'st> ) -> (match (projectee) with
+| Duplicate (_0) -> begin
+     true
+     end
+| uu___ -> begin
+     false
+     end))
+
+
+let __proj__Duplicate__item___0 = (fun ( projectee  :  outcome<'op, 'st> ) -> (match (projectee) with
+| Duplicate (_0) -> begin
+     _0
+     end))
+
+
+let append_with = (fun ( apply  :  'op  ->  'st  ->  applied<'st, 'rej> ) ( h  :  Prims.string  ->  Prims.string  ->  Prims.string ) ( show  :  pos  ->  Prims.string ) ( enc_op  :  'op  ->  Prims.string ) ( from  :  anchor ) ( a  :  Prims.string ) ( o  :  'op ) ( s  :  'st ) ( rs  :  Prims.list<record<'op>> ) -> (match ((apply o s)) with
+| Refused (e) -> begin
+     Refused (e)
+     end
+| Applied (s') -> begin
+     (
+
+let r = (append_rec h show enc_op (last_hash from.aprev rs) (padd from.aseq (plen rs)) a o)
+in Applied ({lstate = s'; lrecords = (snoc rs r); ladded = (r)::[]}))
+     end))
+
+
+let rec append_each = (fun ( apply  :  'op  ->  'st  ->  applied<'st, 'rej> ) ( h  :  Prims.string  ->  Prims.string  ->  Prims.string ) ( show  :  pos  ->  Prims.string ) ( enc_op  :  'op  ->  Prims.string ) ( from  :  anchor ) ( a  :  Prims.string ) ( i  :  pos ) ( os  :  Prims.list<'op> ) ( s  :  'st ) ( rs  :  Prims.list<record<'op>> ) -> (match (os) with
+| [] -> begin
+     Applied ({lstate = s; lrecords = rs; ladded = []})
+     end
+| (o)::t -> begin
+     (match ((append_with apply h show enc_op from a o s rs)) with
+| Refused (e) -> begin
+     Refused (AtIndex (i, e))
+     end
+| Applied (l) -> begin
+     (match ((append_each apply h show enc_op from a (PSucc (i)) t l.lstate l.lrecords)) with
+| Refused (x) -> begin
+     Refused (x)
+     end
+| Applied (l') -> begin
+     Applied ({lstate = l'.lstate; lrecords = l'.lrecords; ladded = (ListAlgebra.app l.ladded l'.ladded)})
+     end)
+     end)
+     end))
+
+type chained<'op, 'st, 'rej> =
+| Chained of 'st * Prims.list<record<'op>>
+| RefusedAt of pos * 'rej
+
+
+let uu___is_Chained = (fun ( projectee  :  chained<'op, 'st, 'rej> ) -> (match (projectee) with
+| Chained (_0, _1) -> begin
+     true
+     end
+| uu___ -> begin
+     false
+     end))
+
+
+let __proj__Chained__item___0 = (fun ( projectee  :  chained<'op, 'st, 'rej> ) -> (match (projectee) with
+| Chained (_0, _1) -> begin
+     _0
+     end))
+
+
+let __proj__Chained__item___1 = (fun ( projectee  :  chained<'op, 'st, 'rej> ) -> (match (projectee) with
+| Chained (_0, _1) -> begin
+     _1
+     end))
+
+
+let uu___is_RefusedAt = (fun ( projectee  :  chained<'op, 'st, 'rej> ) -> (match (projectee) with
+| RefusedAt (_0, _1) -> begin
+     true
+     end
+| uu___ -> begin
+     false
+     end))
+
+
+let __proj__RefusedAt__item___0 = (fun ( projectee  :  chained<'op, 'st, 'rej> ) -> (match (projectee) with
+| RefusedAt (_0, _1) -> begin
+     _0
+     end))
+
+
+let __proj__RefusedAt__item___1 = (fun ( projectee  :  chained<'op, 'st, 'rej> ) -> (match (projectee) with
+| RefusedAt (_0, _1) -> begin
+     _1
+     end))
+
+
+let rec chain_ops = (fun ( apply  :  'op  ->  'st  ->  applied<'st, 'rej> ) ( h  :  Prims.string  ->  Prims.string  ->  Prims.string ) ( show  :  pos  ->  Prims.string ) ( enc_op  :  'op  ->  Prims.string ) ( a  :  Prims.string ) ( at  :  anchor ) ( i  :  pos ) ( os  :  Prims.list<'op> ) ( s  :  'st ) -> (match (os) with
+| [] -> begin
+     Chained (s, [])
+     end
+| (o)::t -> begin
+     (match ((apply o s)) with
+| Refused (e) -> begin
+     RefusedAt (i, e)
+     end
+| Applied (s') -> begin
+     (
+
+let r = (append_rec h show enc_op at.aprev at.aseq a o)
+in (match ((chain_ops apply h show enc_op a {aseq = PSucc (at.aseq); aprev = r.rhash} (PSucc (i)) t s')) with
+| RefusedAt (j, e) -> begin
+     RefusedAt (j, e)
+     end
+| Chained (s'', added) -> begin
+     Chained (s'', (r)::added)
+     end))
+     end)
+     end))
+
+
+let append_if_from = (fun ( apply  :  'op  ->  'st  ->  applied<'st, 'rej> ) ( h  :  Prims.string  ->  Prims.string  ->  Prims.string ) ( show  :  pos  ->  Prims.string ) ( enc_op  :  'op  ->  Prims.string ) ( from  :  anchor ) ( expected  :  Prims.string ) ( a  :  Prims.string ) ( o  :  'op ) ( s  :  'st ) ( rs  :  Prims.list<record<'op>> ) -> (
+
+let at = (tip from rs)
+in  
+if (not ((Prims.op_Equals expected at.aprev))) then begin
+     StaleHead (expected, at.aprev)
+     end else begin
+     (match ((apply o s)) with
+| Refused (e) -> begin
+     Domain (e)
+     end
+| Applied (s') -> begin
+     (
+
+let r = (append_rec h show enc_op at.aprev at.aseq a o)
+in CasOk ({lstate = s'; lrecords = (ListAlgebra.app rs ((r)::[])); ladded = (r)::[]}))
+     end)
+     end))
+
+
+let append_many_if_from = (fun ( apply  :  'op  ->  'st  ->  applied<'st, 'rej> ) ( h  :  Prims.string  ->  Prims.string  ->  Prims.string ) ( show  :  pos  ->  Prims.string ) ( enc_op  :  'op  ->  Prims.string ) ( from  :  anchor ) ( expected  :  Prims.string ) ( a  :  Prims.string ) ( os  :  Prims.list<'op> ) ( s  :  'st ) ( rs  :  Prims.list<record<'op>> ) -> (
+
+let at = (tip from rs)
+in  
+if (not ((Prims.op_Equals expected at.aprev))) then begin
+     StaleHead (expected, at.aprev)
+     end else begin
+     (match ((chain_ops apply h show enc_op a at PZero os s)) with
+| RefusedAt (i, e) -> begin
+     Domain (AtIndex (i, e))
+     end
+| Chained (s', added) -> begin
+     CasOk ({lstate = s'; lrecords = (ListAlgebra.app rs added); ladded = added})
+     end)
+     end))
+
+
+let rec kfind : Prims.string  ->  Prims.list<kentry>  ->  found<kentry> = (fun ( k  :  Prims.string ) ( idx  :  Prims.list<kentry> ) -> (match (idx) with
+| [] -> begin
+     Missing
+     end
+| (e)::t -> begin
+      
+if (Prims.op_Equals e.kkey k) then begin
+     Found (e)
+     end else begin
+     (kfind k t)
+     end
+     end))
+
+
+let index_batch = (fun ( key  :  Prims.string ) ( added  :  Prims.list<record<'op>> ) ( idx  :  Prims.list<kentry> ) -> (match (added) with
+| [] -> begin
+     idx
+     end
+| (r)::uu___ -> begin
+     (kadd idx key r.rseq r.rhash)
+     end))
+
+
+let append_idempotent_if_from = (fun ( apply  :  'op  ->  'st  ->  applied<'st, 'rej> ) ( h  :  Prims.string  ->  Prims.string  ->  Prims.string ) ( show  :  pos  ->  Prims.string ) ( enc_op  :  'op  ->  Prims.string ) ( from  :  anchor ) ( key  :  Prims.string ) ( expected  :  Prims.string ) ( a  :  Prims.string ) ( o  :  'op ) ( s  :  'st ) ( idx  :  Prims.list<kentry> ) ( rs  :  Prims.list<record<'op>> ) -> (match ((kfind key idx)) with
+| Found (e) -> begin
+     CasOk (Duplicate (e))
+     end
+| Missing -> begin
+     (match ((append_if_from apply h show enc_op from expected a o s rs)) with
+| StaleHead (x, y) -> begin
+     StaleHead (x, y)
+     end
+| Domain (e) -> begin
+     Domain (e)
+     end
+| CasOk (l) -> begin
+     CasOk (Appended (l.lstate, l.lrecords, (index_batch key l.ladded idx)))
+     end)
+     end))
+
+
+let append_many_idempotent_if_from = (fun ( apply  :  'op  ->  'st  ->  applied<'st, 'rej> ) ( h  :  Prims.string  ->  Prims.string  ->  Prims.string ) ( show  :  pos  ->  Prims.string ) ( enc_op  :  'op  ->  Prims.string ) ( from  :  anchor ) ( key  :  Prims.string ) ( expected  :  Prims.string ) ( a  :  Prims.string ) ( os  :  Prims.list<'op> ) ( s  :  'st ) ( idx  :  Prims.list<kentry> ) ( rs  :  Prims.list<record<'op>> ) -> (match ((kfind key idx)) with
+| Found (e) -> begin
+     CasOk (Duplicate (e))
+     end
+| Missing -> begin
+     (match ((append_many_if_from apply h show enc_op from expected a os s rs)) with
+| StaleHead (x, y) -> begin
+     StaleHead (x, y)
+     end
+| Domain (e) -> begin
+     Domain (e)
+     end
+| CasOk (l) -> begin
+     CasOk (Appended (l.lstate, l.lrecords, (index_batch key l.ladded idx)))
+     end)
+     end))
+
+
+let append_idempotent_from = (fun ( apply  :  'op  ->  'st  ->  applied<'st, 'rej> ) ( h  :  Prims.string  ->  Prims.string  ->  Prims.string ) ( show  :  pos  ->  Prims.string ) ( enc_op  :  'op  ->  Prims.string ) ( from  :  anchor ) ( key  :  Prims.string ) ( a  :  Prims.string ) ( o  :  'op ) ( s  :  'st ) ( idx  :  Prims.list<kentry> ) ( rs  :  Prims.list<record<'op>> ) -> (match ((kfind key idx)) with
+| Found (e) -> begin
+     Applied (Duplicate (e))
+     end
+| Missing -> begin
+     (
+
+let at = (tip from rs)
+in (match ((apply o s)) with
+| Refused (e) -> begin
+     Refused (e)
+     end
+| Applied (s') -> begin
+     (
+
+let r = (append_rec h show enc_op at.aprev at.aseq a o)
+in Applied (Appended (s', (ListAlgebra.app rs ((r)::[])), (kadd idx key r.rseq r.rhash))))
+     end))
+     end))
+
+
+let of_chained = (fun ( rs  :  Prims.list<record<'op>> ) ( c  :  chained<'op, 'st, 'rej> ) -> (match (c) with
+| RefusedAt (i, e) -> begin
+     Refused (AtIndex (i, e))
+     end
+| Chained (s', added) -> begin
+     Applied ({lstate = s'; lrecords = (ListAlgebra.app rs added); ladded = added})
+     end))
+
+
+let rec batch_steps = (fun ( a  :  Prims.string ) ( os  :  Prims.list<'op> ) -> (match (os) with
+| [] -> begin
+     []
+     end
+| (o)::t -> begin
+     ({cactor = a; cop = o})::(batch_steps a t)
+     end))
+
+
+let total_step = (fun ( apply  :  'op  ->  'st  ->  applied<'st, 'rej> ) ( o  :  'op ) ( s  :  'st ) -> (match ((apply o s)) with
+| Applied (s') -> begin
+     s'
+     end
+| Refused (uu___) -> begin
+     s
+     end))
+
+
+let rec fold_ops = (fun ( f  :  'op  ->  'st  ->  'st ) ( s  :  'st ) ( rs  :  Prims.list<record<'op>> ) -> (match (rs) with
+| [] -> begin
+     s
+     end
+| (r)::t -> begin
+     (fold_ops f (f r.rop s) t)
+     end))
+
 
 let twin_show : pos  ->  Prims.string = (fun ( p  :  pos ) -> (match (p) with
 | PZero -> begin
@@ -1593,7 +2012,21 @@ let twin_tampered : Prims.list<record<Prims.string>> = (match ((record_at twin_c
      end)
 
 
-let twins : Prims.list<Twin.twin> = ({Twin.tname = "join-comma-joins"; Twin.tholds = (fun ( uu___  :  unit ) -> (Prims.op_Equals (join_comma (("a")::("b")::("c")::[])) "a,b,c"))})::({Twin.tname = "first-absent-names-the-missing-parent"; Twin.tholds = (fun ( uu___  :  unit ) -> (Prims.op_Equals (first_absent (("k")::[]) (("k")::("p")::[])) (Found ("p"))))})::({Twin.tname = "verify-chain-accepts-an-appended-chain"; Twin.tholds = (fun ( uu___  :  unit ) -> (Prims.op_Equals (verify_chain twin_h twin_show twin_enc "" twin_chain) true))})::({Twin.tname = "verify-chain-refuses-an-op-tamper"; Twin.tholds = (fun ( uu___  :  unit ) -> (Prims.op_Equals (verify_chain twin_h twin_show twin_enc "" twin_tampered) false))})::({Twin.tname = "first-break-finds-nothing-in-an-intact-dag"; Twin.tholds = (fun ( uu___  :  unit ) -> (Prims.op_Equals (first_break twin_h twin_enc (fun ( uu___1  :  Prims.string ) ( uu___2  :  Prims.string ) -> true) (({ekey = "/A|x"; enode = {dparents = []; dactor = "A"; dop = "x"}})::[])) Missing))})::({Twin.tname = "first-break-names-a-tampered-node"; Twin.tholds = (fun ( uu___  :  unit ) -> (Prims.op_Equals (first_break twin_h twin_enc (fun ( uu___1  :  Prims.string ) ( uu___2  :  Prims.string ) -> true) (({ekey = "bad"; enode = {dparents = []; dactor = "A"; dop = "x"}})::[])) (Found ({bnode = "bad"; breason = "content-id mismatch (tampered node)"; bexpected = "/A|x"; bgot = "bad"}))))})::({Twin.tname = "merge-all-parents-dedups-and-sorts"; Twin.tholds = (fun ( uu___  :  unit ) -> (Prims.op_Equals (merge_all_parents twin_le (("b")::("a")::("b")::[])) (("a")::("b")::[])))})::({Twin.tname = "merge-all-id-is-set-determined"; Twin.tholds = (fun ( uu___  :  unit ) -> (Prims.op_Equals (merge_all_id twin_h twin_enc twin_le (("b")::("a")::[]) "A" "x") (merge_all_id twin_h twin_enc twin_le (("a")::("b")::("a")::[]) "A" "x")))})::[]
+let twin_apply : Prims.string  ->  Prims.string  ->  applied<Prims.string, Prims.string> = (fun ( o  :  Prims.string ) ( s  :  Prims.string ) ->  
+if (Prims.op_Equals o "bad") then begin
+     Refused (o)
+     end else begin
+     Applied ((Prims.strcat s o))
+     end)
+
+
+let twin_at : anchor = {aseq = PZero; aprev = ""}
+
+
+let twin_index : Prims.list<kentry> = (kadd [] "k" PZero "h0")
+
+
+let twins : Prims.list<Twin.twin> = ({Twin.tname = "join-comma-joins"; Twin.tholds = (fun ( uu___  :  unit ) -> (Prims.op_Equals (join_comma (("a")::("b")::("c")::[])) "a,b,c"))})::({Twin.tname = "first-absent-names-the-missing-parent"; Twin.tholds = (fun ( uu___  :  unit ) -> (Prims.op_Equals (first_absent (("k")::[]) (("k")::("p")::[])) (Found ("p"))))})::({Twin.tname = "verify-chain-accepts-an-appended-chain"; Twin.tholds = (fun ( uu___  :  unit ) -> (Prims.op_Equals (verify_chain twin_h twin_show twin_enc "" twin_chain) true))})::({Twin.tname = "verify-chain-refuses-an-op-tamper"; Twin.tholds = (fun ( uu___  :  unit ) -> (Prims.op_Equals (verify_chain twin_h twin_show twin_enc "" twin_tampered) false))})::({Twin.tname = "first-break-finds-nothing-in-an-intact-dag"; Twin.tholds = (fun ( uu___  :  unit ) -> (Prims.op_Equals (first_break twin_h twin_enc (fun ( uu___1  :  Prims.string ) ( uu___2  :  Prims.string ) -> true) (({ekey = "/A|x"; enode = {dparents = []; dactor = "A"; dop = "x"}})::[])) Missing))})::({Twin.tname = "first-break-names-a-tampered-node"; Twin.tholds = (fun ( uu___  :  unit ) -> (Prims.op_Equals (first_break twin_h twin_enc (fun ( uu___1  :  Prims.string ) ( uu___2  :  Prims.string ) -> true) (({ekey = "bad"; enode = {dparents = []; dactor = "A"; dop = "x"}})::[])) (Found ({bnode = "bad"; breason = "content-id mismatch (tampered node)"; bexpected = "/A|x"; bgot = "bad"}))))})::({Twin.tname = "merge-all-parents-dedups-and-sorts"; Twin.tholds = (fun ( uu___  :  unit ) -> (Prims.op_Equals (merge_all_parents twin_le (("b")::("a")::("b")::[])) (("a")::("b")::[])))})::({Twin.tname = "merge-all-id-is-set-determined"; Twin.tholds = (fun ( uu___  :  unit ) -> (Prims.op_Equals (merge_all_id twin_h twin_enc twin_le (("b")::("a")::[]) "A" "x") (merge_all_id twin_h twin_enc twin_le (("a")::("b")::("a")::[]) "A" "x")))})::({Twin.tname = "append-if-refuses-a-stale-head-naming-both"; Twin.tholds = (fun ( uu___  :  unit ) -> (Prims.op_Equals (append_if_from twin_apply twin_h twin_show twin_enc twin_at "stale" "A" "z" "" twin_chain) (StaleHead ("stale", (last_hash "" twin_chain)))))})::({Twin.tname = "append-if-at-the-head-appends"; Twin.tholds = (fun ( uu___  :  unit ) -> (Prims.op_Equals (append_if_from twin_apply twin_h twin_show twin_enc twin_at (last_hash "" twin_chain) "A" "z" "" twin_chain) (CasOk ({lstate = "z"; lrecords = (append_full twin_h twin_show twin_enc "" twin_chain "A" "z"); ladded = ((append_rec twin_h twin_show twin_enc (last_hash "" twin_chain) (plen twin_chain) "A" "z"))::[]}))))})::({Twin.tname = "append-many-if-refused-part-way-keeps-nothing"; Twin.tholds = (fun ( uu___  :  unit ) -> (Prims.op_Equals (append_many_if_from twin_apply twin_h twin_show twin_enc twin_at (last_hash "" twin_chain) "A" (("z")::("bad")::("w")::[]) "" twin_chain) (Domain (AtIndex (PSucc (PZero), "bad")))))})::({Twin.tname = "append-many-if-of-no-ops-at-the-head-changes-nothing"; Twin.tholds = (fun ( uu___  :  unit ) -> (Prims.op_Equals (append_many_if_from twin_apply twin_h twin_show twin_enc twin_at (last_hash "" twin_chain) "A" [] "s" twin_chain) (CasOk ({lstate = "s"; lrecords = twin_chain; ladded = []}))))})::({Twin.tname = "a-held-key-is-its-entry-under-any-head"; Twin.tholds = (fun ( uu___  :  unit ) -> (Prims.op_Equals (append_many_idempotent_if_from twin_apply twin_h twin_show twin_enc twin_at "k" "stale" "A" (("bad")::[]) "" twin_index twin_chain) (CasOk (Duplicate ({kkey = "k"; kseq = PZero; khash = "h0"})))))})::({Twin.tname = "a-never-refusing-replay-is-the-fold"; Twin.tholds = (fun ( uu___  :  unit ) -> (Prims.op_Equals (replay (fun ( o  :  Prims.string ) ( s  :  Prims.string ) -> Applied ((Prims.strcat s o))) "" twin_chain) (Replayed ("xy"))))})::[]
 
 
 

@@ -9,7 +9,7 @@ written by `render proofs-readme` and held by the `Proofs.Ladder` family (Phase 
 by hand either: the line below is generated from the ladder.
 
 <!-- ladder-summary:begin — rendered from ../proofs.json by `render proofs-readme`; held by the Proofs.Ladder family -->
-**The ladder, counted:** 450 claims — 336 proved (335 across 52 models, 1 a host's own proof), 68 tested, 44 assumed (8 `domain-obligation`, 25 `model-bridge`, 6 `premise`, 5 `host-premise`, 0 `witness-obligation`), 2 policy.
+**The ladder, counted:** 455 claims — 340 proved (339 across 52 models, 1 a host's own proof), 69 tested, 44 assumed (8 `domain-obligation`, 25 `model-bridge`, 6 `premise`, 5 `host-premise`, 0 `witness-obligation`), 2 policy.
 <!-- ladder-summary:end -->
 
 **No schedule is kept for the `model-bridge` rows (Phase 400; Phase 537).** A bridge is `permanent` or
@@ -406,7 +406,7 @@ families credit are credited over nested batches as well as flat ones.
 | `Fuaran.Core.Idl.Cli` | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
 | `Fuaran.Core.Idl.Codegen` | 56 | 9 | 0 | 0 | 0 | 0 | 0 | 47 |
 | `Fuaran.Core.Observer` | 12 | 0 | 7 | 1 | 0 | 0 | 0 | 4 |
-| `Fuaran.Core.OpStream` | 136 | 28 | 43 | 3 | 2 | 0 | 2 | 58 |
+| `Fuaran.Core.OpStream` | 136 | 38 | 35 | 3 | 2 | 0 | 2 | 56 |
 | `Fuaran.Core.OpStream.Dag` | 88 | 38 | 26 | 0 | 0 | 0 | 0 | 24 |
 | `Fuaran.Core.Ops` | 63 | 21 | 12 | 14 | 0 | 0 | 0 | 16 |
 | `Fuaran.Core.Projection` | 13 | 0 | 8 | 0 | 0 | 0 | 0 | 5 |
@@ -418,7 +418,7 @@ families credit are credited over nested batches as well as flat ones.
 | `Fuaran.Core.Unit` | 9 | 8 | 0 | 1 | 0 | 0 | 0 | 0 |
 | `Fuaran.Core.Validator` | 65 | 0 | 25 | 3 | 0 | 0 | 0 | 37 |
 | `Fuaran.Core.Wire` | 193 | 116 | 11 | 3 | 4 | 0 | 0 | 59 |
-| **Total** | 1456 | 397 | 441 | 38 | 15 | 0 | 3 | 562 |
+| **Total** | 1456 | 407 | 433 | 38 | 15 | 0 | 3 | 560 |
 <!-- operation-coverage:end -->
 
 ## Exit criteria, with evidence
@@ -1681,7 +1681,7 @@ parent is present;
 hash), and `OpStream.firstChainBreak` / `verifyChain` walk it checking the sequence, the
 prev-link, and the record's own recomputed hash.
 
-**Proved** (20)
+**Proved** (24)
 
 - <a id="row-chain-intact-verifies"></a>**`chain-intact-verifies`** — `intact_verifies` · fuaran-core#136
 
@@ -1769,7 +1769,7 @@ prev-link, and the record's own recomputed hash.
 
   _With:_ `append_after_compact_verifies_iff`.
 
-  _Boundary:_ The verification equation holds only over a prefix that verified. NOT claimed: the compare-and-append and idempotent forms beyond the record they share with `appendTo` (`appendIfTo` compares `Compacted.head`, which is the head `append_to` links to; `appendIdempotentTo` is `appendTo` behind a key lookup), and any persisted form of the compacted stream.
+  _Boundary:_ The verification equation holds only over a prefix that verified. NOT claimed here: the compare-and-append and idempotent forms, which `cas-append` and `idempotent-append-converges` state, and any persisted form of the compacted stream.
 
 - <a id="row-compact-compose"></a>**`compact-compose`** — `compact_compose` · fuaran-core#301
 
@@ -1813,6 +1813,38 @@ prev-link, and the record's own recomputed hash.
 
   _Boundary:_ Modelled before the domain decode, for a non-deterministic label. NOT claimed: that EVERY invocation of a session replays in any order across keys — the composition of the last two through a decomposition of the recorded journal this section does not state; `Conformance.keyedCaptureLaws` samples it, shuffling the calls across keys.
 
+- <a id="row-cas-append"></a>**`cas-append`** — `cas_append` · fuaran-core#868
+
+  THE COMPARE-AND-APPEND APPENDS AT THE HEAD AND ONLY THERE. For every reducer, hash, stream and anchor (the genesis of a whole stream, or a compacted stream's snapshot boundary), `appendIf` called with the head the stream reads is `append` — the record minted at the next sequence, linked to that head, and the state the reducer answers, or the reducer's own refusal — and called with any other head it is `StaleHead (expected, actual)` naming both, the op unread and nothing appended (`cas_append`). The batch verb is the same contract over a list (`cas_append_many`): at the head every op appended in turn, or on the first the reducer refuses `Domain (i, rejection)` naming its index with NOTHING kept, the ops before it included; an empty batch at the head is the stream and state unchanged, and at any other head `StaleHead` as the single verb answers. A batch of one is the single verb with its refusal at index zero (`cas_batch_of_one`), and on a compacted stream the compare reads `Compacted.head` and both verbs answer exactly as they do over the whole stream, the landing compacting to the same snapshot (`cas_compacted_answers_as_full`). Proved with no assume and no admit.
+
+  _With:_ `cas_append_many`, `cas_batch_of_one`, `compacted_head_is_the_head`, `cas_compacted_answers_as_full`.
+
+  _Boundary:_ Over the in-memory stream a single caller holds. NOT claimed: any store or transport that publishes the head between writers, and anything of a reducer beyond its own answers.
+
+- <a id="row-cas-no-lost-update"></a>**`cas-no-lost-update`** — `cas_no_lost_update` · fuaran-core#868
+
+  NO UPDATE IS LOST. Of two writers that read one head, whichever lands first — one op or a non-empty batch, through the single or the batch verb — the second, holding the head both read, is refused `StaleHead` naming that head and the head the first writer left, whatever it tries to append, an empty batch included (`cas_no_lost_update`), and the same holds with the two writers swapped (`cas_no_lost_update_either_order`). Proved with no assume and no admit, under ONE named premise taken as a lemma-valued parameter: an append moves the head (`append_moves_the_head` — no run of one or more records chained from a head ends at that head again).
+
+  _With:_ `cas_no_lost_update_either_order`, `landing_moves_the_head`, `chain_ops_builds`.
+
+  _Boundary:_ Under `append_moves_the_head`, a property of the hash that production's hash makes an assumption rather than a fact: a hash that ignores its payload and returns its predecessor breaks it, and under that hash the second writer lands (the oracle twin shows it on both sides). NOT claimed: two writers on two copies of a stream that never meet, which is the store's concern.
+
+- <a id="row-idempotent-append-converges"></a>**`idempotent-append-converges`** — `idempotent_append_converges` · fuaran-core#868
+
+  AN IDEMPOTENT APPEND CONVERGES. For every reducer, hash, stream, anchor and first-wins key index, a key the index holds is `Duplicate` naming the entry it holds, WHATEVER head the caller presents and whatever op or batch it carries, with the stream, the state and the index unchanged; a fresh key is exactly the compare-and-append, and on a landing the index gains that key bound to the first record appended (its sequence and hash, linked to the head) with every other key's entry kept (`idempotent_append_converges`). So a retry with the key of a write that landed is the write's own entry, never a second record (`idempotent_retry_converges`); the single keyed verb is the batch keyed verb of one (`idempotent_single_is_batch_of_one`); and the keyed append with no head is the same lookup before an append. Proved with no assume and no admit.
+
+  _With:_ `idempotent_retry_converges`, `idempotent_single_is_batch_of_one`, `index_onto_one_key`.
+
+  _Boundary:_ Over the index the caller passes. NOT claimed: that the index is the stream's (`KeyIndex.ofStream`, and `Compacted.keyIndex` across a compaction, are held by `key-index-rebuild-parity`), nor the persistence of the index.
+
+- <a id="row-total-witness-replays"></a>**`total-witness-replays`** — `total_witness_replays` · fuaran-core#868
+
+  A TOTAL WITNESS REPLAYS EVERY STREAM. For a reducer that never refuses (`never_refuses`, a lemma-valued parameter), replaying any stream from any state — from genesis or from a snapshot's boundary — answers `Replayed` with the state that folding the reducer over the stream's ops gives, never `Halted` (`total_witness_replays`), and every compaction of such a stream succeeds with that fold as its snapshot's state (`total_witness_compacts`). Proved with no assume and no admit.
+
+  _With:_ `replay_go_total`, `total_witness_compacts`.
+
+  _Boundary:_ Only for a reducer that never refuses; a reducer that can refuse halts at its first refusal, which `snapshot-replay-equivalence` already states.
+
 - <a id="row-chain-tamper-evident-iff-hash-distinguishes"></a>**`chain-tamper-evident-iff-hash-distinguishes`** — `chain_tamper_evident_iff_hash_distinguishes` · fuaran-core#309
 
   The chain's tamper evidence stated with NO premise, which is the form a reader of the default hash needs: in a chain `verifyChain` accepted, change record `i`'s actor or op and leave its sequence, prev-link and stored hash alone, and `verifyChain` rejects the result IF AND ONLY IF `h(prev_i, env_i) <> h(prev_i, env'_i)` — the record hash distinguishes the original envelope from the tampered one under that record's predecessor. `chain-tamper-detected` is the injective-hash corollary; this is the iff it is a corollary of.
@@ -1831,7 +1863,7 @@ prev-link, and the record's own recomputed hash.
 
   _Boundary:_ The model's `dedup` keeps last occurrences where `List.distinct` keeps first; the sort that follows erases the difference, which the theorem is the statement of, so the claim is about the sorted result, not about which occurrence a dedup keeps.
 
-**Tested** (7)
+**Tested** (8)
 
 - <a id="row-chain-walker-differential"></a>**`chain-walker-differential`** — `Proofs.Oracle`, 8 cases · fuaran-core#136
 
@@ -1866,6 +1898,12 @@ prev-link, and the record's own recomputed hash.
 - <a id="row-compacted-stream-differential"></a>**`compacted-stream-differential`** — `Proofs.Oracle`, 4 cases · fuaran-core#301
 
   The extracted model of the compacted stream agrees with production over a seeded pool of sixty counter streams of every length up to seven: `compact_from` against `Compacted.compactFrom` at EVERY (n, k) pair of every stream in both snapshot modes, out-of-range boundaries included, and over a STARVED snapshot whose state was set back to the initial one so the prefix refusal is met and its origin index compared; `append_to` against `Compacted.appendTo` at every boundary, the empty tail included; `append_full` against `append`; and `index_onto` against `KeyIndex.ofStream` and `Compacted.keyIndex` at every boundary. PRODUCTION is also held to the theorems' own statements on its own values — `compactFrom (compactAt rs n) (n + k) = compactAt rs (n + k)` and `Compacted.verify (appendTo …) = verifyChain (append …)` — so a model that agreed with production while both drifted from the theorem would still be caught. A model handed a different hash must disagree, and perturbing the extracted oracle by hand to number an appended record and a re-compaction from the tail rather than the boundary fails both comparisons.
+
+  _Boundary:_ Agreement is over that pool, never over all inputs.
+
+- <a id="row-cas-differential"></a>**`cas-differential`** — `Proofs.Oracle`, 4 cases · fuaran-core#868
+
+  The extracted model of the compare-and-append, the idempotent append and total replay agrees with production over a seeded pool of forty counter streams of every length up to seven, each met at its true head and a stale one with five batches (the empty batch, a batch of one, a batch the reducer refuses part-way, two random batches) and two keys (a fresh one and one the index holds): `append_if_from` against `OpStream.appendIf`, `append_many_if_from` against `OpStream.appendManyIf`, `append_idempotent_if_from` against `OpStream.appendIdempotentIf`, `append_many_idempotent_if_from` against `OpStream.appendManyIdempotentIf` and `append_idempotent_from` against `OpStream.appendIdempotent` from genesis, and against `Compacted.appendIfTo`, `appendManyIfTo`, `appendIdempotentTo` and `appendManyIdempotentIfTo` from every compaction's boundary — whole answers compared, the snapshot and prefix keys held unmoved, and a tally holding that every answer class was met. Two writers from one head are refused alike on both sides, and under a hash that returns its predecessor the second lands on both; a never-refusing reducer replays every stream to its fold on both sides. A model handed a different hash must disagree, and perturbing the SHIPPED keyed batch to bind its key to the last record, or the shipped batch to accept an empty batch at a stale head, fails the comparison.
 
   _Boundary:_ Agreement is over that pool, never over all inputs.
 
