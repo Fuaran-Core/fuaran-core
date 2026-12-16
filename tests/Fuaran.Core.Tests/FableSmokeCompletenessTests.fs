@@ -247,6 +247,47 @@ let private builderToStringLines (source: string) : int list =
            |> List.exists (fun n -> Regex.IsMatch(line, @"\b" + Regex.Escape n + @"\.ToString\(\s*\)")))
     |> List.map (fst >> (+) 1)
 
+/// The lines of `source` that name a `NumberStyles` or a `CultureInfo` inside a `FABLE_COMPILER` arm, as
+/// 1-based line numbers. Fable 5.0.0 ignores both arguments of a number parse and flags each, an error
+/// under `TreatWarningsAsErrors`; an arm Fable compiles passes neither, and holds the text to its grammar
+/// before the parse instead.
+let private fableArmStyleLines (source: string) : int list =
+    // One entry per open `#if`: `Some true` while its arm is the one Fable compiles, `Some false` while it
+    // is the other, `None` for a condition that does not name `FABLE_COMPILER`.
+    let mutable arms: bool option list = []
+    let mutable found = []
+
+    source.Split '\n'
+    |> Array.iteri (fun i raw ->
+        let line = raw.Trim()
+
+        if line.StartsWith "#if " then
+            let cond = line.Substring(4).Trim()
+
+            arms <-
+                (match cond with
+                 | "FABLE_COMPILER" -> Some true
+                 | "!FABLE_COMPILER" -> Some false
+                 | _ -> None)
+                :: arms
+        elif line.StartsWith "#else" then
+            match arms with
+            | top :: rest -> arms <- Option.map not top :: rest
+            | [] -> ()
+        elif line.StartsWith "#endif" then
+            arms <-
+                match arms with
+                | _ :: rest -> rest
+                | [] -> []
+        elif
+            List.contains (Some true) arms
+            && not (line.StartsWith "//")
+            && (line.Contains "NumberStyles" || line.Contains "CultureInfo")
+        then
+            found <- (i + 1) :: found)
+
+    List.rev found
+
 [<Tests>]
 let tests =
     testList
@@ -462,4 +503,42 @@ let tests =
                   + "// sb.ToString() in a comment\n"
 
               Expect.equal (builderToStringLines src) [ 3; 4 ] "the two builder reads, and nothing else"
+          }
+
+          // ---- a number parse in a Fable arm passes no style and no culture ---------------------
+
+          test "no Fable-shipped source passes a number style or a culture in a FABLE_COMPILER arm" {
+              let offenders =
+                  packableProjects ()
+                  |> List.filter _.ShipsFableSources
+                  |> List.collect (fun p ->
+                      Directory.GetFiles(Path.GetDirectoryName p.File, "*.fs")
+                      |> Array.toList
+                      |> List.collect (fun f ->
+                          fableArmStyleLines (File.ReadAllText f)
+                          |> List.map (fun i -> sprintf "%s:%d" (Path.GetRelativePath(root, f)) i)))
+
+              Expect.equal
+                  offenders
+                  []
+                  ("Fable 5.0.0 ignores a number parse's NumberStyles and provider and flags each, an error under "
+                   + "TreatWarningsAsErrors. In a FABLE_COMPILER arm, hold the text to its grammar first and pass neither.")
+          }
+
+          test "the Fable-arm reading is not vacuous — it sees a style in the Fable arm and passes the other arm" {
+              let src =
+                  "#if FABLE_COMPILER\n"
+                  + "    System.Int32.TryParse(s, NumberStyles.AllowLeadingSign, inv)\n"
+                  + "#else\n"
+                  + "    System.Int32.TryParse(s, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture)\n"
+                  + "#endif\n"
+                  + "#if !FABLE_COMPILER\n"
+                  + "    CultureInfo.InvariantCulture\n"
+                  + "#else\n"
+                  + "    // CultureInfo in a comment\n"
+                  + "    x.ToString(CultureInfo.InvariantCulture)\n"
+                  + "#endif\n"
+                  + "let f = CultureInfo.InvariantCulture\n"
+
+              Expect.equal (fableArmStyleLines src) [ 2; 10 ] "the two Fable-arm lines, and nothing else"
           } ]

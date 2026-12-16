@@ -642,17 +642,13 @@ module Json =
         else
             s.Substring(start, len)
 
-    /// `Double.TryParse` of `s[start .. start + len - 1]` under the invariant culture and
-    /// `NumberStyles.Float`: over a span on .NET (Phase 616), over the token's string under Fable.
+    /// `Double.TryParse` of `s[start .. start + len - 1]`: over a span on .NET (Phase 616), under the
+    /// invariant culture and `NumberStyles.Float`; over the token's string under Fable.
     let private tryDouble (s: string) (start: int) (len: int) : struct (bool * float) =
 #if FABLE_COMPILER
-        match
-            System.Double.TryParse(
-                slice s start len,
-                System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture
-            )
-        with
+        // Fable reads a number with neither a style nor a culture, so neither is passed: the token is
+        // already held to the JSON grammar, which the JavaScript reading reads exactly.
+        match System.Double.TryParse(slice s start len) with
         | true, v -> struct (true, v)
         | _ -> struct (false, 0.0)
 #else
@@ -703,13 +699,9 @@ module Json =
             ValueNone
         else
 #if FABLE_COMPILER
-            match
-                System.Int32.TryParse(
-                    slice s start len,
-                    System.Globalization.NumberStyles.AllowLeadingSign,
-                    System.Globalization.CultureInfo.InvariantCulture
-                )
-            with
+            // Fable reads an integer with neither a style nor a culture, so neither is passed: the token is
+            // already held to `[+-]?[0-9]+` above.
+            match System.Int32.TryParse(slice s start len) with
             | true, v -> ValueSome v
             | _ -> ValueNone
 #else
