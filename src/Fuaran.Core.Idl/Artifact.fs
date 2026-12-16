@@ -1637,7 +1637,7 @@ module Artifact =
 
     /// Phase 750 — each type object of a parsed `idl.json` that nests deeper than [[TypeDepth.limit]],
     /// refused BEFORE the document is decoded, at the path and in the words the declaration check
-    /// refuses the decoded type with ([[Declare.nestingFaults]]): the decoder reads a type by
+    /// refuses the decoded type with ([[Nesting.faults]]): the decoder reads a type by
     /// recursion, so a document the JSON reader admits could otherwise exhaust the stack before the
     /// check is reached. The sites are the check's, in its order.
     let private nestingRefusals (root: JVal) : DecodeError list =
@@ -1719,10 +1719,10 @@ module Artifact =
         | refused -> Error refused
 
     /// Phase 750 — the writer walks every type by recursion, so a vocabulary no check admitted is
-    /// measured first ([[Declare.nestingFaults]]): one with a type deeper than [[TypeDepth.limit]] is
+    /// measured first ([[Nesting.faults]]): one with a type deeper than [[TypeDepth.limit]] is
     /// refused with an `ArgumentException` naming each site, before anything is written.
     let private writable (idl: Idl) : unit =
-        match Declare.nestingFaults idl with
+        match Nesting.faults idl with
         | [] -> ()
         | deep -> invalidArg "idl" (deep |> List.map VocabularyFault.describe |> String.concat "\n")
 

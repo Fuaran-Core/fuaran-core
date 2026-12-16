@@ -548,7 +548,7 @@ module Sample =
                             v
                         | None -> raise refused
 
-                match Declare.nestingGate idl with
+                match Nesting.gate idl with
                 | deep :: _ ->
                     Error
                         { At = "the type at " + DecodePath.render deep.At

@@ -37,6 +37,7 @@
     <Compile Include="FloatToken.fs" />
     <Compile Include="Decode.fs" />
     <Compile Include="Contract.fs" />
+    <Compile Include="Nesting.fs" />
     <Compile Include="Declare.fs" />
     <Compile Include="Sanitize.fs" />
     <Compile Include="Sample.fs" />

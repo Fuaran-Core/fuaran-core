@@ -798,13 +798,13 @@ module internal ValueTraversal =
         |> Result.map (List.choose id)
 
     /// The walk, after the value is read as the encoder reads it, without recursion (Phase 750,
-    /// `Declare.literalPastLimit`): a value read through a declaration growing its own argument is
+    /// `Nesting.literalPastLimit`): a value read through a declaration growing its own argument is
     /// read at a deeper type at each level, so one read past the nesting bound, or handed at a type
     /// past it, is refused in the bound's words before the walk builds anything deeper. Not inlined: it
     /// reaches `Fuaran.Core.Idl`'s internals (D129).
     [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
     let value (p: ValuePrinter) (idl: Idl) (t: IdlType) (v: IdlValue) : Result<string, CodegenError> =
-        match Declare.literalPastLimit idl (fun _ -> 1) t v with
+        match Nesting.literalPastLimit idl (fun _ -> 1) t v with
         | Some _ ->
             Error(
                 CodegenError.UnsupportedConstruct(

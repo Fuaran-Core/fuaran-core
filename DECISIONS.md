@@ -361,7 +361,9 @@ element, a map's value, a keyed map's key and value, a tuple's components, a ref
 declared wire form) is one level below it, and a reference to a named type is one level whatever it names. No value's
 depth is limited. Only types generated from a program, spelled out in full and never named, could reach it, and
 declaring an inner type as a record or a union of its own and naming it is the remedy the refusal states. One function
-measures it, `TypeDepth.measure`, iteratively, and every gate reads it and the constant:
+measures it, `TypeDepth.measure`, iteratively, and every gate reads it and the constant. The check's rules for the
+bound are one internal module, `Nesting` (`src/Fuaran.Core.Idl/Nesting.fs`, compiled before `Declare`), which the
+sampler, the artifact's writer and the generators' value printer ask as the check does:
 
 - `Declare.check` measures every declared type expression before any other rule walks one, and refuses one past the
   limit at its path, naming the declaration and the member and nothing else of the type; that refusal is the check's

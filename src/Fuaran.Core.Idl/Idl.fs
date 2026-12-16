@@ -1144,3 +1144,25 @@ type Idl =
         /// default) means the vocabulary declares data only, exactly as before; names are unique.
         Contracts: IdlContract list
     }
+
+/// One way a declared vocabulary is not well-formed (Phase 520): the OWNER'S PATH — the
+/// declaration at fault, in the vocabulary's own lists in declaration order, which is its path in
+/// the `idl.json` it was read from (`$["kinds"][2]["fields"][0]["type"]`) — and a detail naming the
+/// rule it breaks. `Declare.errors` answers a list of these; `Artifact.ofJsonDetailed` refuses each
+/// as a `SchemaFault` at its path.
+type VocabularyFault =
+    {
+        /// Where the declaration at fault is, root-first.
+        At: PathSegment list
+        /// What is wrong with it — a sentence for a reader, naming the owner and the rule.
+        Detail: string
+    }
+
+/// The `VocabularyFault` companions (Phase 520).
+[<RequireQualifiedAccess>]
+[<CompilationRepresentation(CompilationRepresentationFlags.ModuleSuffix)>]
+module VocabularyFault =
+
+    /// Path and detail on one line: `$["kinds"][0]["tag"]: kind 'a b' is not an identifier …`.
+    let describe (f: VocabularyFault) : string =
+        DecodePath.render f.At + ": " + f.Detail
