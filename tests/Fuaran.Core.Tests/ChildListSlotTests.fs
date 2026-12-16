@@ -348,8 +348,10 @@ let tests =
                 <| fun _ ->
                     let w = witnessWith restyleReversing
 
-                    let pure = Conformance.footprintLawsAt w footprintOf hashTree pureGen 6252 300
-                    Expect.isNonEmpty (failedNamed childListLawText pure) "the pure family names the freed pair"
+                    let pureResults =
+                        Conformance.footprintLawsAt w footprintOf hashTree pureGen 6252 300
+
+                    Expect.isNonEmpty (failedNamed childListLawText pureResults) "the pure family names the freed pair"
 
                     let based =
                         Conformance.footprintInLawsAt w footprintOf footprintIn hashTree baseGen 6253 300

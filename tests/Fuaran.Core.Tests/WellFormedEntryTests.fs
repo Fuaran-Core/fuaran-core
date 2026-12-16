@@ -176,11 +176,11 @@ let wellFormedEntryTests =
 
               Expect.equal (admitted.Accepted |> List.map _.Id) [ 1; 2 ] "the blind entry admits both proposals"
 
-              let checked =
+              let arbitrated =
                   Arbitration.arbitrateWith
                       (Ops.footprint Policy.none plain)
                       (Ops.canApplyAll Policy.none plain)
                       (twice ())
                       (proposals ())
 
-              Expect.isEmpty checked.Accepted "handed the engine's own canApplyAll, the base is refused there" ]
+              Expect.isEmpty arbitrated.Accepted "handed the engine's own canApplyAll, the base is refused there" ]

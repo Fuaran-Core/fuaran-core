@@ -2552,7 +2552,12 @@ let perParameterTests =
                   // past it, the last reference unread.
                   let chains = 64
 
-                  let parallel (pad: int) (beside: IdlField list) (records: IdlRecord list) (unions: IdlUnion list) =
+                  let parallelChains
+                      (pad: int)
+                      (beside: IdlField list)
+                      (records: IdlRecord list)
+                      (unions: IdlUnion list)
+                      =
                       let u j k t = TUnion(sprintf "C%d_%d" j k, [ t ])
 
                       { vocabulary
@@ -2592,7 +2597,7 @@ let perParameterTests =
                   let atBudget =
                       within 60.0 "Declare.errors at the budget" (fun () ->
                           Declare.errors (
-                              parallel
+                              parallelChains
                                   chains
                                   [ f "h1" (TRecord("Hold", [ TRecord("Box", [ TInt ]) ])) Optional
                                     f "h2" (TRecord("Hold", [ TRecord("Box", [ TStr ]) ])) Optional ]
@@ -2620,7 +2625,7 @@ let perParameterTests =
                   // last is judged in classes, one class at the outermost form, so it counts no other.
                   let past =
                       within 60.0 "Declare.errors one past the budget" (fun () ->
-                          Declare.errors (parallel (chains + 1) [] [] []))
+                          Declare.errors (parallelChains (chains + 1) [] [] []))
                       |> List.map _.Detail
 
                   Expect.equal

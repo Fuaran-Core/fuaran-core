@@ -2283,7 +2283,7 @@ let replayedRowsTests692 =
 
           testCase "a deterministic read replays live, through the same clause"
           <| fun _ ->
-              let pure =
+              let pureQuery =
                   { query692 with
                       Id = "pure"
                       Effect =
@@ -2291,7 +2291,9 @@ let replayedRowsTests692 =
                             Determinism = Effect.deterministic } }
 
               let reg =
-                  QueryRegistry.register pure QueryRegistry.empty |> Result.toOption |> Option.get
+                  QueryRegistry.register pureQuery QueryRegistry.empty
+                  |> Result.toOption
+                  |> Option.get
 
               for label, t in refusedRows692 do
                   let replayed =
@@ -2623,14 +2625,14 @@ let settleCapturedTests695 =
                   (Error(KeyedCaptureFault.NotAttempted o.Ticket.Value))
                   "the ticket of another invocation"
 
-              let pure =
+              let pureQuery =
                   { query692 with
                       Id = "pure695"
                       Effect =
                           { Host = Pure
                             Determinism = Effect.deterministic } }
 
-              let admittedPure = QueryRegistry.admit pure |> Result.toOption |> Option.get
+              let admittedPure = QueryRegistry.admit pureQuery |> Result.toOption |> Option.get
               let pureTicket = Query.invocationKey admittedPure [], 0
 
               Expect.equal
