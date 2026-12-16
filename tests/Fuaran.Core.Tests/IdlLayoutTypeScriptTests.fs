@@ -497,7 +497,11 @@ let shapeTests =
               // Every byte, not seven names: each emission is held to the SHA-256 of what the commit
               // before Phase 722 emitted for the flat twin (`69faa9ac`, measured on a build of it). A
               // later change that moves this host's emission for every vocabulary moves these three
-              // pins with it, deliberately; the laying-out of inline declarations must not.
+              // pins with it, deliberately; the laying-out of inline declarations must not. The reader's
+              // refusal of text beginning with `n` (Phase 733, D315.3) moved the module and the module
+              // with the collecting decoders: both are the flat twin's Phase 723 pins, re-measured on a
+              // build of `dc5aa1b0` with that one template change applied (the template is the same at
+              // `69faa9ac`, and so were both pins).
               let sha256 (s: string) : string =
                   System.Text.Encoding.UTF8.GetBytes s
                   |> System.Security.Cryptography.SHA256.HashData
@@ -509,13 +513,13 @@ let shapeTests =
               for name, emission, pin in
                   [ "the module",
                     Gen.typescriptModule (checkedOf LayoutIdl.flat) tags,
-                    "5feb26f1b16736e13ed66a7c6d2cde60214c3598d10c0a6a32061a44020eb821"
+                    "c86326de9027c3f0978f8619d679a4326cf171f877d3963178e8ea61341e869b"
                     "the declarations",
                     Gen.typescriptDeclarations (checkedOf LayoutIdl.flat) tags,
                     "c5362a7ef7eb0f490cf367bd23bcb15ca1b0631b9a8540199d952e980ad2c82c"
                     "the module with the collecting decoders",
                     Ok text,
-                    "ee444ad114a080b6fa4e67850478be42d2647324103453eb3682e4fd21127fe6" ] do
+                    "e5255a33e5f26067ad96848892a0d9e9dd755900d4654a54b4a680e224da3ce1" ] do
                   Expect.equal (sha256 (emitted emission)) pin (name + " of the flat twin is the bytes it was"))
 
           // Phase 722 (DECISIONS.md D284.3) — the constants name the keys of this host's object.
