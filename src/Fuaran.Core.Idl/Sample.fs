@@ -235,9 +235,10 @@ module Sample =
 
     /// Phase 750 — whether a value of `t` can be drawn within `budget` declarations entered, at the
     /// depth floor in strict mode: a collection drawn empty, a record whose required members can, a
-    /// union one of whose cases can. Read off the declarations as written (a type variable can), and
-    /// bounded by the budget rather than by a set of what was entered, so it stops however the
-    /// declarations recurse; each declaration is asked once at each budget.
+    /// union one of whose cases can. Read off the declarations as written (a type variable can), each
+    /// type by its wire form ([[WireForm.ofType]]), as the draw reads it, and bounded by the budget
+    /// rather than by a set of what was entered, so it stops however the declarations recurse; each
+    /// declaration is asked once at each budget.
     let private drawableWithin (idl: Idl) (budget: int) (t: IdlType) : bool =
         let known =
             System.Collections.Generic.Dictionary<string * int, bool>(HashIdentity.Structural)
@@ -257,21 +258,13 @@ module Sample =
                         known[(key, budget)] <- answer
                         answer)
 
-            match t with
-            | TTuple components -> components |> List.forall (within budget)
-            | TRecord(n, _) ->
-                declared
-                    ("record " + n)
-                    (idl.Records
-                     |> List.tryFind (fun r -> r.Name = n)
-                     |> Option.map (fun r -> [ r.Fields ]))
-            | TUnion(n, _) ->
-                declared
-                    ("union " + n)
-                    (idl.Unions
-                     |> List.tryFind (fun u -> u.Name = n)
-                     |> Option.map (fun u -> u.Cases |> List.map _.Fields))
-            | THosted { Wire = Some w } -> within budget w
+            match WireForm.ofType idl t with
+            | WireForm.Tuple components -> components |> List.forall (within budget)
+            | WireForm.Record r -> declared ("record " + r.Name) (Some [ r.Decl.Fields ])
+            | WireForm.Union u -> declared ("union " + u.Name) (Some(u.Decl.Cases |> List.map _.Fields))
+            | WireForm.Undeclared(Undeclared.Record(name, _)) -> declared ("record " + name) None
+            | WireForm.Undeclared(Undeclared.Union(name, _)) -> declared ("union " + name) None
+            | WireForm.Hosted(Some w, _) -> within budget w
             | _ -> true
 
         within budget t
