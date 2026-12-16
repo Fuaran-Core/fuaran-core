@@ -265,10 +265,10 @@ module internal Decl =
     // -----------------------------------------------------------------------
 
     /// Transitive closure of the enum / union / record types referenced from a set of kinds —
-    /// through union case fields, record fields, list elements, map value-types, and union
-    /// type-args. Records ↔ unions are mutually recursive (`CellKindErased.ButtonGroup` holds a
-    /// `ButtonGroupItem` record; `FormField` holds a `FormFieldKind` union), so the walk visits
-    /// both. Returns each set filtered to IDL declaration order.
+    /// through union case fields, record fields, list and set elements, map value-types, a keyed
+    /// map's keys and values, tuple components, and union and record type-args. Records ↔ unions
+    /// are mutually recursive (`CellKindErased.ButtonGroup` holds a `ButtonGroupItem` record;
+    /// `FormField` holds a `FormFieldKind` union), so the walk visits both. Returns each set filtered to IDL declaration order.
     let private referenced (idl: Idl) (kinds: IdlKind list) : IdlEnum list * IdlUnion list * IdlRecord list =
         let enums = System.Collections.Generic.HashSet<string>()
         let unions = System.Collections.Generic.HashSet<string>()
@@ -319,8 +319,14 @@ module internal Decl =
                         for f in r.Fields do
                             work.Push f.Type
                     | None -> ()
-            | TList inner -> work.Push inner
-            | TMap vt -> work.Push vt
+            | TList inner
+            | TSet inner
+            | TMap inner -> work.Push inner
+            // Phase 750 — a declaration named only inside a tuple or a keyed map is reached too.
+            | TTuple components -> components |> List.iter work.Push
+            | TKeyedMap(k, v) ->
+                work.Push k
+                work.Push v
             | TFn sg -> visitNamed sg.FSharp
             // A hosted slot's type and codec expressions may reference declared types AND
             // generated codecs (`encRangePair`) — a type reached only that way is still emitted.

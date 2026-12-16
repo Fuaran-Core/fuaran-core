@@ -393,38 +393,42 @@ let differ =
                   breaking
                   "list to set") ]
 
+/// A generated TypeScript module's answer for each document, run under node, as a JSON line:
+/// `{"ok": bytes}` or `{"code", "path"}`; `None` without node.
+let private nodeAnswers (src: string) (docs: string list) : string list option =
+    let harness =
+        "\nconst __docs = ["
+        + (docs |> List.map SourceLit.tsString |> String.concat ",\n")
+        + "];\nfor (const d of __docs) {\n  const r = decodeNode(d);\n  console.log(JSON.stringify(r.ok ? { ok: encodeNode(r.value) } : { code: r.error.code, path: r.error.path }));\n}\n"
+
+    let tmp =
+        Path.Combine(Path.GetTempPath(), sprintf "fuaran-wider-%s.mjs" (Guid.NewGuid().ToString "N"))
+
+    File.WriteAllText(tmp, src + harness)
+
+    try
+        match ChildProcess.run (ChildProcess.command "node" ("\"" + tmp + "\"")) with
+        | Error _ -> None
+        | Ok p ->
+            if p.Exit <> 0 then
+                failtestf "node failed: %s" p.Stderr
+
+            Some(
+                p.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                |> Array.map _.TrimEnd('\r')
+                |> List.ofArray
+            )
+    finally
+        try
+            File.Delete tmp
+        with _ ->
+            ()
+
 /// The TypeScript host's answer for each document, as a JSON line: `{"ok": bytes}` or `{"code", "path"}`.
 let private tsAnswers (docs: string list) : string list option =
     match Gen.typescriptModule (checkedOf ReferenceIdl.refIdl) (ReferenceIdl.refIdl.Kinds |> List.map _.Tag) with
     | Error e -> failtestf "TypeScript codegen refused: %s" (CodegenError.describe e)
-    | Ok src ->
-        let harness =
-            "\nconst __docs = ["
-            + (docs |> List.map SourceLit.tsString |> String.concat ",\n")
-            + "];\nfor (const d of __docs) {\n  const r = decodeNode(d);\n  console.log(JSON.stringify(r.ok ? { ok: encodeNode(r.value) } : { code: r.error.code, path: r.error.path }));\n}\n"
-
-        let tmp =
-            Path.Combine(Path.GetTempPath(), sprintf "fuaran-wider-%s.mjs" (Guid.NewGuid().ToString "N"))
-
-        File.WriteAllText(tmp, src + harness)
-
-        try
-            match ChildProcess.run (ChildProcess.command "node" ("\"" + tmp + "\"")) with
-            | Error _ -> None
-            | Ok p ->
-                if p.Exit <> 0 then
-                    failtestf "node failed: %s" p.Stderr
-
-                Some(
-                    p.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                    |> Array.map _.TrimEnd('\r')
-                    |> List.ofArray
-                )
-        finally
-            try
-                File.Delete tmp
-            with _ ->
-                ()
+    | Ok src -> nodeAnswers src docs
 
 let private expected (answer: Result<string, string * JVal list>) : string =
     match answer with
@@ -477,3 +481,152 @@ let vectors =
                           | Error e -> failtestf "%s: unreadable answer %s (%A)" name line e
 
                       Expect.equal ts (expected (WiderUniverseCorpus.answer doc)) name) ]
+
+// ---------------------------------------------------------------------------
+// Phase 750 — a declaration named only inside a tuple, a set or a keyed map is declared by every
+// module that names it: each placement the check admits, compiled (F#) or run (TypeScript).
+// ---------------------------------------------------------------------------
+
+/// Kind `K` reaching each declaration only through a composite: a record, a union and an enum as a
+/// tuple's component and a keyed map's value, and an enum as a set's element and a keyed map's key (a
+/// set's element and a key must be orderable, which a record or a union is not).
+let private composites: Idl =
+    let record (name: string) : IdlRecord =
+        { Name = name
+          Params = []
+          Fields = [ field "a" TInt Required ]
+          Annotations = Annotations.Empty
+          Inline = false }
+
+    let union (name: string) : IdlUnion =
+        { Name = name
+          Params = []
+          Cases =
+            [ { Hosted = None
+                Tag = "P"
+                Fields = []
+                Annotations = Annotations.Empty }
+              { Hosted = None
+                Tag = "Q"
+                Fields = [ field "a" TInt Required ]
+                Annotations = Annotations.Empty } ]
+          Annotations = Annotations.Empty
+          TagRule = UnionTagRule.CaseName
+          Discrimination = UnionDiscrimination.Tagged }
+
+    { recordIdl [] with
+        Kinds =
+            [ { Tag = "K"
+                Category = "test"
+                Annotations = Annotations.Empty
+                Fields =
+                  [ field "rt" (TTuple [ TRecord("RT", []); TInt ]) Required
+                    field "rk" (TKeyedMap(TInt, TRecord("RK", []))) Required
+                    field "ut" (TTuple [ TUnion("UT", []); TInt ]) Required
+                    field "uk" (TKeyedMap(TInt, TUnion("UK", []))) Required
+                    field "et" (TTuple [ TEnum "ET"; TInt ]) Required
+                    field "es" (TSet(TEnum "ES")) Required
+                    field "ek" (TKeyedMap(TEnum "EK", TInt)) Required
+                    field "ev" (TKeyedMap(TInt, TEnum "EV")) Required ] } ]
+        Records = [ record "RT"; record "RK" ]
+        Unions = [ union "UT"; union "UK" ]
+        Enums = [ "ET"; "ES"; "EK"; "EV" ] |> List.map (fun e -> Declare.enumOf e [ "p"; "q" ]) }
+
+/// A node holding a value at each placement, as the interpreter writes it.
+let private compositesDocument: string =
+    let pair (k: IdlValue) (v: IdlValue) = VList [ k; v ]
+
+    VNode(
+        "n",
+        "K",
+        [ "rt", VList [ VRecord [ "a", VInt 1 ]; VInt 2 ]
+          "rk", VList [ pair (VInt 1) (VRecord [ "a", VInt 3 ]) ]
+          "ut", VList [ VUnion("Q", [ "a", VInt 4 ]); VInt 5 ]
+          "uk", VList [ pair (VInt 1) (VUnion("P", [])) ]
+          "et", VList [ VEnum "q"; VInt 6 ]
+          "es", VList [ VEnum "p"; VEnum "q" ]
+          "ek", VList [ pair (VEnum "p") (VInt 7) ]
+          "ev", VList [ pair (VInt 1) (VEnum "q") ] ]
+    )
+    |> Encode.encode composites
+    |> function
+        | Ok doc -> doc
+        | Error e -> failwithf "the interpreter refuses the document: %s" e
+
+let private emittedOrFail (label: string) (r: Result<string, CodegenError>) =
+    match r with
+    | Ok text -> text
+    | Error e -> failtestf "%s: refused: %s" label (CodegenError.describe e)
+
+/// The emitted F# module compiled under `dotnet fsi`, decoding the document and writing it again.
+let private fsRoundTrip (label: string) (moduleText: string) =
+    let body =
+        sprintf
+            "match decodeNode %s with\n| Ok n -> printfn \"%%s\" (encodeNode n)\n| Error _ -> printfn \"refused\""
+            (SourceLit.fsString compositesDocument)
+
+    match IdlDeriveTests.Projected.runFsi (IdlDeriveTests.Projected.scriptOf "Probe750" moduleText body) with
+    | None -> skiptest "dotnet not on PATH - the compiled-module check is skipped"
+    | Some(code, out, err) ->
+        Expect.equal code 0 (sprintf "%s compiles: %s" label (err.Substring(0, min 3000 err.Length)))
+        Expect.equal (out.Trim()) compositesDocument (label + " reads and writes the document as the interpreter")
+
+[<Tests>]
+let compositeReach =
+    testList
+        "Phase 750 — a declaration named only inside a tuple, a set or a keyed map is declared"
+        [ testCase "the F# module compiles and reads the document" (fun _ ->
+              fsRoundTrip
+                  "fsModule"
+                  (emittedOrFail "fsModule" (Gen.fsharpModule "Probe750" (checkedOf composites) [ "K" ])))
+
+          testCase "the derived F# module compiles and reads the document" (fun _ ->
+              Gen.fsharpModuleDerived
+                  GenSupport.Empty
+                  [ Derivation.StructuralAccess; Derivation.KeyedPositions ]
+                  "Probe750"
+                  (checkedOf composites)
+                  [ "K" ]
+              |> emittedOrFail "fsDerived"
+              |> fsRoundTrip "fsDerived")
+
+          testCase "the TypeScript modules run and read the document" (fun _ ->
+              let modules =
+                  [ "ts", Gen.typescriptModule (checkedOf composites) [ "K" ]
+                    "tsDerived", Gen.typescriptModuleDerived [ Derivation.SpecDecoders ] (checkedOf composites) [ "K" ] ]
+
+              for label, emitted in modules do
+                  match nodeAnswers (emittedOrFail label emitted) [ compositesDocument ] with
+                  | None -> skiptest "node not on PATH - the TypeScript leg is not run here"
+                  | Some lines ->
+                      Expect.equal
+                          lines
+                          [ Canonical.write Rendering.CrossHost (JObj [ "ok", JStr compositesDocument ]) ]
+                          (label + " reads and writes the document as the interpreter"))
+
+          testCase "the TypeScript modules and their declarations compile under tsc" (fun _ ->
+              match IdlDeriveTests.tscJs () with
+              | None -> skiptest "FUARAN_CORE_TSC is not set - the tsc leg is skipped"
+              | Some tsc ->
+                  let c = checkedOf composites
+
+                  let pairs =
+                      [ "ts", Gen.typescriptModule c [ "K" ], Gen.typescriptDeclarations c [ "K" ]
+                        "tsDerived",
+                        Gen.typescriptModuleDerived [ Derivation.SpecDecoders ] c [ "K" ],
+                        Gen.typescriptDeclarationsDerived [ Derivation.SpecDecoders ] c [ "K" ] ]
+
+                  let consumer =
+                      "import { decodeNode, encodeNode, type Node } from './generated.mjs';\n"
+                      + "const r = decodeNode('{}');\nif (r.ok) { const n: Node = r.value; console.log(encodeNode(n)); }\n"
+
+                  for label, m, d in pairs do
+                      match
+                          IdlDeriveTests.tscCheck
+                              tsc
+                              [ "generated.mjs", emittedOrFail label m
+                                "generated.d.mts", emittedOrFail label d
+                                "consumer.mts", consumer ]
+                      with
+                      | None -> skiptest "node not on PATH"
+                      | Some(code, out) -> Expect.equal code 0 (sprintf "%s: tsc accepts it: %s" label out)) ]
