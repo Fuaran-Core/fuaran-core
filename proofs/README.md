@@ -2378,7 +2378,7 @@ and the claims ladder can say which theorem depends on which bound.
 > Utf8 — an F\* model of Fuaran.Core's UTF-8 ENCODER and its guarded form, with the encoding's
 > injectivity on well-formed UTF-16 as a machine-checked theorem (fuaran-core Phase 306).
 
-**What is modelled.** `Hash.utf8Bytes` (src/Fuaran.Core.Tree/Hash.fs), clause for clause and in its
+**What is modelled.** `Hash.utf8Bytes` (src/Fuaran.Core.Text/Hash.fs), clause for clause and in its
 own branch order: one byte below U+0080, two below U+0800, the four-byte arm for a high
 surrogate FOLLOWED AT ONCE BY A LOW ONE, the three replacement bytes for any other surrogate,
 and three bytes for the rest of the BMP. Beside it `Hash.firstIllFormedUnit` and
