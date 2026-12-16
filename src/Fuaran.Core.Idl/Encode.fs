@@ -643,7 +643,7 @@ module Encode =
 
         while work.Count > 0 do
             match work.Pop() with
-            | t, v ->
+            | _, (VRecord _ | VUnion _ | VNode _ | VNodeEnv _ | VList(_ :: _) | VMap(_ :: _) as v) as (t, _) ->
                 match WireForm.ofType idl t, v with
                 | WireForm.Record r, VRecord authored ->
                     r.Binding
@@ -676,9 +676,9 @@ module Encode =
                             work.Push(k, a)
                             work.Push(value, b)
                         | _ -> ()
-                | WireForm.Unbound _, (VRecord _ | VUnion _ | VNode _ | VNodeEnv _ | VList(_ :: _) | VMap(_ :: _)) ->
-                    atParameter <- true
+                | WireForm.Unbound _, _ -> atParameter <- true
                 | _ -> ()
+            | _ -> ()
 
         List.ofSeq found, atParameter
 
@@ -720,6 +720,10 @@ module Encode =
             links[site] <- earlier @ own @ atInstantiations
 
         let sites = values |> List.map (fun (s, _, _, _, _) -> s) |> List.distinct
+
+        // A vocabulary whose declared values link to none (scalar defaults, or none at all) has no cycle.
+        let linked =
+            links.Values |> Seq.exists (List.exists (fun (_, d) -> links.ContainsKey d))
 
         let faults (harm: Harm) (follows: Link -> bool) =
             let next (s: Declared) =
@@ -771,5 +775,8 @@ module Encode =
                           { At = at
                             Detail = harmText harm (around site) } ]
 
-        faults EncodingNeverEnds (fun l -> l <> Absent)
-        @ faults ValueNeverEnds (fun l -> l = Absent)
+        if linked then
+            faults EncodingNeverEnds (fun l -> l <> Absent)
+            @ faults ValueNeverEnds (fun l -> l = Absent)
+        else
+            []
