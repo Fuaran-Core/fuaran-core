@@ -602,8 +602,8 @@ columns takes only it, and `Fuaran.Core.Column` depends on it, never the reverse
 `Fuaran.Core.*` is twenty-one packable assemblies. Between them it grants `InternalsVisibleTo` in exactly eight
 declarations — `Fuaran.Core.Text` to `Fuaran.Core.Tree`, `Fuaran.Core.ContentAddress`, `Fuaran.Core.Wire`, `Fuaran.Core.Idl`
 and `Fuaran.Core.Conformance` (the digest's constructor and the xorshift32 kernel, Phase 531), `Fuaran.Core.Function` to
-`Fuaran.Core.Query`, `Fuaran.Core.Idl` to `Fuaran.Core.Idl.Codegen`, and `Fuaran.Core.Wire` to `Fuaran.Core.Conformance` — each read only from a `NoInlining` boundary (D129); the five
-further declarations, `Fuaran.Core.Idl.Cli`, `Fuaran.Core.Conformance`, (Phase 511) `Fuaran.Core.Idl.Codegen` and (Phase 552) `Fuaran.Core.Relation` to the test project and (Phase 532) `Fuaran.Core.Conformance` to the fixtures library the test project and the tool share, grant nothing a consumer reaches.
+`Fuaran.Core.Query`, `Fuaran.Core.Idl` to `Fuaran.Core.Idl.Codegen`, and `Fuaran.Core.Wire` to `Fuaran.Core.Conformance` — each read only from a `NoInlining` boundary (D129); the six
+further declarations, `Fuaran.Core.Idl.Cli`, `Fuaran.Core.Conformance`, (Phase 511) `Fuaran.Core.Idl.Codegen`, (Phase 552) `Fuaran.Core.Relation` and (Phase 781) `Fuaran.Core.Text` to the test project and (Phase 532) `Fuaran.Core.Conformance` to the fixtures library the test project and the tool share, grant nothing a consumer reaches.
 Everywhere else a function one Core package needs from another has to be public — `internal` cannot
 express it. Three members are exactly that and nothing else: no caller outside these packages, no test, and until
 `0.19.0` no document saying why they were public. A reading that classifies surface by caller count
