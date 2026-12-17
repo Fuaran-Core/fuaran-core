@@ -416,58 +416,58 @@ module internal TypeScriptCodec =
         let printer: ValuePrinter =
             { Mismatch = mismatchOf
               Leaf =
-                fun walk t v ->
+                fun t v ->
                     match t, v with
-                    | TStr, VStr s -> Some(Ok(SourceLit.tsString s))
-                    | TInt, VInt i -> Some(Ok(string i))
-                    | TBool, VBool b -> Some(Ok(if b then "true" else "false"))
-                    | TFloat, VFloat f -> Some(Ok(invariantFloat f))
-                    | TFloat, VInt i -> Some(Ok(string i))
+                    | TStr, VStr s -> Some(Now(Ok(SourceLit.tsString s)))
+                    | TInt, VInt i -> Some(Now(Ok(string i)))
+                    | TBool, VBool b -> Some(Now(Ok(if b then "true" else "false")))
+                    | TFloat, VFloat f -> Some(Now(Ok(invariantFloat f)))
+                    | TFloat, VInt i -> Some(Now(Ok(string i)))
                     // Phase 639 (D251) — the wider data universe, in this host's shapes: a `bigint`, a
                     // `Uint8Array`, the canonical text, and arrays (a keyed map's entries as pairs).
-                    | TInt64, VStr s when ScalarText.isInt64 s -> Some(Ok(s + "n"))
-                    | TBytes, VStr s when ScalarText.isBytes s -> Some(Ok(tsBytesLit s))
-                    | TDecimal, VStr s when ScalarText.isDecimal s -> Some(Ok(SourceLit.tsString s))
-                    | TTimeOfDay, VStr s when ScalarText.isTimeOfDay s -> Some(Ok(SourceLit.tsString s))
-                    | TDuration, VStr s when ScalarText.isDuration s -> Some(Ok(SourceLit.tsString s))
+                    | TInt64, VStr s when ScalarText.isInt64 s -> Some(Now(Ok(s + "n")))
+                    | TBytes, VStr s when ScalarText.isBytes s -> Some(Now(Ok(tsBytesLit s)))
+                    | TDecimal, VStr s when ScalarText.isDecimal s -> Some(Now(Ok(SourceLit.tsString s)))
+                    | TTimeOfDay, VStr s when ScalarText.isTimeOfDay s -> Some(Now(Ok(SourceLit.tsString s)))
+                    | TDuration, VStr s when ScalarText.isDuration s -> Some(Now(Ok(SourceLit.tsString s)))
                     | TTuple cs, VList xs when List.length cs = List.length xs ->
-                        List.map2 walk.Value cs xs
-                        |> sequenceR
-                        |> Result.map (fun items -> "[" + String.concat ", " items + "]")
-                        |> Some
+                        Some(Printed.each (List.zip cs xs) (fun items -> "[" + String.concat ", " items + "]"))
                     | TSet e, VList xs ->
-                        xs
-                        |> List.map (walk.Value e)
-                        |> sequenceR
-                        |> Result.map (fun items -> "[" + String.concat ", " items + "]")
-                        |> Some
+                        Some(
+                            Printed.each (xs |> List.map (fun x -> e, x)) (fun items ->
+                                "[" + String.concat ", " items + "]")
+                        )
                     | TKeyedMap(k, vt), VList pairs ->
-                        pairs
-                        |> List.map (function
-                            | VList [ kv; vv ] -> walk.Value (TTuple [ k; vt ]) (VList [ kv; vv ])
-                            | _ -> Error(mismatchOf "a keyed map entry that is not a [key, value] pair"))
-                        |> sequenceR
-                        |> Result.map (fun items -> "[" + String.concat ", " items + "]")
-                        |> Some
+                        Some(
+                            After(
+                                pairs
+                                |> List.map (function
+                                    | VList [ kv; vv ] -> Ok(TTuple [ k; vt ], VList [ kv; vv ])
+                                    | _ -> Error(mismatchOf "a keyed map entry that is not a [key, value] pair")),
+                                fun items -> Ok("[" + String.concat ", " items + "]")
+                            )
+                        )
                     | TMap vt, VMap entries ->
-                        entries
-                        |> List.map (fun (k, ev) -> walk.Value vt ev |> Result.map (fun e -> SourceLit.tsString k, e))
-                        |> sequenceR
-                        |> Result.map objectOf
-                        |> Some
+                        Some(
+                            Printed.each
+                                (entries |> List.map (fun (_, ev) -> vt, ev))
+                                (List.zip (entries |> List.map (fst >> SourceLit.tsString)) >> objectOf)
+                        )
                     // A hosted slot that declares its wire form takes that type's decoded shape (a
                     // record's omit-at-default members filled, as for any record); the JSON is read
                     // through the interpreter's decoder, so a value outside the form is refused.
                     | THosted { Wire = Some w }, VJson j ->
                         match Decode.value idl w j with
-                        | Ok wv -> Some(walk.Value w wv)
+                        | Ok wv -> Some(Printed.one w wv id)
                         | Error m ->
-                            Some(Error(mismatchOf (sprintf "a hosted value outside its declared wire form (%s)" m)))
-                    | (TJson | THosted _), VJson j -> Some(Ok(Canonical.write Rendering.CrossHost j))
+                            Some(
+                                Now(Error(mismatchOf (sprintf "a hosted value outside its declared wire form (%s)" m)))
+                            )
+                    | (TJson | THosted _), VJson j -> Some(Now(Ok(Canonical.write Rendering.CrossHost j)))
                     // The encoder never reads a sentinel slot, but it must not be `undefined`, which is
                     // how an absent member reads: a PRESENT stand-in keeps an optional one's presence
                     // test honest without giving the codec anything to read (Phase 689).
-                    | (TClosure | TFn _ | TOpaque), (VClosure | VOpaque) -> Some(Ok "(() => undefined)")
+                    | (TClosure | TFn _ | TOpaque), (VClosure | VOpaque) -> Some(Now(Ok "(() => undefined)"))
                     | _ -> None
               // A case IS its wire string on this host.
               Enum =
@@ -481,16 +481,16 @@ module internal TypeScriptCodec =
               // host-only member is absent too (never on the wire, `undefined` in the decoder's shape),
               // and is refused where it is not a `TFn`, as the F# scaffold refuses it (Phase 747).
               Member =
-                fun f mv walk ->
+                fun f mv ->
                     match mv with
                     | MemberValue.Carries v
-                    | MemberValue.Optional v -> walk v |> Result.map Some
+                    | MemberValue.Optional v -> Printed.one f.Type v Some
                     | MemberValue.IdentityDefault v ->
-                        tsIsDefault idl idl.Wire.Discriminator "__probe" f.Type v
-                        |> Result.bind (fun _ -> walk v)
-                        |> Result.map Some
-                    | MemberValue.Placeholder -> hostOnlyFn f |> Result.map (fun _ -> None)
-                    | _ -> Ok None
+                        match tsIsDefault idl idl.Wire.Discriminator "__probe" f.Type v with
+                        | Ok _ -> Printed.one f.Type v Some
+                        | Error e -> Now(Error e)
+                    | MemberValue.Placeholder -> Now(hostOnlyFn f |> Result.map (fun _ -> None))
+                    | _ -> Now(Ok None)
               Record = fun _ members -> objectOf (keyed members)
               // Phase 722 — a presence-keyed case is its own members, with no discriminator.
               Union =

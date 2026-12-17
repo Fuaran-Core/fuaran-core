@@ -571,6 +571,230 @@ type internal LiteralPrinter =
         Item: string -> int -> string
     }
 
+/// What a printer answers for a pair it reads (Phase 903): its text, or the values it needs printed
+/// first (each at its type, or the refusal standing in its place) and how its text is made from
+/// theirs. [[ValueTraversal]] prints what is needed without recursion, every need in order, and answers
+/// the first refusal among them; so a printer never calls back into the walk, and a value of any
+/// depth is printed without exhausting the stack.
+///
+/// `'N` is what a need is: a value at its type for [[ValueTraversal]], and for [[LiteralTraversal]]
+/// also where it is read from and whether it is nested.
+type internal Pending<'N, 'T> =
+    | Now of Result<'T, CodegenError>
+    | After of needs: Result<'N, CodegenError> list * make: (string list -> Result<'T, CodegenError>)
+
+/// A value printer's answer: its needs are values at their types.
+type internal Printed<'T> = Pending<IdlType * IdlValue, 'T>
+
+/// The combinators over [[Pending]].
+module internal Printed =
+
+    /// What `p` needs printed: nothing for an answer, the refusal itself for a refused one.
+    let private needsOf (p: Pending<'N, 'T>) : Result<'N, CodegenError> list =
+        match p with
+        | Now(Ok _) -> []
+        | Now(Error e) -> [ Error e ]
+        | After(needs, _) -> needs
+
+    let private finish (p: Pending<'N, 'T>) (texts: string list) : Result<'T, CodegenError> =
+        match p with
+        | Now r -> r
+        | After(_, make) -> make texts
+
+    /// The text made from the one value printed at `t`.
+    let one (t: IdlType) (v: IdlValue) (make: string -> 'T) : Printed<'T> =
+        After([ Ok(t, v) ], (fun texts -> Ok(make (List.exactlyOne texts))))
+
+    /// The text made from each value printed at its type, in order.
+    let each (typed: (IdlType * IdlValue) list) (make: string list -> 'T) : Printed<'T> =
+        After(typed |> List.map Ok, (fun texts -> Ok(make texts)))
+
+    let map (f: 'T -> 'U) (p: Pending<'N, 'T>) : Pending<'N, 'U> =
+        match p with
+        | Now r -> Now(Result.map f r)
+        | After(needs, make) -> After(needs, make >> Result.map f)
+
+    /// Every answer, in order: what each needs, in order, and each made from its own.
+    let all (ps: Pending<'N, 'T> list) : Pending<'N, 'T list> =
+        After(
+            List.collect needsOf ps,
+            fun texts ->
+                ((texts, []), ps)
+                ||> List.fold (fun (rest, made) p ->
+                    let mine, others = List.splitAt (List.length (needsOf p)) rest
+                    others, finish p mine :: made)
+                |> snd
+                |> List.rev
+                |> sequenceR
+        )
+
+    /// Both answers, the first's needs before the second's.
+    let both (a: Pending<'N, 'A>) (b: Pending<'N, 'B>) : Pending<'N, 'A * 'B> =
+        After(
+            needsOf a @ needsOf b,
+            fun texts ->
+                let mine, others = List.splitAt (List.length (needsOf a)) texts
+
+                match finish a mine, finish b others with
+                | Error e, _
+                | _, Error e -> Error e
+                | Ok x, Ok y -> Ok(x, y)
+        )
+
+/// The walk both traversals print with (Phase 903): what a level needs is printed from a stack in
+/// the heap, so a value or a literal of any depth is printed without exhausting the stack.
+module internal PrintWalk =
+
+    /// A text as it is composed (Phase 903): a printer's text in which each of `Parts` stands as a mark,
+    /// U+0000, its index, U+0000, or a text to write as it is (`Parts` empty and `Whole`). A value's
+    /// text is copied once, when it is written out, never again at each level that holds it, so a deep
+    /// value costs text in proportion to its own. No printer writes U+0000 of its own: a name it prints
+    /// is an identifier and a literal escapes it; a text a printer made that holds one not as a mark is
+    /// made again from its parts' whole texts.
+    type private Composed =
+        { Text: string
+          Parts: Composed[]
+          Whole: bool }
+
+    let private mark (i: int) : string = "\u0000" + string i + "\u0000"
+
+    /// Whether every U+0000 in `text` opens a mark naming one of `count` parts.
+    let private marked (text: string) (count: int) : bool =
+        let mutable at = text.IndexOf '\u0000'
+        let mutable ok = true
+
+        while ok && at >= 0 do
+            let close = text.IndexOf('\u0000', at + 1)
+
+            let digits =
+                if close > at + 1 then
+                    text.Substring(at + 1, close - at - 1)
+                else
+                    ""
+
+            ok <-
+                digits <> ""
+                && digits.Length <= 9
+                && String.forall System.Char.IsDigit digits
+                && int digits < count
+
+            at <- if ok then text.IndexOf('\u0000', close + 1) else -1
+
+        ok
+
+    /// The text `c` stands for, written out once, without recursion.
+    let private written (c: Composed) : string =
+        let sb = System.Text.StringBuilder()
+        // Each text being written and the position reached in it.
+        let pending = System.Collections.Generic.Stack<Composed * int>()
+        pending.Push((c, 0))
+
+        while pending.Count > 0 do
+            let c, from = pending.Pop()
+
+            if c.Whole then
+                sb.Append(c.Text) |> ignore
+            else
+                let at = c.Text.IndexOf('\u0000', from)
+
+                if at < 0 then
+                    sb.Append(c.Text, from, c.Text.Length - from) |> ignore
+                else
+                    let close = c.Text.IndexOf('\u0000', at + 1)
+                    sb.Append(c.Text, from, at - from) |> ignore
+                    pending.Push((c, close + 1))
+                    pending.Push((c.Parts[int (c.Text.Substring(at + 1, close - at - 1))], 0))
+
+        string sb
+
+    /// The most text a value's parts are copied into it whole: past it, they are composed.
+    let private wholeUpTo = 1024
+
+    /// A value's text made by `make` from its parts': from their whole texts while they are short,
+    /// otherwise composed over marks, or made from their whole texts where the made text holds a
+    /// U+0000 that is not a mark.
+    let private compose (make: string list -> Result<string, CodegenError>) (parts: Composed list) =
+        let whole (texts: string list) =
+            make texts
+            |> Result.map (fun text ->
+                { Text = text
+                  Parts = [||]
+                  Whole = true })
+
+        if parts |> List.forall _.Whole && (parts |> List.sumBy _.Text.Length) <= wholeUpTo then
+            whole (parts |> List.map _.Text)
+        else
+            let parts = Array.ofList parts
+
+            make (List.init parts.Length mark)
+            |> Result.bind (fun text ->
+                if marked text parts.Length then
+                    Ok
+                        { Text = text
+                          Parts = parts
+                          Whole = false }
+                else
+                    whole (parts |> Array.map written |> List.ofArray))
+
+    /// A value still being printed: what it still needs, what it had printed (latest first), and how
+    /// its text is made.
+    type private Open<'N> =
+        { mutable Needs: Result<'N, CodegenError> list
+          mutable Printed: Result<Composed, CodegenError> list
+          Make: string list -> Result<string, CodegenError> }
+
+    /// The walk from `first`, with its open values on a stack in the heap (Phase 903): `level` answers
+    /// each need, each need is printed in order, every one of them whatever the ones before it
+    /// answered, and a value is made once all its needs are printed; the first refusal among them is
+    /// its answer.
+    let run (level: 'N -> Pending<'N, string>) (first: 'N) : Result<string, CodegenError> =
+        let opened = System.Collections.Generic.Stack<Open<'N>>()
+        let mutable answered: Result<Composed, CodegenError> option = None
+        let mutable finished: Result<Composed, CodegenError> option = None
+
+        let start (need: 'N) =
+            match level need with
+            | Now r ->
+                answered <-
+                    Some(
+                        r
+                        |> Result.map (fun text ->
+                            { Text = text
+                              Parts = [||]
+                              Whole = true })
+                    )
+            | After(needs, make) ->
+                opened.Push
+                    { Needs = needs
+                      Printed = []
+                      Make = make }
+
+        start first
+
+        while finished.IsNone do
+            match answered with
+            | Some r when opened.Count = 0 -> finished <- Some r
+            | Some r ->
+                let top = opened.Peek()
+                top.Printed <- r :: top.Printed
+                answered <- None
+            | None ->
+                let top = opened.Peek()
+
+                match top.Needs with
+                | need :: rest ->
+                    top.Needs <- rest
+
+                    match need with
+                    | Error e -> answered <- Some(Error e)
+                    | Ok need -> start need
+                | [] ->
+                    opened.Pop() |> ignore
+
+                    answered <- Some(top.Printed |> List.rev |> sequenceR |> Result.bind (compose top.Make))
+
+        finished.Value |> Result.map written
+
 /// Phase 524 (511.t4) — the one traversal over a declared literal: [[Decl.literal]] decides what is
 /// admitted (the admissibility every backend shares, Phase 525), [[Decl.memberValue]] at the
 /// LITERAL site decides each member's value (a host-only member is refused rather than filled
@@ -589,72 +813,75 @@ type internal LiteralPrinter =
 /// in the F# omit test, as a union literal does. A decimal, a time of day and a duration are bound
 /// to their canonical text in every host that prints a literal (D251.4, D251.6), so they print as a
 /// string does.
+///
+/// Phase 903 — a literal is printed by [[PrintWalk]], without recursion.
 module internal LiteralTraversal =
 
-    let rec private printAt
-        (nested: bool)
-        (p: LiteralPrinter)
-        (idl: Idl)
-        (src: string)
-        (t: IdlType)
-        (v: IdlValue)
-        : Result<string, CodegenError> =
-        Decl.literal idl t v
-        |> Result.bind (fun l ->
+    /// What a literal needs printed: where it is read from, whether it is nested, and the value at
+    /// its type.
+    type private Need = bool * string * IdlType * IdlValue
+
+    let rec private level (p: LiteralPrinter) (idl: Idl) ((nested, src, t, v): Need) : Pending<Need, string> =
+        match Decl.literal idl t v with
+        | Error e -> Now(Error e)
+        | Ok l ->
             match l with
             | Literal.EmptyMap
             | Literal.EmptySet
             | Literal.EmptyKeyedMap
-            | Literal.Json _ when nested -> Error(CodegenError.UnsupportedDefault(t, v))
-            | Literal.EmptySet -> Ok(p.EmptySet src)
-            | Literal.EmptyKeyedMap -> Ok(p.EmptyKeyedMap src)
-            | Literal.Int64 i -> Ok(p.Int64 src i)
-            | Literal.Text(_, s) -> Ok(p.Str src s)
-            | Literal.Bytes(text, bytes) -> Ok(p.Bytes src text bytes)
+            | Literal.Json _ when nested -> Now(Error(CodegenError.UnsupportedDefault(t, v)))
+            | Literal.EmptySet -> Now(Ok(p.EmptySet src))
+            | Literal.EmptyKeyedMap -> Now(Ok(p.EmptyKeyedMap src))
+            | Literal.Int64 i -> Now(Ok(p.Int64 src i))
+            | Literal.Text(_, s) -> Now(Ok(p.Str src s))
+            | Literal.Bytes(text, bytes) -> Now(Ok(p.Bytes src text bytes))
             | Literal.Tuple(components, items) ->
-                List.mapi2 (fun i c x -> printAt true p idl (p.Item src i) c x) components items
-                |> sequenceR
-                |> Result.map (p.Tuple src)
-            | Literal.EmptyMap -> Ok(p.EmptyMap src)
-            | Literal.Json j -> Ok(p.Json src j)
-            | Literal.Str s -> Ok(p.Str src s)
-            | Literal.Int i -> Ok(p.Int src i)
-            | Literal.Bool b -> Ok(p.Bool src b)
+                After(
+                    List.mapi2 (fun i c x -> Ok(true, p.Item src i, c, x)) components items,
+                    fun texts -> Ok(p.Tuple src texts)
+                )
+            | Literal.EmptyMap -> Now(Ok(p.EmptyMap src))
+            | Literal.Json j -> Now(Ok(p.Json src j))
+            | Literal.Str s -> Now(Ok(p.Str src s))
+            | Literal.Int i -> Now(Ok(p.Int src i))
+            | Literal.Bool b -> Now(Ok(p.Bool src b))
             // A whole-valued float authored as an integer reads as a float here — the canonical
             // artifact writes one that way (the same asymmetry `dFloat` carries on decode).
-            | Literal.Float f -> Ok(p.Float src f)
+            | Literal.Float f -> Now(Ok(p.Float src f))
             | Literal.Enum(n, case) ->
                 let wire =
                     match v with
                     | VEnum spelling -> spelling
                     | _ -> case
 
-                Ok(p.Enum src n case wire)
-            | Literal.EmptyList -> Ok(p.EmptyList src)
+                Now(Ok(p.Enum src n case wire))
+            | Literal.EmptyList -> Now(Ok(p.EmptyList src))
             | Literal.Record(r, args, authored) ->
                 let subst = TypeParams.bindRecord r args |> Option.defaultValue Map.empty
-                members p idl src subst r.Fields authored |> Result.map (p.Record src r)
+                members p src subst r.Fields authored |> Printed.map (p.Record src r)
             | Literal.Union(u, args, c, authored) ->
                 // The DECLARED fields decide the arity, never the authored ones: `Slot.Fixed` is a
                 // one-argument constructor whatever an `IdlValue` happens to carry (Phase 124).
                 let subst = TypeParams.bind u args |> Option.defaultValue Map.empty
-                members p idl src subst c.Fields authored |> Result.map (p.Union src u c))
+                members p src subst c.Fields authored |> Printed.map (p.Union src u c)
 
     and private members
         (p: LiteralPrinter)
-        (idl: Idl)
         (src: string)
         (subst: Map<string, IdlType>)
         (fields: IdlField list)
         (authored: (string * IdlValue) list)
-        : Result<(IdlField * string) list, CodegenError> =
+        : Pending<Need, (IdlField * string) list> =
         fields
         |> List.map (fun f ->
             let ft = TypeParams.substitute subst f.Type
             let at = p.Path src f
 
             let refuse v =
-                Error(CodegenError.UnsupportedDefault(ft, v))
+                Now(Error(CodegenError.UnsupportedDefault(ft, v)))
+
+            let printed (wrap: string -> string) (v: IdlValue) =
+                After([ Ok(true, at, ft, v) ], (fun texts -> Ok(f, wrap (List.exactlyOne texts))))
 
             authored
             |> List.tryFind (fun (n, _) -> n = f.Name)
@@ -662,27 +889,18 @@ module internal LiteralTraversal =
             |> Decl.memberValue ValueSite.Literal f.Opt
             |> function
                 | MemberValue.Carries v
-                | MemberValue.IdentityDefault v -> printAt true p idl at ft v
-                | MemberValue.Optional v -> printAt true p idl at ft v |> Result.map (p.Some at)
-                | MemberValue.Absent -> Ok(p.Absent at f)
+                | MemberValue.IdentityDefault v -> printed id v
+                | MemberValue.Optional v -> printed (p.Some at) v
+                | MemberValue.Absent -> Now(Ok(f, p.Absent at f))
                 | MemberValue.Refused v -> refuse v
                 // Neither is answered at the literal site; a member with no value is refused.
                 | MemberValue.Placeholder
-                | MemberValue.Parameter -> refuse VAbsent
-            |> Result.map (fun e -> f, e))
-        |> sequenceR
+                | MemberValue.Parameter -> refuse VAbsent)
+        |> Printed.all
 
     /// A declared literal at its member's own type.
     let print (p: LiteralPrinter) (idl: Idl) (src: string) (t: IdlType) (v: IdlValue) : Result<string, CodegenError> =
-        printAt false p idl src t v
-
-/// The traversal's own recursion, handed to a backend's leaf arm so it can read a nested value
-/// (a map's entries, a hosted slot's declared wire form) by the same walk.
-type internal ValueWalk =
-    {
-        /// A nested value at its type.
-        Value: IdlType -> IdlValue -> Result<string, CodegenError>
-    }
+        PrintWalk.run (level p idl) (false, src, t, v)
 
 /// What a backend prints for an AUTHORED value in source (the scaffold leg, Phase 252 and fuaran#317): a value
 /// of the generated types, built under every presence rule its declaration states.
@@ -691,15 +909,14 @@ type internal ValuePrinter =
         /// A value that does not fit its declaration, named by `what`.
         Mismatch: string -> CodegenError
         /// The backend's arm for a leaf pair (a scalar, a map, JSON, a hosted or sentinel slot), or
-        /// `None` when it has none for the pair.
-        Leaf: ValueWalk -> IdlType -> IdlValue -> Result<string, CodegenError> option
+        /// `None` when it has none for the pair; a nested value it reads is one it needs ([[Printed]]).
+        Leaf: IdlType -> IdlValue -> Printed<string> option
         /// An admitted enum value, from its declaration and its wire spelling.
         Enum: IdlType -> IdlValue -> Result<string, CodegenError>
         List: string list -> string
         /// A member's value under the one presence rule at the SCAFFOLD site, or `None` where the
-        /// backend writes nothing for it; handed the walk at the member's type.
-        Member:
-            IdlField -> MemberValue -> (IdlValue -> Result<string, CodegenError>) -> Result<string option, CodegenError>
+        /// backend writes nothing for it; a value it writes is one it needs at the member's type.
+        Member: IdlField -> MemberValue -> Printed<string option>
         Record: IdlRecord -> (IdlField * string) list -> string
         Union: IdlUnion -> IdlUnionCase -> (IdlField * string) list -> string
         /// A node, from its id, its kind, the kind's members and the envelope's members.
@@ -714,11 +931,40 @@ type internal ValuePrinter =
 /// a node and its envelope; a backend's [[ValuePrinter]] prints.
 module internal ValueTraversal =
 
-    let rec private walk (p: ValuePrinter) (idl: Idl) (t: IdlType) (v: IdlValue) : Result<string, CodegenError> =
-        let mismatch what = Error(p.Mismatch what)
+    /// One level of the walk: the pair's text, or what it needs printed first.
+    let private level (p: ValuePrinter) (idl: Idl) (t: IdlType) (v: IdlValue) : Printed<string> =
+        let mismatch what = Now(Error(p.Mismatch what))
 
-        match p.Leaf { Value = walk p idl } t v with
-        | Some r -> r
+        // The members of an object under their declared presence, in declaration order, each with the
+        // value the backend writes for it (a member it writes nothing for is left out).
+        let members (where: string) (subst: Map<string, IdlType>) declared authored =
+            declared
+            |> List.map (fun (f: IdlField) ->
+                let f =
+                    { f with
+                        Type = TypeParams.substitute subst f.Type }
+
+                let offered = authored |> List.tryFind (fun (n, _) -> n = f.Name) |> Option.map snd
+
+                match Decl.memberValue ValueSite.Scaffold f.Opt offered with
+                | MemberValue.Refused _
+                | MemberValue.Parameter ->
+                    Now(Error(p.Mismatch(sprintf "%s without its required field '%s'" where f.Name)))
+                | mv -> p.Member f mv |> Printed.map (Option.map (fun e -> f, e)))
+            |> Printed.all
+            |> Printed.map (List.choose id)
+
+        let node (id: string) envelope (kindTag: string) fields =
+            match CodegenLookup.tryKind idl kindTag with
+            | None -> Now(Error(p.Mismatch(sprintf "a node of the undeclared kind '%s'" kindTag)))
+            | Some k ->
+                Printed.both
+                    (members ("kind '" + kindTag + "'") Map.empty k.Fields fields)
+                    (members "node envelope" Map.empty idl.NodeFields envelope)
+                |> Printed.map (fun (kindMembers, envMembers) -> p.Node id k kindMembers envMembers)
+
+        match p.Leaf t v with
+        | Some printed -> printed
         | None ->
             match t, v with
             | TEnum name, VEnum wire ->
@@ -726,8 +972,8 @@ module internal ValueTraversal =
                 | None -> mismatch (sprintf "a value of the undeclared enum '%s'" name)
                 | Some e when (e.CaseOf wire).IsNone ->
                     mismatch (sprintf "the wire string %A, which enum '%s' does not admit" wire name)
-                | Some _ -> p.Enum t v
-            | TList inner, VList xs -> xs |> List.map (walk p idl inner) |> sequenceR |> Result.map p.List
+                | Some _ -> Now(p.Enum t v)
+            | TList inner, VList xs -> Printed.each (xs |> List.map (fun x -> inner, x)) p.List
             | TUnion(name, args), VUnion(tag, fields) ->
                 match CodegenLookup.tryUnion idl name with
                 | None -> mismatch (sprintf "a value of the undeclared union '%s'" name)
@@ -738,12 +984,12 @@ module internal ValueTraversal =
                     | None -> mismatch (sprintf "the case '%s', which union '%s' does not declare" tag name)
                     // Phase 550 — a case-level host codec's case holds a HOST payload, which no
                     // backend can spell from the case's wire members.
-                    | Some c when c.Hosted.IsSome -> Error(p.Unmatched t v)
+                    | Some c when c.Hosted.IsSome -> Now(Error(p.Unmatched t v))
                     | Some c ->
                         let subst = TypeParams.bind u args |> Option.defaultValue Map.empty
 
-                        members p idl (sprintf "union case '%s.%s'" name tag) subst c.Fields fields
-                        |> Result.map (p.Union u c)
+                        members (sprintf "union case '%s.%s'" name tag) subst c.Fields fields
+                        |> Printed.map (p.Union u c)
             | TRecord(name, args), VRecord fields ->
                 match CodegenLookup.tryRecord idl name with
                 | None -> mismatch (sprintf "a value of the undeclared record '%s'" name)
@@ -751,51 +997,14 @@ module internal ValueTraversal =
                     match TypeParams.bindRecord r args with
                     | None -> mismatch (sprintf "record '%s' applied to %d type arguments" name (List.length args))
                     | Some subst ->
-                        members p idl ("record '" + name + "'") subst r.Fields fields
-                        |> Result.map (p.Record r)
+                        members ("record '" + name + "'") subst r.Fields fields
+                        |> Printed.map (p.Record r)
             // fuaran#698 — the enveloped form. The envelope's members and the kind's go through the
             // SAME presence rule, so the two halves of a node cannot drift.
-            | TNode, VNode(id, kindTag, fields) -> node p idl id [] kindTag fields
-            | TNode, VNodeEnv(id, envelope, kindTag, fields) -> node p idl id envelope kindTag fields
+            | TNode, VNode(id, kindTag, fields) -> node id [] kindTag fields
+            | TNode, VNodeEnv(id, envelope, kindTag, fields) -> node id envelope kindTag fields
             | _, VAbsent -> mismatch "an absent value (VAbsent) in a value position"
-            | _ -> Error(p.Unmatched t v)
-
-    and private node p idl (id: string) envelope (kindTag: string) fields : Result<string, CodegenError> =
-        match CodegenLookup.tryKind idl kindTag with
-        | None -> Error(p.Mismatch(sprintf "a node of the undeclared kind '%s'" kindTag))
-        | Some k ->
-            match
-                members p idl ("kind '" + kindTag + "'") Map.empty k.Fields fields,
-                members p idl "node envelope" Map.empty idl.NodeFields envelope
-            with
-            | Error e, _
-            | _, Error e -> Error e
-            | Ok kindMembers, Ok envMembers -> Ok(p.Node id k kindMembers envMembers)
-
-    /// The members of an object under their declared presence, in declaration order, each with the
-    /// value the backend writes for it (a member it writes nothing for is left out).
-    and private members
-        (p: ValuePrinter)
-        (idl: Idl)
-        (where: string)
-        (subst: Map<string, IdlType>)
-        (declared: IdlField list)
-        (authored: (string * IdlValue) list)
-        : Result<(IdlField * string) list, CodegenError> =
-        declared
-        |> List.map (fun f ->
-            let f =
-                { f with
-                    Type = TypeParams.substitute subst f.Type }
-
-            let offered = authored |> List.tryFind (fun (n, _) -> n = f.Name) |> Option.map snd
-
-            match Decl.memberValue ValueSite.Scaffold f.Opt offered with
-            | MemberValue.Refused _
-            | MemberValue.Parameter -> Error(p.Mismatch(sprintf "%s without its required field '%s'" where f.Name))
-            | mv -> p.Member f mv (walk p idl f.Type) |> Result.map (Option.map (fun e -> f, e)))
-        |> sequenceR
-        |> Result.map (List.choose id)
+            | _ -> Now(Error(p.Unmatched t v))
 
     /// The walk, after the value is read as the encoder reads it, without recursion (Phase 750,
     /// `Nesting.literalPastLimit`): a value read through a declaration growing its own argument is
@@ -813,4 +1022,4 @@ module internal ValueTraversal =
                     "author a shallower value, or a declaration that does not grow its own argument"
                 )
             )
-        | None -> walk p idl t v
+        | None -> PrintWalk.run (fun (t, v) -> level p idl t v) (t, v)

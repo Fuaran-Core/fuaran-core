@@ -55,7 +55,27 @@ module internal FSharpDefaults =
     /// Phase 524 (511.t4) — the F# PRINTER of a [[MemberValue]] (the one presence rule,
     /// [[Decl.memberValue]]): `value` prints a carried value (a declared literal, or a scaffolded
     /// authored value), `identity` an omit-default member's identity default, `refuse` spells the
-    /// site's refusal. `None` is a constructor parameter.
+    /// site's refusal. `None` is a constructor parameter. Phase 903 — in the form the caller answers:
+    /// `value` is handed the carried value and what wraps its text, and `written` an arm's text, so the
+    /// value traversal can print the carried value itself ([[Printed]]).
+    let fsMemberAs
+        (value: IdlValue -> (string -> string) -> 'R)
+        (written: Result<string, CodegenError> -> 'R)
+        (identity: IdlValue -> Result<string, CodegenError>)
+        (refuse: IdlValue -> CodegenError)
+        (f: IdlField)
+        (mv: MemberValue)
+        : 'R option =
+        match mv with
+        | MemberValue.Carries v -> Some(value v id)
+        | MemberValue.Optional v -> Some(value v (fun e -> "Some(" + e + ")"))
+        | MemberValue.IdentityDefault d -> Some(written (identity d))
+        | MemberValue.Absent -> Some(written (Ok "None"))
+        | MemberValue.Placeholder -> Some(written (hostOnlyLit f))
+        | MemberValue.Parameter -> None
+        | MemberValue.Refused v -> Some(written (Error(refuse v)))
+
+    /// [[fsMemberAs]] with the member's value printed by `value`.
     let fsMember
         (value: IdlValue -> Result<string, CodegenError>)
         (identity: IdlValue -> Result<string, CodegenError>)
@@ -63,14 +83,7 @@ module internal FSharpDefaults =
         (f: IdlField)
         (mv: MemberValue)
         : Result<string, CodegenError> option =
-        match mv with
-        | MemberValue.Carries v -> Some(value v)
-        | MemberValue.Optional v -> Some(value v |> Result.map (fun e -> "Some(" + e + ")"))
-        | MemberValue.IdentityDefault d -> Some(identity d)
-        | MemberValue.Absent -> Some(Ok "None")
-        | MemberValue.Placeholder -> Some(hostOnlyLit f)
-        | MemberValue.Parameter -> None
-        | MemberValue.Refused v -> Some(Error(refuse v))
+        fsMemberAs (fun v wrap -> value v |> Result.map wrap) id identity refuse f mv
 
     /// A JSON value as the F# `JVal` expression that builds it (Phase 539) — legal in an expression
     /// position only, which is why [[LiteralTraversal]] admits it at the member's own type and never

@@ -82,52 +82,52 @@ module internal Scaffold =
           // literal, FS0001 at a float slot), and its string literal is the [[SourceLit.fsString]]
           // every other F# literal is.
           Leaf =
-            fun walk t v ->
-                let walkValue = walk.Value
-
+            fun t v ->
                 match t, v with
                 | TStr, VStr _
                 | TInt, VInt _
-                | TBool, VBool _ -> Some(fsDefaultLit idl t v)
+                | TBool, VBool _ -> Some(Now(fsDefaultLit idl t v))
                 | TFloat, (VFloat _ | VInt _) ->
                     Some(
-                        fsDefaultLit idl t v
-                        |> Result.mapError (fun _ -> valueMismatch "a non-finite float, which has no F# literal")
-                    )
-                // Phase 639 (D251) — the wider data universe, in the F# host's shapes.
-                | TInt64, VStr s when ScalarText.isInt64 s -> Some(Ok(s + "L"))
-                | TBytes, VStr s when ScalarText.isBytes s ->
-                    Some(
-                        Ok(
-                            "[| "
-                            + (System.Convert.FromBase64String s
-                               |> Array.map (fun b -> string b + "uy")
-                               |> String.concat "; ")
-                            + " |]"
+                        Now(
+                            fsDefaultLit idl t v
+                            |> Result.mapError (fun _ -> valueMismatch "a non-finite float, which has no F# literal")
                         )
                     )
-                | TDecimal, VStr s when ScalarText.isDecimal s -> Some(Ok(SourceLit.fsString s))
-                | TTimeOfDay, VStr s when ScalarText.isTimeOfDay s -> Some(Ok(SourceLit.fsString s))
-                | TDuration, VStr s when ScalarText.isDuration s -> Some(Ok(SourceLit.fsString s))
+                // Phase 639 (D251) — the wider data universe, in the F# host's shapes.
+                | TInt64, VStr s when ScalarText.isInt64 s -> Some(Now(Ok(s + "L")))
+                | TBytes, VStr s when ScalarText.isBytes s ->
+                    Some(
+                        Now(
+                            Ok(
+                                "[| "
+                                + (System.Convert.FromBase64String s
+                                   |> Array.map (fun b -> string b + "uy")
+                                   |> String.concat "; ")
+                                + " |]"
+                            )
+                        )
+                    )
+                | TDecimal, VStr s when ScalarText.isDecimal s -> Some(Now(Ok(SourceLit.fsString s)))
+                | TTimeOfDay, VStr s when ScalarText.isTimeOfDay s -> Some(Now(Ok(SourceLit.fsString s)))
+                | TDuration, VStr s when ScalarText.isDuration s -> Some(Now(Ok(SourceLit.fsString s)))
                 | TTuple cs, VList xs when List.length cs = List.length xs ->
-                    List.map2 walkValue cs xs
-                    |> sequenceR
-                    |> Result.map (fun items -> "(" + String.concat ", " items + ")")
-                    |> Some
+                    Some(Printed.each (List.zip cs xs) (fun items -> "(" + String.concat ", " items + ")"))
                 | TSet e, VList xs ->
-                    xs
-                    |> List.map (walkValue e)
-                    |> sequenceR
-                    |> Result.map (fun items -> "(Set.ofList [ " + String.concat "; " items + " ])")
-                    |> Some
+                    Some(
+                        Printed.each (xs |> List.map (fun x -> e, x)) (fun items ->
+                            "(Set.ofList [ " + String.concat "; " items + " ])")
+                    )
                 | TKeyedMap(k, vt), VList pairs ->
-                    pairs
-                    |> List.map (function
-                        | VList [ kv; vv ] -> walkValue (TTuple [ k; vt ]) (VList [ kv; vv ])
-                        | _ -> Error(valueMismatch "a keyed map entry that is not a [key, value] pair"))
-                    |> sequenceR
-                    |> Result.map (fun items -> "(Map.ofList [ " + String.concat "; " items + " ])")
-                    |> Some
+                    Some(
+                        After(
+                            pairs
+                            |> List.map (function
+                                | VList [ kv; vv ] -> Ok(TTuple [ k; vt ], VList [ kv; vv ])
+                                | _ -> Error(valueMismatch "a keyed map entry that is not a [key, value] pair")),
+                            fun items -> Ok("(Map.ofList [ " + String.concat "; " items + " ])")
+                        )
+                    )
                 // Phase 252 — a hosted slot that DECLARES its wire form is scaffolded through its
                 // own codec: the wire value (checked against the form first) is emitted as an
                 // escaped `JVal` literal and handed to the slot's `Decode` expression, so the host
@@ -143,16 +143,22 @@ module internal Scaffold =
 
                     match inForm, fsJValLit j with
                     | Error m, _ ->
-                        Some(Error(valueMismatch (sprintf "a hosted value outside its declared wire form (%s)" m)))
+                        Some(Now(Error(valueMismatch (sprintf "a hosted value outside its declared wire form (%s)" m))))
                     | _, None ->
-                        Some(Error(valueMismatch "a hosted value holding a non-finite float, which has no F# literal"))
+                        Some(
+                            Now(
+                                Error(
+                                    valueMismatch "a hosted value holding a non-finite float, which has no F# literal"
+                                )
+                            )
+                        )
                     | Ok(), Some lit ->
                         // Phase 384 — the decode is HOISTED: the slot's place in the value is a
                         // binder, and `fsharpValue` binds it through the slot's codec ahead of the
                         // value, so a codec that refuses answers a `DecodeError` rather than raising
                         // (it used to emit `failwith`).
                         hosted.Add((h.Decode, lit))
-                        Some(Ok(sprintf "__h%d" (hosted.Count - 1)))
+                        Some(Now(Ok(sprintf "__h%d" (hosted.Count - 1))))
                 | _ -> None
           // Phase 252 — an enum literal resolves through [[IdlEnum.CaseOf]] to the HOST case the
           // generated type declares (the wire string is not an F# identifier in general).
@@ -163,12 +169,18 @@ module internal Scaffold =
           // placeholder. A union case's positional members honour presence too: an `Optional`
           // one is `Some(…)` / `None`, as its generated declaration says.
           Member =
-            fun f mv walk ->
+            fun f mv ->
                 match
-                    fsMember walk (fsDefaultLit idl f.Type) (fun v -> CodegenError.UnsupportedDefault(f.Type, v)) f mv
+                    fsMemberAs
+                        (fun v wrap -> Printed.one f.Type v (wrap >> Some))
+                        (Result.map Some >> Now)
+                        (fsDefaultLit idl f.Type)
+                        (fun v -> CodegenError.UnsupportedDefault(f.Type, v))
+                        f
+                        mv
                 with
-                | Some r -> r |> Result.map Some
-                | None -> Ok None
+                | Some printed -> printed
+                | None -> Now(Ok None)
           Record =
             fun r members ->
                 members
