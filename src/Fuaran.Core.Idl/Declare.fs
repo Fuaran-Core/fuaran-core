@@ -235,69 +235,7 @@ module Declare =
                                   (HostedFormat.name fmt))
                       | _ -> () ]
 
-    // Phase 723 — a declared value (a default, or a value a presence-keyed case synthesises) is
-    // canonical only where no object in it holds a member whose presence condition fails over that
-    // object (D190.2): the encoder drops such a member, so the value its bytes read back to is
-    // another. A member at its absence (left out, or an `OmitDefault` member at its own default by
-    // the encoder's own test, [[Encode.atDefault]]) is dropped by nothing. Answers the first such
-    // member, what holds it and its condition, outermost first.
-    let rec private dropped (idl: Idl) (t: IdlType) (v: IdlValue) : (IdlField * string * PresenceCondition) option =
-        let within (holder: string) (fields: IdlField list) (authored: (string * IdlValue) list) =
-            let held (f: IdlField) =
-                authored
-                |> List.tryPick (fun (n, x) -> if n = f.Name && x <> VAbsent then Some x else None)
-
-            let atAbsence (f: IdlField) (x: IdlValue) =
-                match f.Opt, Encode.valueJson idl f.Type x with
-                | OmitDefault d, Ok j -> Encode.atDefault idl f.Type d x j
-                | _ -> false
-
-            fields
-            |> List.tryPick (fun f ->
-                match held f, f.Presence with
-                | Some x, Some c when
-                    f.Opt <> HostOnly
-                    && not (WireForm.holdsAuthored fields f.Name c authored)
-                    && not (atAbsence f x)
-                    ->
-                    Some(f, holder, c)
-                | _ -> None)
-            |> Option.orElseWith (fun () ->
-                fields |> List.tryPick (fun f -> held f |> Option.bind (dropped idl f.Type)))
-
-        let kindNamed (tag: string) (authored: (string * IdlValue) list) =
-            IdlLookup.tryKind idl tag
-            |> Option.bind (fun k -> within (sprintf "kind '%s'" k.Tag) k.Fields authored)
-
-        match WireForm.ofType idl t, v with
-        | WireForm.Record r, VRecord authored ->
-            r.Binding
-            |> Option.bind (fun b -> within (sprintf "record '%s'" r.Name) (WireForm.recordFields b r.Decl) authored)
-        | WireForm.Union u, VUnion(tag, authored) ->
-            match u.Binding, u.Decl.CaseByWireTag tag with
-            | Some b, Some c -> within (sprintf "union '%s' case '%s'" u.Name c.Tag) (WireForm.caseFields b c) authored
-            | _ -> None
-        | WireForm.Kind, VUnion(tag, authored)
-        | WireForm.Node, VNode(_, tag, authored) -> kindNamed tag authored
-        | WireForm.Node, VNodeEnv(_, envelope, tag, authored) ->
-            within "the node envelope" idl.NodeFields envelope
-            |> Option.orElseWith (fun () -> kindNamed tag authored)
-        | WireForm.Op, VUnion(tag, authored) ->
-            idl.Ops
-            |> List.tryFind (fun o -> o.Tag = tag)
-            |> Option.bind (fun o -> within (sprintf "op '%s'" o.Tag) o.Fields authored)
-        | (WireForm.List item | WireForm.Set item), VList xs -> xs |> List.tryPick (dropped idl item)
-        | WireForm.Map value, VMap entries -> entries |> List.tryPick (snd >> dropped idl value)
-        | WireForm.Tuple components, VList xs when List.length xs = List.length components ->
-            List.zip components xs |> List.tryPick (fun (c, x) -> dropped idl c x)
-        | WireForm.KeyedMap(k, value), VList pairs ->
-            pairs
-            |> List.tryPick (function
-                | VList [ a; b ] -> dropped idl k a |> Option.orElseWith (fun () -> dropped idl value b)
-                | _ -> None)
-        | _ -> None
-
-    // What [[dropped]] answers, in the sentence's words.
+    // What [[Encode.dropped]] answers, in the sentence's words.
     let private droppedText (f: IdlField, holder: string, c: PresenceCondition) =
         let scalar (v: IdlValue) =
             match v with
@@ -320,7 +258,7 @@ module Declare =
             holder
             meaningful
 
-    // The refusal of a declared value [[dropped]] answers a member of.
+    // The refusal of a declared value [[Encode.dropped]] answers a member of.
     let private notCanonical (at: string) (what: string) found =
         sprintf "%s: %s is not canonical: %s" at what (droppedText found)
 
@@ -712,7 +650,7 @@ module Declare =
                                   | Some f ->
                                       match Encode.renderValue idl f.Type v with
                                       | Ok _ ->
-                                          match dropped idl f.Type v with
+                                          match Encode.dropped idl f.Type v with
                                           | Some found -> fault sp (notCanonical label "the synthesised value" found)
                                           | None -> ()
                                       | Error m ->
@@ -1229,7 +1167,7 @@ module Declare =
                   | OmitDefault d, t when not (mentionsVar t) ->
                       match Encode.renderValue idl t d with
                       | Ok _ ->
-                          match dropped idl t d with
+                          match Encode.dropped idl t d with
                           | Some found ->
                               fault
                                   (path @ [ key "optionality"; key "default" ])
@@ -1243,7 +1181,7 @@ module Declare =
                   // what it holds of its own is judged here, and the rest at each instantiation
                   // ([[instantiatedDefaultErrors]], asked only where the encoder needs the binding).
                   | OmitDefault d, t when Result.isOk (Encode.renderValue idl t d) ->
-                      match dropped idl t d with
+                      match Encode.dropped idl t d with
                       | Some found ->
                           fault
                               (path @ [ key "optionality"; key "default" ])
@@ -1402,10 +1340,10 @@ module Declare =
                                           | None ->
 
                                               match Encode.renderValue idl at d with
-                                              // Phase 723 — and is canonical there ([[dropped]]): which
+                                              // Phase 723 — and is canonical there ([[Encode.dropped]]): which
                                               // member holds a condition can be the instantiation's to say.
                                               | Ok _ ->
-                                                  match dropped idl at d with
+                                                  match Encode.dropped idl at d with
                                                   | Some found ->
                                                       Instantiations.Verdict.Fails(notCanonicalWhy + droppedText found)
                                                   | None -> Instantiations.Verdict.Fits
@@ -1809,7 +1747,7 @@ module Declare =
               | Some f ->
                   match Encode.renderValue idl f.Type d.Value with
                   | Ok _ ->
-                      match dropped idl f.Type d.Value with
+                      match Encode.dropped idl f.Type d.Value with
                       | Some found -> fault [ key "defaults"; item i; key "value" ] (notCanonical at "the value" found)
                       | None -> ()
                   | Error m ->

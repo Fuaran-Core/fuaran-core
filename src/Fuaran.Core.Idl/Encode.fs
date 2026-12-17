@@ -153,159 +153,185 @@ module Encode =
                 { w with
                     Within = (value, site) :: w.Within }
 
-    let rec private encodeValue (w: Writing) (idl: Idl) (t: IdlType) (v: IdlValue) : Result<JVal, string> =
-        // Phase 513 — the type's wire form is decided once, by [[WireForm.ofType]]; this arm list only
-        // writes it.
-        match WireForm.ofType idl t, v with
-        | WireForm.Str, VStr s -> Ok(JStr s)
-        | WireForm.Int, VInt i -> Ok(JInt i)
-        | WireForm.Bool, VBool b -> Ok(JBool b)
-        | WireForm.Float, VFloat f -> Ok(JFloat f)
-        | WireForm.Float, VInt i -> Ok(JFloat(float i))
-        // `VEnum` carries the WIRE string, exactly as `VUnion` carries the wire `$type` tag — so an
-        // enum that declares a case↔wire mapping is checked against its wire strings here, and only
-        // the F# emitter maps back. A union whose tag-naming rule derives its tags (Phase 550) is
-        // the same: its value names the case by the derived tag, and only the F# emitter maps back.
-        | WireForm.Enum e, VEnum case when List.contains case e.WireCases -> Ok(JStr case)
-        | WireForm.Enum e, VEnum case -> Error(sprintf "enum '%s' has no case '%s'" e.Name case)
-        | WireForm.Undeclared(Undeclared.Enum name), VEnum _ -> Error(sprintf "unknown enum '%s'" name)
-        | WireForm.Union u, VUnion(tag, fields) ->
-            match u.Binding, u.Decl.CaseByWireTag tag with
-            | None, _ -> arity "union" u.Name u.Args u.Decl.Params
-            | Some _, None -> Error(sprintf "union '%s' has no case '%s'" u.Name tag)
-            | Some binding, Some c ->
-                let caseFields = WireForm.caseFields binding c
+    // Phase 903 (DECISIONS.md D319) — the walk runs on [[Step]]: each call below answers a description
+    // of its work and [[Step.run]] performs it, so a value of any depth is written without exhausting
+    // the stack. The arms, their order and every sentence are the recursive walk's.
+    let rec private encodeValue (w: Writing) (idl: Idl) (t: IdlType) (v: IdlValue) : Step<Result<JVal, string>> =
+        step {
+            // Phase 513 — the type's wire form is decided once, by [[WireForm.ofType]]; this arm list
+            // only writes it.
+            match WireForm.ofType idl t, v with
+            | WireForm.Str, VStr s -> return Ok(JStr s)
+            | WireForm.Int, VInt i -> return Ok(JInt i)
+            | WireForm.Bool, VBool b -> return Ok(JBool b)
+            | WireForm.Float, VFloat f -> return Ok(JFloat f)
+            | WireForm.Float, VInt i -> return Ok(JFloat(float i))
+            // `VEnum` carries the WIRE string, exactly as `VUnion` carries the wire `$type` tag — so an
+            // enum that declares a case↔wire mapping is checked against its wire strings here, and only
+            // the F# emitter maps back. A union whose tag-naming rule derives its tags (Phase 550) is
+            // the same: its value names the case by the derived tag, and only the F# emitter maps back.
+            | WireForm.Enum e, VEnum case when List.contains case e.WireCases -> return Ok(JStr case)
+            | WireForm.Enum e, VEnum case -> return Error(sprintf "enum '%s' has no case '%s'" e.Name case)
+            | WireForm.Undeclared(Undeclared.Enum name), VEnum _ -> return Error(sprintf "unknown enum '%s'" name)
+            | WireForm.Union u, VUnion(tag, fields) ->
+                match u.Binding, u.Decl.CaseByWireTag tag with
+                | None, _ -> return arity "union" u.Name u.Args u.Decl.Params
+                | Some _, None -> return Error(sprintf "union '%s' has no case '%s'" u.Name tag)
+                | Some binding, Some c ->
+                    let caseFields = WireForm.caseFields binding c
 
-                match u.Transparent with
-                | Some ttag when ttag = c.Tag ->
-                    // Transparent case (the declared one): emit the single field's value bare.
-                    match caseFields with
-                    | [ single ] ->
-                        match provided single.Name fields with
-                        | Some v -> encodeValue w idl single.Type v
-                        | (None | Some VAbsent) ->
-                            Error(sprintf "transparent union '%s' case '%s' missing field '%s'" u.Name tag single.Name)
-                    | _ -> Error(sprintf "transparent union case '%s' must have exactly one field" tag)
-                | _ ->
-                    match u.Decl.KeyedCase c.Tag with
-                    | Some keyed -> encodeKeyed w idl u.Decl keyed caseFields fields
-                    | None ->
-                        encodeFields w idl (OfCase(u.Name, c.Tag)) caseFields fields
-                        |> Result.map (typedWith idl.Wire.Discriminator tag)
-        | WireForm.Undeclared(Undeclared.Union(name, _)), VUnion _ -> Error(sprintf "unknown union '%s'" name)
-        | WireForm.Unbound v, _ -> Error(unsubstituted v)
-        | WireForm.Sentinel(value, wire), v when v = value -> Ok(JStr wire)
-        // fuaran#676 — verbatim passthrough. Emitting the `JVal` unchanged is what keeps the bytes
-        // canonical: `Canonical.write Rendering.CrossHost` already sorts keys Ordinal, escapes per rule 6 and lays floats
-        // out per rule 5, so a passthrough inherits all three instead of re-implementing them. A
-        // hosted slot's content is the host codec's business, carried the same way (see
-        // [[HostedCodec]]); a declared wire form (Phase 252) is checked on DECODE, the direction a
-        // document arrives from.
-        | (WireForm.Verbatim | WireForm.Hosted _), VJson j -> verbatim j
-        // Phase 732 — a record's fields are read at the reference's instantiation, as a case's are.
-        | WireForm.Record r, VRecord fields ->
-            match r.Binding with
-            | None -> arity "record" r.Name r.Args r.Decl.Params
-            | Some binding ->
-                encodeFields w idl (OfRecord r.Name) (WireForm.recordFields binding r.Decl) fields
-                |> Result.map JObj
-        | WireForm.Undeclared(Undeclared.Record(name, _)), VRecord _ -> Error(sprintf "unknown record '%s'" name)
-        | WireForm.Map vt, VMap entries ->
-            let rec go acc =
-                function
-                | [] -> Ok(JObj(List.rev acc))
-                | (k, v) :: rest ->
-                    match encodeValue w idl vt v with
-                    | Ok j -> go ((k, j) :: acc) rest
-                    | Error m -> Error m
+                    match u.Transparent with
+                    | Some ttag when ttag = c.Tag ->
+                        // Transparent case (the declared one): emit the single field's value bare.
+                        match caseFields with
+                        | [ single ] ->
+                            match provided single.Name fields with
+                            | Some v -> return! encodeValue w idl single.Type v
+                            | (None | Some VAbsent) ->
+                                return
+                                    Error(
+                                        sprintf
+                                            "transparent union '%s' case '%s' missing field '%s'"
+                                            u.Name
+                                            tag
+                                            single.Name
+                                    )
+                        | _ -> return Error(sprintf "transparent union case '%s' must have exactly one field" tag)
+                    | _ ->
+                        match u.Decl.KeyedCase c.Tag with
+                        | Some keyed -> return! encodeKeyed w idl u.Decl keyed caseFields fields
+                        | None ->
+                            let! r = encodeFields w idl (OfCase(u.Name, c.Tag)) caseFields fields
+                            return r |> Result.map (typedWith idl.Wire.Discriminator tag)
+            | WireForm.Undeclared(Undeclared.Union(name, _)), VUnion _ ->
+                return Error(sprintf "unknown union '%s'" name)
+            | WireForm.Unbound v, _ -> return Error(unsubstituted v)
+            | WireForm.Sentinel(value, wire), v when v = value -> return Ok(JStr wire)
+            // fuaran#676 — verbatim passthrough. Emitting the `JVal` unchanged is what keeps the bytes
+            // canonical: `Canonical.write Rendering.CrossHost` already sorts keys Ordinal, escapes per
+            // rule 6 and lays floats out per rule 5, so a passthrough inherits all three instead of
+            // re-implementing them. A hosted slot's content is the host codec's business, carried the
+            // same way (see [[HostedCodec]]); a declared wire form (Phase 252) is checked on DECODE, the
+            // direction a document arrives from.
+            | (WireForm.Verbatim | WireForm.Hosted _), VJson j -> return verbatim j
+            // Phase 732 — a record's fields are read at the reference's instantiation, as a case's are.
+            | WireForm.Record r, VRecord fields ->
+                match r.Binding with
+                | None -> return arity "record" r.Name r.Args r.Decl.Params
+                | Some binding ->
+                    let! fs = encodeFields w idl (OfRecord r.Name) (WireForm.recordFields binding r.Decl) fields
+                    return fs |> Result.map JObj
+            | WireForm.Undeclared(Undeclared.Record(name, _)), VRecord _ ->
+                return Error(sprintf "unknown record '%s'" name)
+            | WireForm.Map vt, VMap entries ->
+                let rec go acc rest =
+                    step {
+                        match rest with
+                        | [] -> return Ok(JObj(List.rev acc))
+                        | (k, v) :: rest ->
+                            match! encodeValue w idl vt v with
+                            | Ok j -> return! go ((k, j) :: acc) rest
+                            | Error m -> return Error m
+                    }
 
-            // Phase 111 — a map has no DECLARED order, so its entries are
-            // Ordinal-sorted at encode: a no-op under `Sorted` rendering, and
-            // what keeps `Declared`-order canonical form deterministic. A key
-            // the entries carry twice is refused by [[render]] (Phase 495).
-            go
-                []
-                (entries
-                 |> List.sortWith (fun (a, _) (b, _) -> System.String.CompareOrdinal(a, b)))
-        | WireForm.Node, VNode(id, kindTag, fields) -> nodeIn w idl id kindTag fields
-        // fuaran#698 — the enveloped form, at ANY depth: a nested child carries its
-        // envelope through exactly this arm, so the sweep is not root-only.
-        | WireForm.Node, VNodeEnv(id, envelope, kindTag, fields) -> encodeNodeEnv w idl id envelope kindTag fields
-        // A bare kind and an op are both `$type`-tagged objects with named fields —
-        // structurally what a union case is — so `VUnion` carries them, and the wire
-        // difference is only which vocabulary the tag resolves against.
-        | WireForm.Kind, VUnion(tag, fields) ->
-            match IdlLookup.tryKind idl tag with
-            | None -> Error(sprintf "unknown kind '%s'" tag)
-            | Some k ->
-                encodeFields w idl (OfKind tag) k.Fields fields
-                |> Result.map (typedWith idl.Wire.Discriminator tag)
-        | WireForm.Op, VUnion(tag, fields) ->
-            match idl.Ops |> List.tryFind (fun o -> o.Tag = tag) with
-            | None -> Error(sprintf "unknown op '%s'" tag)
-            | Some o ->
-                encodeFields w idl (OfOp tag) o.Fields fields
-                |> Result.map (typedWith idl.Wire.Discriminator tag)
-        | WireForm.List inner, VList xs ->
-            let rec go acc =
-                function
-                | [] -> Ok(JArr(List.rev acc))
-                | x :: rest ->
-                    match encodeValue w idl inner x with
-                    | Ok j -> go (j :: acc) rest
-                    | Error m -> Error m
+                // Phase 111 — a map has no DECLARED order, so its entries are
+                // Ordinal-sorted at encode: a no-op under `Sorted` rendering, and
+                // what keeps `Declared`-order canonical form deterministic. A key
+                // the entries carry twice is refused by [[render]] (Phase 495).
+                return!
+                    go
+                        []
+                        (entries
+                         |> List.sortWith (fun (a, _) (b, _) -> System.String.CompareOrdinal(a, b)))
+            | WireForm.Node, VNode(id, kindTag, fields) -> return! nodeIn w idl id kindTag fields
+            // fuaran#698 — the enveloped form, at ANY depth: a nested child carries its
+            // envelope through exactly this arm, so the sweep is not root-only.
+            | WireForm.Node, VNodeEnv(id, envelope, kindTag, fields) ->
+                return! encodeNodeEnv w idl id envelope kindTag fields
+            // A bare kind and an op are both `$type`-tagged objects with named fields —
+            // structurally what a union case is — so `VUnion` carries them, and the wire
+            // difference is only which vocabulary the tag resolves against.
+            | WireForm.Kind, VUnion(tag, fields) ->
+                match IdlLookup.tryKind idl tag with
+                | None -> return Error(sprintf "unknown kind '%s'" tag)
+                | Some k ->
+                    let! fs = encodeFields w idl (OfKind tag) k.Fields fields
+                    return fs |> Result.map (typedWith idl.Wire.Discriminator tag)
+            | WireForm.Op, VUnion(tag, fields) ->
+                match idl.Ops |> List.tryFind (fun o -> o.Tag = tag) with
+                | None -> return Error(sprintf "unknown op '%s'" tag)
+                | Some o ->
+                    let! fs = encodeFields w idl (OfOp tag) o.Fields fields
+                    return fs |> Result.map (typedWith idl.Wire.Discriminator tag)
+            | WireForm.List inner, VList xs ->
+                let! js = encodeAll w idl (xs |> List.map (fun x -> inner, x))
+                return js |> Result.map JArr
+            // Phase 639 (D251) — the wider data universe. A string-borne scalar is authored as its one
+            // canonical spelling, so the encoder checks it and never normalises: a value has one text.
+            | WireForm.Text scalar, VStr s when ScalarText.admits scalar s -> return Ok(JStr s)
+            | WireForm.Text scalar, VStr s ->
+                return Error(sprintf "'%s' is not the canonical spelling of a %s" s (ScalarText.name scalar))
+            | WireForm.Tuple components, VList xs when List.length xs = List.length components ->
+                let! js = encodeAll w idl (List.zip components xs)
+                return js |> Result.map JArr
+            | WireForm.Tuple components, VList xs ->
+                return
+                    Error(sprintf "a tuple of %d components given %d items" (List.length components) (List.length xs))
+            // A set and a keyed map are authored in any order; the encoder writes them in canonical order
+            // and refuses a repeated element or key, so two equal values give one byte string.
+            | WireForm.Set element, VList xs ->
+                let! js = encodeAll w idl (xs |> List.map (fun x -> element, x))
 
-            go [] xs
-        // Phase 639 (D251) — the wider data universe. A string-borne scalar is authored as its one
-        // canonical spelling, so the encoder checks it and never normalises: a value has one text.
-        | WireForm.Text scalar, VStr s when ScalarText.admits scalar s -> Ok(JStr s)
-        | WireForm.Text scalar, VStr s ->
-            Error(sprintf "'%s' is not the canonical spelling of a %s" s (ScalarText.name scalar))
-        | WireForm.Tuple components, VList xs when List.length xs = List.length components ->
-            encodeAll w idl (List.zip components xs) |> Result.map JArr
-        | WireForm.Tuple components, VList xs ->
-            Error(sprintf "a tuple of %d components given %d items" (List.length components) (List.length xs))
-        // A set and a keyed map are authored in any order; the encoder writes them in canonical order
-        // and refuses a repeated element or key, so two equal values give one byte string.
-        | WireForm.Set element, VList xs ->
-            encodeAll w idl (xs |> List.map (fun x -> element, x))
-            |> Result.bind (fun js -> inCanonicalOrder "set element" (js |> List.map (fun j -> j, j)))
-            |> Result.map JArr
-        | WireForm.KeyedMap(key, value), VList pairs ->
-            let rec go acc =
-                function
-                | [] -> Ok(List.rev acc)
-                | VList [ k; v ] :: rest ->
-                    match encodeValue w idl key k, encodeValue w idl value v with
-                    | Ok kj, Ok vj -> go ((kj, JArr [ kj; vj ]) :: acc) rest
-                    | Error m, _
-                    | _, Error m -> Error m
-                | _ -> Error "a keyed map entry is a two-item list, its key then its value"
+                return
+                    js
+                    |> Result.bind (fun js -> inCanonicalOrder "set element" (js |> List.map (fun j -> j, j)))
+                    |> Result.map JArr
+            | WireForm.KeyedMap(key, value), VList pairs ->
+                let rec go acc rest =
+                    step {
+                        match rest with
+                        | [] -> return Ok(List.rev acc)
+                        | VList [ k; v ] :: rest ->
+                            // Both are encoded, the key's refusal first, as the recursive walk did.
+                            let! kr = encodeValue w idl key k
+                            let! vr = encodeValue w idl value v
 
-            go [] pairs |> Result.bind (inCanonicalOrder "keyed map key") |> Result.map JArr
-        | _, VAbsent -> Error "absent value reached the encoder (should be omitted at the field level)"
-        // Phase 732 — the type is printed in full up to [[Instantiations.spelledLimit]] nodes and
-        // abbreviated past them: a type an instantiation's argument grew can hold far more nodes
-        // than its text could, and the refusal still names it.
-        | _ when Instantiations.holdsAtMost Instantiations.spelledLimit t ->
-            Error(sprintf "authored value does not match IDL type %A" t)
-        | _ -> Error(sprintf "authored value does not match IDL type %s" (Instantiations.spellAbbreviated t))
+                            match kr, vr with
+                            | Ok kj, Ok vj -> return! go ((kj, JArr [ kj; vj ]) :: acc) rest
+                            | Error m, _
+                            | _, Error m -> return Error m
+                        | _ -> return Error "a keyed map entry is a two-item list, its key then its value"
+                    }
 
-    /// Each value at its type, in order (Phase 639).
-    and private encodeAll (w: Writing) (idl: Idl) (typed: (IdlType * IdlValue) list) : Result<JVal list, string> =
-        let rec go acc =
-            function
-            | [] -> Ok(List.rev acc)
-            | (t, v) :: rest ->
-                match encodeValue w idl t v with
-                | Ok j -> go (j :: acc) rest
-                | Error m -> Error m
+                let! entries = go [] pairs
+                return entries |> Result.bind (inCanonicalOrder "keyed map key") |> Result.map JArr
+            | _, VAbsent -> return Error "absent value reached the encoder (should be omitted at the field level)"
+            // Phase 732 — the type is printed in full up to [[Instantiations.spelledLimit]] nodes and
+            // abbreviated past them: a type an instantiation's argument grew can hold far more nodes
+            // than its text could, and the refusal still names it.
+            | _ when Instantiations.holdsAtMost Instantiations.spelledLimit t ->
+                return Error(sprintf "authored value does not match IDL type %A" t)
+            | _ -> return Error(sprintf "authored value does not match IDL type %s" (Instantiations.spellAbbreviated t))
+        }
+
+    /// Each value at its type, in order, up to the first refusal (Phase 639).
+    and private encodeAll (w: Writing) (idl: Idl) (typed: (IdlType * IdlValue) list) : Step<Result<JVal list, string>> =
+        let rec go acc rest =
+            step {
+                match rest with
+                | [] -> return Ok(List.rev acc)
+                | (t, v) :: rest ->
+                    match! encodeValue w idl t v with
+                    | Ok j -> return! go (j :: acc) rest
+                    | Error m -> return Error m
+            }
 
         go [] typed
 
     /// Phase 474 — a presence-keyed case's members as an object: its own members and the members it
     /// synthesises, in the union's roster order ([[WireForm.keyedRoster]]). The object is never on
-    /// the wire as such — [[encodeFields]] lays its members onto the object holding the union.
+    /// the wire as such — [[encodeFields]] lays its members onto the object holding the union. Every
+    /// synthesised member is written, and the first refusal among them answers.
     and private encodeKeyed
         (w: Writing)
         (idl: Idl)
@@ -313,37 +339,43 @@ module Encode =
         (keyed: KeyedCase)
         (caseFields: IdlField list)
         (authored: (string * IdlValue) list)
-        : Result<JVal, string> =
-        encodeFields w idl (OfCase(u.Name, keyed.Case)) caseFields authored
-        |> Result.bind (fun own ->
-            let synthesised =
-                keyed.Synthesised
-                |> List.map (fun (name, v) ->
-                    match
-                        u.Cases
-                        |> List.tryPick (fun c -> c.Fields |> List.tryFind (fun f -> f.Name = name))
-                    with
-                    | Some f ->
-                        enter w v (Synthesised(u.Name, keyed.Case, name))
-                        |> Result.bind (fun inner -> encodeValue inner idl f.Type v)
-                        |> Result.map (fun j -> name, j)
-                    | None -> Error(sprintf "union '%s' synthesises '%s', which no case declares" u.Name name))
+        : Step<Result<JVal, string>> =
+        step {
+            match! encodeFields w idl (OfCase(u.Name, keyed.Case)) caseFields authored with
+            | Error m -> return Error m
+            | Ok own ->
+                let! synthesised =
+                    keyed.Synthesised
+                    |> List.map (fun (name, v) ->
+                        match
+                            u.Cases
+                            |> List.tryPick (fun c -> c.Fields |> List.tryFind (fun f -> f.Name = name))
+                        with
+                        | Some f ->
+                            match enter w v (Synthesised(u.Name, keyed.Case, name)) with
+                            | Error m -> Step.ret (Error m)
+                            | Ok inner -> encodeValue inner idl f.Type v |> Step.map (Result.map (fun j -> name, j))
+                        | None ->
+                            Step.ret (Error(sprintf "union '%s' synthesises '%s', which no case declares" u.Name name)))
+                    |> Step.all
 
-            match
-                synthesised
-                |> List.tryPick (fun r ->
-                    match r with
-                    | Error m -> Some m
-                    | Ok _ -> None)
-            with
-            | Some m -> Error m
-            | None ->
-                let all = own @ (synthesised |> List.choose Result.toOption)
+                match
+                    synthesised
+                    |> List.tryPick (fun r ->
+                        match r with
+                        | Error m -> Some m
+                        | Ok _ -> None)
+                with
+                | Some m -> return Error m
+                | None ->
+                    let all = own @ (synthesised |> List.choose Result.toOption)
 
-                WireForm.keyedRoster u
-                |> List.choose (fun n -> all |> List.tryFind (fun (k, _) -> k = n))
-                |> JObj
-                |> Ok)
+                    return
+                        WireForm.keyedRoster u
+                        |> List.choose (fun n -> all |> List.tryFind (fun (k, _) -> k = n))
+                        |> JObj
+                        |> Ok
+        }
 
     and private encodeFields
         (w: Writing)
@@ -351,59 +383,63 @@ module Encode =
         (owner: Owner)
         (fields: IdlField list)
         (authored: (string * IdlValue) list)
-        : Result<(string * JVal) list, string> =
+        : Step<Result<(string * JVal) list, string>> =
         let known = fields |> List.map _.Name |> Set.ofList
 
         let extra =
             authored |> List.filter (fun (n, v) -> v <> VAbsent && not (known.Contains n))
 
         if not (List.isEmpty extra) then
-            Error(sprintf "authored fields not in IDL: %s" (extra |> List.map fst |> String.concat ", "))
+            Step.ret (Error(sprintf "authored fields not in IDL: %s" (extra |> List.map fst |> String.concat ", ")))
         else
-            let rec go acc =
-                function
-                | [] -> Ok(List.rev acc)
-                | (f: IdlField) :: rest ->
-                    match provided f.Name authored, f.Opt with
-                    | _, HostOnly -> go acc rest
-                    // Phase 474 — an inline record or a presence-keyed union: its members are this
-                    // object's, laid out where the field is declared.
-                    | Some v, _ when WireForm.isInline idl f.Type && v <> VAbsent ->
-                        match encodeValue w idl f.Type v with
-                        | Ok(JObj members) -> go (List.rev members @ acc) rest
-                        | Ok _ -> Error(sprintf "inline field '%s' did not encode to members" f.Name)
-                        | Error m -> Error m
-                    // Phase 539 — a member whose presence condition fails carries no meaning, so the
-                    // canonical form omits it whatever it holds ([[WireForm.holdsAuthored]]).
-                    | _, _ when
-                        f.Presence
-                        |> Option.exists (fun c -> not (WireForm.holdsAuthored fields f.Name c authored))
-                        ->
-                        go acc rest
-                    | (None | Some VAbsent), (Optional | OmitDefault _) -> go acc rest
-                    | (None | Some VAbsent), Required -> Error(sprintf "required field '%s' is absent" f.Name)
-                    // omit-at-default: a present value equal to the field's identity default
-                    // emits nothing ([[atDefault]]); comparing the terms gave one value two
-                    // encodings, present under one spelling and omitted under the other.
-                    | Some v, OmitDefault d ->
-                        match encodeValue w idl f.Type v with
-                        | Error m -> Error m
-                        | Ok j ->
-                            match testedAt w idl (Default(owner, f.Name)) f.Type d v j with
-                            | Error m -> Error m
-                            | Ok true -> go acc rest
-                            | Ok false -> go ((f.Name, j) :: acc) rest
-                    | Some v, _ ->
-                        match encodeValue w idl f.Type v with
-                        | Ok j -> go ((f.Name, j) :: acc) rest
-                        | Error m -> Error m
+            let rec go acc rest =
+                step {
+                    match rest with
+                    | [] -> return Ok(List.rev acc)
+                    | (f: IdlField) :: rest ->
+                        match provided f.Name authored, f.Opt with
+                        | _, HostOnly -> return! go acc rest
+                        // Phase 474 — an inline record or a presence-keyed union: its members are this
+                        // object's, laid out where the field is declared.
+                        | Some v, _ when WireForm.isInline idl f.Type && v <> VAbsent ->
+                            match! encodeValue w idl f.Type v with
+                            | Ok(JObj members) -> return! go (List.rev members @ acc) rest
+                            | Ok _ -> return Error(sprintf "inline field '%s' did not encode to members" f.Name)
+                            | Error m -> return Error m
+                        // Phase 539 — a member whose presence condition fails carries no meaning, so the
+                        // canonical form omits it whatever it holds ([[WireForm.holdsAuthored]]).
+                        | _, _ when
+                            f.Presence
+                            |> Option.exists (fun c -> not (WireForm.holdsAuthored fields f.Name c authored))
+                            ->
+                            return! go acc rest
+                        | (None | Some VAbsent), (Optional | OmitDefault _) -> return! go acc rest
+                        | (None | Some VAbsent), Required ->
+                            return Error(sprintf "required field '%s' is absent" f.Name)
+                        // omit-at-default: a present value equal to the field's identity default
+                        // emits nothing ([[atDefault]]); comparing the terms gave one value two
+                        // encodings, present under one spelling and omitted under the other.
+                        | Some v, OmitDefault d ->
+                            match! encodeValue w idl f.Type v with
+                            | Error m -> return Error m
+                            | Ok j ->
+                                match! testedAt w idl (Default(owner, f.Name)) f.Type d v j with
+                                | Error m -> return Error m
+                                | Ok true -> return! go acc rest
+                                | Ok false -> return! go ((f.Name, j) :: acc) rest
+                        | Some v, _ ->
+                            match! encodeValue w idl f.Type v with
+                            | Ok j -> return! go ((f.Name, j) :: acc) rest
+                            | Error m -> return Error m
+                }
 
             go [] fields
 
     /// The omit-at-default test: whether `v`, encoded as `j`, is the default `d`, declared for `site`, of
     /// a slot of type `t`. Equal IN THE SLOT'S VALUE SPACE (Phase 292), not as authored terms: `VInt 2`
     /// and `VFloat 2.0` at a float slot are one value with one encoding. A default that does not encode is
-    /// not one `v` is at, except where its encoding needs itself (Phase 896): that is refused.
+    /// not one `v` is at, except where its encoding needs itself (Phase 896): that is refused. The
+    /// default is encoded inside the declared value's scope ([[enter]]), which ends with that encoding.
     and private testedAt
         (w: Writing)
         (idl: Idl)
@@ -412,14 +448,21 @@ module Encode =
         (d: IdlValue)
         (v: IdlValue)
         (j: JVal)
-        : Result<bool, string> =
-        if v = d then
-            Ok true
-        else
-            match enter w d site |> Result.bind (fun inner -> encodeValue inner idl t d) with
-            | Ok jd -> Ok(sameCanonical idl j jd)
-            | Error m when w.Cycle.Value.IsSome -> Error m
-            | Error _ -> Ok false
+        : Step<Result<bool, string>> =
+        step {
+            if ValueEquality.same v d then
+                return Ok true
+            else
+                let! encoded =
+                    match enter w d site with
+                    | Error m -> Step.ret (Error m)
+                    | Ok inner -> encodeValue inner idl t d
+
+                match encoded with
+                | Ok jd -> return Ok(sameCanonical idl j jd)
+                | Error m when w.Cycle.Value.IsSome -> return Error m
+                | Error _ -> return Ok false
+        }
 
     /// [[encodeNode]] inside an encoding.
     and private nodeIn
@@ -428,20 +471,26 @@ module Encode =
         (id: string)
         (kindTag: string)
         (fields: (string * IdlValue) list)
-        : Result<JVal, string> =
-        match IdlLookup.tryKind idl kindTag with
-        | None -> Error(sprintf "unknown kind '%s'" kindTag)
-        | Some k ->
-            encodeFields w idl (OfKind kindTag) k.Fields fields
-            |> Result.map (fun fs ->
-                // Phase 109 — the declared node envelope shape. Nested is the
-                // default and byte-identical to the pre-declarable emission; flat
-                // puts the tag, the id and the kind fields in ONE object (key
-                // order is irrelevant — `Canonical.write Rendering.CrossHost` sorts Ordinal).
-                match idl.Wire.NodeEnvelope with
-                | NodeEnvelopeShape.NestedKind ->
-                    JObj [ "id", JStr id; "kind", typedWith idl.Wire.Discriminator kindTag fs ]
-                | NodeEnvelopeShape.FlatKind -> JObj((idl.Wire.Discriminator, JStr kindTag) :: ("id", JStr id) :: fs))
+        : Step<Result<JVal, string>> =
+        step {
+            match IdlLookup.tryKind idl kindTag with
+            | None -> return Error(sprintf "unknown kind '%s'" kindTag)
+            | Some k ->
+                let! fs = encodeFields w idl (OfKind kindTag) k.Fields fields
+
+                return
+                    fs
+                    |> Result.map (fun fs ->
+                        // Phase 109 — the declared node envelope shape. Nested is the
+                        // default and byte-identical to the pre-declarable emission; flat
+                        // puts the tag, the id and the kind fields in ONE object (key
+                        // order is irrelevant — `Canonical.write Rendering.CrossHost` sorts Ordinal).
+                        match idl.Wire.NodeEnvelope with
+                        | NodeEnvelopeShape.NestedKind ->
+                            JObj [ "id", JStr id; "kind", typedWith idl.Wire.Discriminator kindTag fs ]
+                        | NodeEnvelopeShape.FlatKind ->
+                            JObj((idl.Wire.Discriminator, JStr kindTag) :: ("id", JStr id) :: fs))
+        }
 
     /// The enveloped partner of [[encodeNode]] (fuaran#698) — `id` + `kind` + the
     /// declared node envelope. The envelope rides the SAME [[encodeFields]] the kind
@@ -456,52 +505,151 @@ module Encode =
         (envelope: (string * IdlValue) list)
         (kindTag: string)
         (fields: (string * IdlValue) list)
-        : Result<JVal, string> =
-        match IdlLookup.tryKind idl kindTag with
-        | None -> Error(sprintf "unknown kind '%s'" kindTag)
-        | Some k ->
-            match encodeFields w idl (OfKind kindTag) k.Fields fields with
-            | Error m -> Error m
-            | Ok kindFs ->
-                match encodeFields w idl OfEnvelope idl.NodeFields envelope with
-                | Error m -> Error(sprintf "node envelope: %s" m)
-                | Ok envFs ->
-                    match idl.Wire.NodeEnvelope with
-                    | NodeEnvelopeShape.NestedKind ->
-                        Ok(
-                            JObj(
-                                ("id", JStr id)
-                                :: ("kind", typedWith idl.Wire.Discriminator kindTag kindFs)
-                                :: envFs
-                            )
-                        )
-                    // Flat: envelope and kind fields share the node object — the
-                    // collision [[Declare.wireShapeErrors]] refuses at declaration.
-                    // Discriminator first, then id, kind fields, envelope: the
-                    // Phase 111 declared order (irrelevant under Sorted rendering).
-                    | NodeEnvelopeShape.FlatKind ->
-                        Ok(JObj((idl.Wire.Discriminator, JStr kindTag) :: ("id", JStr id) :: (kindFs @ envFs)))
+        : Step<Result<JVal, string>> =
+        step {
+            match IdlLookup.tryKind idl kindTag with
+            | None -> return Error(sprintf "unknown kind '%s'" kindTag)
+            | Some k ->
+                match! encodeFields w idl (OfKind kindTag) k.Fields fields with
+                | Error m -> return Error m
+                | Ok kindFs ->
+                    match! encodeFields w idl OfEnvelope idl.NodeFields envelope with
+                    | Error m -> return Error(sprintf "node envelope: %s" m)
+                    | Ok envFs ->
+                        match idl.Wire.NodeEnvelope with
+                        | NodeEnvelopeShape.NestedKind ->
+                            return
+                                Ok(
+                                    JObj(
+                                        ("id", JStr id)
+                                        :: ("kind", typedWith idl.Wire.Discriminator kindTag kindFs)
+                                        :: envFs
+                                    )
+                                )
+                        // Flat: envelope and kind fields share the node object — the
+                        // collision [[Declare.wireShapeErrors]] refuses at declaration.
+                        // Discriminator first, then id, kind fields, envelope: the
+                        // Phase 111 declared order (irrelevant under Sorted rendering).
+                        | NodeEnvelopeShape.FlatKind ->
+                            return
+                                Ok(JObj((idl.Wire.Discriminator, JStr kindTag) :: ("id", JStr id) :: (kindFs @ envFs)))
+        }
 
     /// A value of `t` as its canonical `JVal` — what the sampler draws a hosted slot's
     /// declared wire form through (Phase 252), so the drawn JSON is exactly what the
     /// interpreter would write for that type.
     let internal valueJson (idl: Idl) (t: IdlType) (v: IdlValue) : Result<JVal, string> =
-        encodeValue (writing ()) idl t v
+        Step.run (encodeValue (writing ()) idl t v)
 
     /// A node with no envelope as its `JVal`, laid out by the declared [[NodeEnvelopeShape]] —
     /// the tree, not the bytes: [[encode]] adds the declared key order and the refusal of an
     /// ill-formed string. An unknown kind tag, a field the kind does not declare, or an absent
     /// `Required` field is an `Error` naming it.
     let encodeNode (idl: Idl) (id: string) (kindTag: string) (fields: (string * IdlValue) list) : Result<JVal, string> =
-        nodeIn (writing ()) idl id kindTag fields
+        Step.run (nodeIn (writing ()) idl id kindTag fields)
 
     /// The omit-at-default test ([[testedAt]]) as the declaration check asks it (Phase 723), of a value
     /// it has encoded: a default that cannot be encoded is not one `v` is at.
     let internal atDefault (idl: Idl) (t: IdlType) (d: IdlValue) (v: IdlValue) (j: JVal) : bool =
-        v = d
+        ValueEquality.same v d
         || (match valueJson idl t d with
             | Ok jd -> sameCanonical idl j jd
             | Error _ -> false)
+
+    /// Phase 723 — a declared value (a default, or a value a presence-keyed case synthesises) is
+    /// canonical only where no object in it holds a member whose presence condition fails over that
+    /// object (D190.2): this encoder drops such a member, so the value its bytes read back to is
+    /// another. A member at its absence (left out, or an `OmitDefault` member at its own default by
+    /// [[atDefault]]) is dropped by nothing. Answers the first such member, what holds it and its
+    /// condition, outermost first: an object's own members, then each value it holds, in order. Phase
+    /// 903 (D319) — read with a work list of its own, so a value of any depth is read without exhausting
+    /// the stack.
+    let internal dropped (idl: Idl) (t: IdlType) (v: IdlValue) : (IdlField * string * PresenceCondition) option =
+        // Pending work, the next on top: a value at its type, or an object's members under its holder.
+        let work =
+            System.Collections.Generic.Stack<
+                Choice<IdlType * IdlValue, string * IdlField list * (string * IdlValue) list>
+             >()
+
+        let mutable found = None
+
+        let held (authored: (string * IdlValue) list) (f: IdlField) =
+            authored
+            |> List.tryPick (fun (n, x) -> if n = f.Name && x <> VAbsent then Some x else None)
+
+        let atAbsence (f: IdlField) (x: IdlValue) =
+            match f.Opt, valueJson idl f.Type x with
+            | OmitDefault d, Ok j -> atDefault idl f.Type d x j
+            | _ -> false
+
+        let within (holder: string) (fields: IdlField list) (authored: (string * IdlValue) list) =
+            work.Push(Choice2Of2(holder, fields, authored))
+
+        let values (items: (IdlType * IdlValue) list) =
+            for item in List.rev items do
+                work.Push(Choice1Of2 item)
+
+        let kindNamed (tag: string) (authored: (string * IdlValue) list) =
+            IdlLookup.tryKind idl tag
+            |> Option.iter (fun k -> within (sprintf "kind '%s'" k.Tag) k.Fields authored)
+
+        work.Push(Choice1Of2(t, v))
+
+        while found.IsNone && work.Count > 0 do
+            match work.Pop() with
+            | Choice2Of2(holder, fields, authored) ->
+                found <-
+                    fields
+                    |> List.tryPick (fun f ->
+                        match held authored f, f.Presence with
+                        | Some x, Some c when
+                            f.Opt <> HostOnly
+                            && not (WireForm.holdsAuthored fields f.Name c authored)
+                            && not (atAbsence f x)
+                            ->
+                            Some(f, holder, c)
+                        | _ -> None)
+
+                if found.IsNone then
+                    values (
+                        fields
+                        |> List.choose (fun f -> held authored f |> Option.map (fun x -> f.Type, x))
+                    )
+            | Choice1Of2(t, v) ->
+                match WireForm.ofType idl t, v with
+                | WireForm.Record r, VRecord authored ->
+                    r.Binding
+                    |> Option.iter (fun b ->
+                        within (sprintf "record '%s'" r.Name) (WireForm.recordFields b r.Decl) authored)
+                | WireForm.Union u, VUnion(tag, authored) ->
+                    match u.Binding, u.Decl.CaseByWireTag tag with
+                    | Some b, Some c ->
+                        within (sprintf "union '%s' case '%s'" u.Name c.Tag) (WireForm.caseFields b c) authored
+                    | _ -> ()
+                | WireForm.Kind, VUnion(tag, authored)
+                | WireForm.Node, VNode(_, tag, authored) -> kindNamed tag authored
+                | WireForm.Node, VNodeEnv(_, envelope, tag, authored) ->
+                    // The envelope is read first, all of it.
+                    kindNamed tag authored
+                    within "the node envelope" idl.NodeFields envelope
+                | WireForm.Op, VUnion(tag, authored) ->
+                    idl.Ops
+                    |> List.tryFind (fun o -> o.Tag = tag)
+                    |> Option.iter (fun o -> within (sprintf "op '%s'" o.Tag) o.Fields authored)
+                | (WireForm.List item | WireForm.Set item), VList xs -> values (xs |> List.map (fun x -> item, x))
+                | WireForm.Map value, VMap entries -> values (entries |> List.map (fun (_, x) -> value, x))
+                | WireForm.Tuple components, VList xs when List.length xs = List.length components ->
+                    values (List.zip components xs)
+                | WireForm.KeyedMap(k, value), VList pairs ->
+                    values (
+                        pairs
+                        |> List.collect (function
+                            | VList [ a; b ] -> [ k, a; value, b ]
+                            | _ -> [])
+                    )
+                | _ -> ()
+
+        found
 
     /// The declared canonical renderer (Phase 111) — [[rendering]], GUARDED (Phase 292; THE guard
     /// since Phase 520, `Json.firstRenderFault`, in its one sentence): an ill-formed string (a
@@ -531,7 +679,7 @@ module Encode =
         match v with
         | VNode(id, kindTag, fields) -> encodeNode idl id kindTag fields |> Result.bind (render idl)
         | VNodeEnv(id, envelope, kindTag, fields) ->
-            encodeNodeEnv (writing ()) idl id envelope kindTag fields
+            Step.run (encodeNodeEnv (writing ()) idl id envelope kindTag fields)
             |> Result.bind (render idl)
         | _ -> Error "top-level authored value must be a node"
 
