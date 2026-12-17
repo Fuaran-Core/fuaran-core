@@ -494,6 +494,9 @@
          emitted before the phase. Depends on IdlRecordParamsTests (the fixture list). -->
     <Compile Include="IdlCanonicalFormEmissionTests.fs" />
     <Compile Include="IdlInstantiationsTests.fs" />
+    <!-- Phase 903 - a deep value written, checked and printed, and a document read, on a thread of a
+         stated stack, in a child process. Depends on IdlDeriveTests (the child runner). -->
+    <Compile Include="IdlValueDepthTests.fs" />
     <Compile Include="IdlRecordInstantiationTests.fs" />
     <!-- Phase 732 - the F# emitted for `ParameterisedRecordsIdl.derived` with every derivation
          requested, and the codec-only module over its node-free declarations: committed, compiled
