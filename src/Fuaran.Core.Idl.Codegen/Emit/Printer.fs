@@ -645,124 +645,25 @@ module internal Printed =
 /// the heap, so a value or a literal of any depth is printed without exhausting the stack.
 module internal PrintWalk =
 
-    /// A text as it is composed (Phase 903): a printer's text in which each of `Parts` stands as a mark,
-    /// U+0000, its index, U+0000, or a text to write as it is (`Parts` empty and `Whole`). A value's
-    /// text is copied once, when it is written out, never again at each level that holds it, so a deep
-    /// value costs text in proportion to its own. No printer writes U+0000 of its own: a name it prints
-    /// is an identifier and a literal escapes it; a text a printer made that holds one not as a mark is
-    /// made again from its parts' whole texts.
-    type private Composed =
-        { Text: string
-          Parts: Composed[]
-          Whole: bool }
-
-    let private mark (i: int) : string = "\u0000" + string i + "\u0000"
-
-    /// Whether every U+0000 in `text` opens a mark naming one of `count` parts.
-    let private marked (text: string) (count: int) : bool =
-        let mutable at = text.IndexOf '\u0000'
-        let mutable ok = true
-
-        while ok && at >= 0 do
-            let close = text.IndexOf('\u0000', at + 1)
-
-            let digits =
-                if close > at + 1 then
-                    text.Substring(at + 1, close - at - 1)
-                else
-                    ""
-
-            ok <-
-                digits <> ""
-                && digits.Length <= 9
-                && String.forall System.Char.IsDigit digits
-                && int digits < count
-
-            at <- if ok then text.IndexOf('\u0000', close + 1) else -1
-
-        ok
-
-    /// The text `c` stands for, written out once, without recursion.
-    let private written (c: Composed) : string =
-        let sb = System.Text.StringBuilder()
-        // Each text being written and the position reached in it.
-        let pending = System.Collections.Generic.Stack<Composed * int>()
-        pending.Push((c, 0))
-
-        while pending.Count > 0 do
-            let c, from = pending.Pop()
-
-            if c.Whole then
-                sb.Append(c.Text) |> ignore
-            else
-                let at = c.Text.IndexOf('\u0000', from)
-
-                if at < 0 then
-                    sb.Append(c.Text, from, c.Text.Length - from) |> ignore
-                else
-                    let close = c.Text.IndexOf('\u0000', at + 1)
-                    sb.Append(c.Text, from, at - from) |> ignore
-                    pending.Push((c, close + 1))
-                    pending.Push((c.Parts[int (c.Text.Substring(at + 1, close - at - 1))], 0))
-
-        string sb
-
-    /// The most text a value's parts are copied into it whole: past it, they are composed.
-    let private wholeUpTo = 1024
-
-    /// A value's text made by `make` from its parts': from their whole texts while they are short,
-    /// otherwise composed over marks, or made from their whole texts where the made text holds a
-    /// U+0000 that is not a mark.
-    let private compose (make: string list -> Result<string, CodegenError>) (parts: Composed list) =
-        let whole (texts: string list) =
-            make texts
-            |> Result.map (fun text ->
-                { Text = text
-                  Parts = [||]
-                  Whole = true })
-
-        if parts |> List.forall _.Whole && (parts |> List.sumBy _.Text.Length) <= wholeUpTo then
-            whole (parts |> List.map _.Text)
-        else
-            let parts = Array.ofList parts
-
-            make (List.init parts.Length mark)
-            |> Result.bind (fun text ->
-                if marked text parts.Length then
-                    Ok
-                        { Text = text
-                          Parts = parts
-                          Whole = false }
-                else
-                    whole (parts |> Array.map written |> List.ofArray))
-
     /// A value still being printed: what it still needs, what it had printed (latest first), and how
     /// its text is made.
     type private Open<'N> =
         { mutable Needs: Result<'N, CodegenError> list
-          mutable Printed: Result<Composed, CodegenError> list
+          mutable Printed: Result<string, CodegenError> list
           Make: string list -> Result<string, CodegenError> }
 
     /// The walk from `first`, with its open values on a stack in the heap (Phase 903): `level` answers
     /// each need, each need is printed in order, every one of them whatever the ones before it
-    /// answered, and a value is made once all its needs are printed; the first refusal among them is
-    /// its answer.
+    /// answered, and a value is made from its parts' texts once all its needs are printed; the first
+    /// refusal among them is its answer.
     let run (level: 'N -> Pending<'N, string>) (first: 'N) : Result<string, CodegenError> =
         let opened = System.Collections.Generic.Stack<Open<'N>>()
-        let mutable answered: Result<Composed, CodegenError> option = None
-        let mutable finished: Result<Composed, CodegenError> option = None
+        let mutable answered: Result<string, CodegenError> option = None
+        let mutable finished: Result<string, CodegenError> option = None
 
         let start (need: 'N) =
             match level need with
-            | Now r ->
-                answered <-
-                    Some(
-                        r
-                        |> Result.map (fun text ->
-                            { Text = text
-                              Parts = [||]
-                              Whole = true })
-                    )
+            | Now r -> answered <- Some r
             | After(needs, make) ->
                 opened.Push
                     { Needs = needs
@@ -790,10 +691,9 @@ module internal PrintWalk =
                     | Ok need -> start need
                 | [] ->
                     opened.Pop() |> ignore
+                    answered <- Some(top.Printed |> List.rev |> sequenceR |> Result.bind top.Make)
 
-                    answered <- Some(top.Printed |> List.rev |> sequenceR |> Result.bind (compose top.Make))
-
-        finished.Value |> Result.map written
+        finished.Value
 
 /// Phase 524 (511.t4) — the one traversal over a declared literal: [[Decl.literal]] decides what is
 /// admitted (the admissibility every backend shares, Phase 525), [[Decl.memberValue]] at the
