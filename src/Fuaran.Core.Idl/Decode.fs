@@ -20,11 +20,13 @@ module Decode =
         Error(DecodeError.make code expected detail)
 
     let private under (step: PathSegment) (r: Result<'T, DecodeError>) : Result<'T, DecodeError> =
-        r |> Result.mapError (DecodeError.under step)
+        match r with
+        | Ok _ -> r
+        | Error e -> Error(DecodeError.under step e)
 
     /// [[under]] over a step of the walk.
-    let private beneath (step: PathSegment) (m: Step<Result<'T, DecodeError>>) : Step<Result<'T, DecodeError>> =
-        m |> Step.map (under step)
+    let inline private beneath (step: PathSegment) (m: Step<Result<'T, DecodeError>>) : Step<Result<'T, DecodeError>> =
+        m |> Step.map (fun r -> under step r)
 
     /// The refusal of a reference that applies a union or a record to another number of type
     /// arguments than it declares parameters: one sentence for both (Phase 732).
@@ -84,43 +86,46 @@ module Decode =
 
         go texts
 
-    // Phase 903 (DECISIONS.md D319) — the walk runs on [[Step]], so a document the reader admits is
-    // read at any depth it admits without exhausting the stack. The arms, their order and every
-    // refusal are the recursive walk's.
+    // Phase 903 (DECISIONS.md D319) — the walk runs on [[Step]]: a part that cannot nest is answered at
+    // once, and an arm that holds parts is a `step` expression the machine performs, so a document the
+    // reader admits is read at any depth it admits without exhausting the stack. The arms, their order
+    // and every refusal are the recursive walk's.
     let rec private decodeValue (idl: Idl) (t: IdlType) (j: JVal) : Step<Result<IdlValue, DecodeError>> =
-        step {
-            // Phase 513 — the type's wire form is decided once, by [[WireForm.ofType]]; this arm list
-            // only reads it.
-            match WireForm.ofType idl t, j with
-            | WireForm.Str, JStr s -> return Ok(VStr s)
-            | WireForm.Int, JInt i -> return Ok(VInt i)
-            | WireForm.Bool, JBool b -> return Ok(VBool b)
-            | WireForm.Float, JFloat f -> return Ok(VFloat f)
-            | WireForm.Float, JInt i -> return Ok(VFloat(float i))
-            // Phase 303 — WIRE_FORMAT §7: at a FLOAT slot the quoted tokens `"NaN"`, `"Infinity"` and
-            // `"-Infinity"` are the spelling of a non-finite value, and the encoder writes exactly them
-            // (`Canon` renders a non-finite `JFloat` as the quoted token). The generated F# `dFloat`, the
-            // generated TypeScript decoder and the emitted JSON schema already read them back; the
-            // reference interpreter was the one host refusing its own output. Only these three strings,
-            // and only at a float slot — §7 stops there, so an `int` slot and a verbatim `json` slot are
-            // untouched (the encoder refuses a non-finite float inside a verbatim value, Phase 292).
-            | WireForm.Float, JStr(FloatToken.NonFinite f) -> return Ok(VFloat f)
-            | WireForm.Enum e, JStr s when List.contains s e.WireCases -> return Ok(VEnum s)
-            // Phase 539 — a declared alias decodes to its case's canonical spelling.
-            | WireForm.Enum e, JStr s when (e.CaseAccepting s).IsSome ->
-                return Ok(VEnum(e.WireOf(Option.get (e.CaseAccepting s))))
-            | WireForm.Enum e, JStr s ->
-                return
-                    err
-                        DecodeCode.UnknownTag
-                        ("one of "
-                         + (e.WireCases |> List.map (fun c -> "'" + c + "'") |> String.concat ", "))
-                        (sprintf "case '%s' of enum '%s'" s e.Name)
-            | WireForm.Undeclared(Undeclared.Enum name), JStr _ ->
-                return err DecodeCode.SchemaFault ("a declared enum '" + name + "'") (sprintf "enum '%s'" name)
-            | WireForm.Undeclared(Undeclared.Union(name, _)), _ ->
-                return err DecodeCode.SchemaFault ("a declared union '" + name + "'") (sprintf "union '%s'" name)
-            | WireForm.Union { Decl = { Discrimination = UnionDiscrimination.ByPresence keyed } as u }, JObj fs ->
+        // Phase 513 — the type's wire form is decided once, by [[WireForm.ofType]]; this arm list
+        // only reads it.
+        match WireForm.ofType idl t, j with
+        | WireForm.Str, JStr s -> Step.ret (Ok(VStr s))
+        | WireForm.Int, JInt i -> Step.ret (Ok(VInt i))
+        | WireForm.Bool, JBool b -> Step.ret (Ok(VBool b))
+        | WireForm.Float, JFloat f -> Step.ret (Ok(VFloat f))
+        | WireForm.Float, JInt i -> Step.ret (Ok(VFloat(float i)))
+        // Phase 303 — WIRE_FORMAT §7: at a FLOAT slot the quoted tokens `"NaN"`, `"Infinity"` and
+        // `"-Infinity"` are the spelling of a non-finite value, and the encoder writes exactly them
+        // (`Canon` renders a non-finite `JFloat` as the quoted token). The generated F# `dFloat`, the
+        // generated TypeScript decoder and the emitted JSON schema already read them back; the
+        // reference interpreter was the one host refusing its own output. Only these three strings,
+        // and only at a float slot — §7 stops there, so an `int` slot and a verbatim `json` slot are
+        // untouched (the encoder refuses a non-finite float inside a verbatim value, Phase 292).
+        | WireForm.Float, JStr(FloatToken.NonFinite f) -> Step.ret (Ok(VFloat f))
+        | WireForm.Enum e, JStr s when List.contains s e.WireCases -> Step.ret (Ok(VEnum s))
+        // Phase 539 — a declared alias decodes to its case's canonical spelling.
+        | WireForm.Enum e, JStr s when (e.CaseAccepting s).IsSome ->
+            Step.ret (Ok(VEnum(e.WireOf(Option.get (e.CaseAccepting s)))))
+        | WireForm.Enum e, JStr s ->
+            err
+                DecodeCode.UnknownTag
+                ("one of "
+                 + (e.WireCases |> List.map (fun c -> "'" + c + "'") |> String.concat ", "))
+                (sprintf "case '%s' of enum '%s'" s e.Name)
+            |> Step.ret
+        | WireForm.Undeclared(Undeclared.Enum name), JStr _ ->
+            err DecodeCode.SchemaFault ("a declared enum '" + name + "'") (sprintf "enum '%s'" name)
+            |> Step.ret
+        | WireForm.Undeclared(Undeclared.Union(name, _)), _ ->
+            err DecodeCode.SchemaFault ("a declared union '" + name + "'") (sprintf "union '%s'" name)
+            |> Step.ret
+        | WireForm.Union { Decl = { Discrimination = UnionDiscrimination.ByPresence keyed } as u }, JObj fs ->
+            step {
                 // Phase 474 — read on its own, a presence-keyed union's members are this object's.
                 let! read = decodeKeyed idl u keyed fs
 
@@ -129,54 +134,61 @@ module Decode =
                     |> Result.bind (function
                         | Some v -> Ok v
                         | None -> Error(Decoder.missing (keyedFirst keyed)))
-            | WireForm.Union u, JObj _ ->
-                match u.Binding with
-                | None -> return arity u
-                | Some binding ->
+            }
+        | WireForm.Union u, JObj _ ->
+            match u.Binding with
+            | None -> Step.ret (arity u)
+            | Some binding ->
+                step {
                     return!
                         tagged
                             idl
                             (u.Decl.Cases
                              |> List.map (fun c -> u.Decl.WireTagOf c.Tag, WireForm.caseFields binding c))
                             j
-            // A transparent union decoded from a BARE (non-object) wire value — the
-            // Fuaran-UI 0.2.0 bare-string `TextSource.Literal` (`"x"` → `Literal{text="x"}`).
-            | WireForm.Union u, j ->
-                match u.Transparent with
-                | None -> return Error(Decoder.wrongKind "object" j)
-                | Some ttag ->
-                    match u.Binding, u.Decl.Cases |> List.tryFind (fun c -> c.Tag = ttag) with
-                    | None, _ -> return arity u
-                    | Some _, None ->
-                        return
-                            err
-                                DecodeCode.SchemaFault
-                                ("a declared transparent case '" + ttag + "'")
-                                (sprintf "union '%s' with no case '%s'" u.Name ttag)
-                    | Some binding, Some c ->
-                        match WireForm.caseFields binding c with
-                        | [ single ] ->
+                }
+        // A transparent union decoded from a BARE (non-object) wire value — the
+        // Fuaran-UI 0.2.0 bare-string `TextSource.Literal` (`"x"` → `Literal{text="x"}`).
+        | WireForm.Union u, j ->
+            match u.Transparent with
+            | None -> Step.ret (Error(Decoder.wrongKind "object" j))
+            | Some ttag ->
+                match u.Binding, u.Decl.Cases |> List.tryFind (fun c -> c.Tag = ttag) with
+                | None, _ -> Step.ret (arity u)
+                | Some _, None ->
+                    err
+                        DecodeCode.SchemaFault
+                        ("a declared transparent case '" + ttag + "'")
+                        (sprintf "union '%s' with no case '%s'" u.Name ttag)
+                    |> Step.ret
+                | Some binding, Some c ->
+                    match WireForm.caseFields binding c with
+                    | [ single ] ->
+                        step {
                             let! v = decodeValue idl single.Type j
                             return v |> Result.map (fun v -> VUnion(u.Decl.WireTagOf ttag, [ single.Name, v ]))
-                        | fields ->
-                            return
-                                err
-                                    DecodeCode.SchemaFault
-                                    "a transparent case of exactly one field"
-                                    (sprintf "transparent case '%s' of %d fields" ttag (List.length fields))
-            | WireForm.Unbound v, _ ->
-                return err DecodeCode.SchemaFault "a substituted type" (sprintf "unsubstituted type variable '%s'" v)
-            | WireForm.Sentinel(value, wire), JStr s when s = wire -> return Ok value
-            // fuaran#676 — accept any JSON at this position, verbatim and unvalidated.
-            // A shape check here would be wrong by definition: the field's whole
-            // contract is that its content is not the schema's business. A hosted slot that declares
-            // no wire form decodes the same way — only the generated F# runs the real host codec (see
-            // [[HostedCodec]]).
-            | WireForm.Verbatim, j
-            | WireForm.Hosted(None, _), j -> return Ok(VJson j)
-            // Since Phase 252 a hosted slot that declares its wire form is checked against it first,
-            // so the interpreter refuses what the host codec and the TypeScript host refuse.
-            | WireForm.Hosted(Some w, format), j ->
+                        }
+                    | fields ->
+                        err
+                            DecodeCode.SchemaFault
+                            "a transparent case of exactly one field"
+                            (sprintf "transparent case '%s' of %d fields" ttag (List.length fields))
+                        |> Step.ret
+        | WireForm.Unbound v, _ ->
+            err DecodeCode.SchemaFault "a substituted type" (sprintf "unsubstituted type variable '%s'" v)
+            |> Step.ret
+        | WireForm.Sentinel(value, wire), JStr s when s = wire -> Step.ret (Ok value)
+        // fuaran#676 — accept any JSON at this position, verbatim and unvalidated.
+        // A shape check here would be wrong by definition: the field's whole
+        // contract is that its content is not the schema's business. A hosted slot that declares
+        // no wire form decodes the same way — only the generated F# runs the real host codec (see
+        // [[HostedCodec]]).
+        | WireForm.Verbatim, j
+        | WireForm.Hosted(None, _), j -> Step.ret (Ok(VJson j))
+        // Since Phase 252 a hosted slot that declares its wire form is checked against it first,
+        // so the interpreter refuses what the host codec and the TypeScript host refuse.
+        | WireForm.Hosted(Some w, format), j ->
+            step {
                 let! read = decodeValue idl w j
 
                 return
@@ -190,81 +202,86 @@ module Decode =
                                 DecodeCode.OutOfRange
                                 ("a '" + HostedFormat.name fmt + "' string")
                                 (Canonical.write Rendering.CrossHost j))
-            | WireForm.Record r, JObj fs ->
-                let! fields = decodeRecord idl r fs
-                return fields |> Result.map VRecord
-            | WireForm.Undeclared(Undeclared.Record(name, _)), JObj _ ->
-                return err DecodeCode.SchemaFault ("a declared record '" + name + "'") (sprintf "record '%s'" name)
-            | WireForm.Map vt, JObj fs ->
-                let rec go acc rest =
-                    step {
-                        match rest with
-                        | [] -> return Ok(VMap(List.rev acc))
-                        | (k, jv) :: rest ->
-                            match! decodeValue idl vt jv |> beneath (PathSegment.Key k) with
-                            | Ok v -> return! go ((k, v) :: acc) rest
-                            | Error e -> return Error e
-                    }
+            }
+        | WireForm.Record r, JObj fs -> step { return! decodeRecord idl r fs VRecord }
+        | WireForm.Undeclared(Undeclared.Record(name, _)), JObj _ ->
+            err DecodeCode.SchemaFault ("a declared record '" + name + "'") (sprintf "record '%s'" name)
+            |> Step.ret
+        | WireForm.Map vt, JObj fs ->
+            step {
+                let! entries =
+                    fs
+                    |> Step.collect (fun _ (k, jv) ->
+                        decodeValue idl vt jv
+                        |> Step.map (function
+                            | Ok v -> Ok(k, v)
+                            | Error e -> Error(DecodeError.under (PathSegment.Key k) e)))
 
-                return! go [] fs
-            | WireForm.Node, JObj _ -> return! decodeNode idl j
-            | WireForm.Kind, JObj _ -> return! tagged idl (idl.Kinds |> List.map (fun k -> k.Tag, k.Fields)) j
-            | WireForm.Op, JObj _ -> return! tagged idl (idl.Ops |> List.map (fun o -> o.Tag, o.Fields)) j
-            | WireForm.List inner, JArr xs ->
-                let! items = decodeItems idl (xs |> List.map (fun x -> inner, x))
+                return entries |> Result.map VMap
+            }
+        | WireForm.Node, JObj _ -> step { return! decodeNode idl j }
+        | WireForm.Kind, JObj _ -> step { return! tagged idl (idl.Kinds |> List.map (fun k -> k.Tag, k.Fields)) j }
+        | WireForm.Op, JObj _ -> step { return! tagged idl (idl.Ops |> List.map (fun o -> o.Tag, o.Fields)) j }
+        | WireForm.List inner, JArr xs ->
+            step {
+                let! items = decodeItems idl (fun _ -> inner) xs
                 return items |> Result.map VList
-            // Phase 639 (D251) — the wider data universe. A reader admits only the one canonical spelling.
-            | WireForm.Text scalar, JStr s when ScalarText.admits scalar s -> return Ok(VStr s)
-            | WireForm.Text scalar, JStr s ->
-                return err DecodeCode.OutOfRange ("a canonical '" + ScalarText.name scalar + "' string") ("'" + s + "'")
-            | WireForm.Tuple components, JArr xs when List.length xs = List.length components ->
-                let! items = decodeItems idl (List.zip components xs)
+            }
+        // Phase 639 (D251) — the wider data universe. A reader admits only the one canonical spelling.
+        | WireForm.Text scalar, JStr s when ScalarText.admits scalar s -> Step.ret (Ok(VStr s))
+        | WireForm.Text scalar, JStr s ->
+            err DecodeCode.OutOfRange ("a canonical '" + ScalarText.name scalar + "' string") ("'" + s + "'")
+            |> Step.ret
+        | WireForm.Tuple components, JArr xs when List.length xs = List.length components ->
+            step {
+                let at = List.toArray components
+                let! items = decodeItems idl (fun i -> at.[i]) xs
                 return items |> Result.map VList
-            | WireForm.Tuple components, JArr xs ->
-                return
-                    err
-                        DecodeCode.OutOfRange
-                        (sprintf "an array of %d items" (List.length components))
-                        (sprintf "an array of %d items" (List.length xs))
-            | WireForm.Set element, JArr xs ->
-                let! items = decodeItems idl (xs |> List.map (fun x -> element, x))
+            }
+        | WireForm.Tuple components, JArr xs ->
+            err
+                DecodeCode.OutOfRange
+                (sprintf "an array of %d items" (List.length components))
+                (sprintf "an array of %d items" (List.length xs))
+            |> Step.ret
+        | WireForm.Set element, JArr xs ->
+            step {
+                let! items = decodeItems idl (fun _ -> element) xs
 
                 return
                     items
                     |> Result.bind (fun vs ->
                         canonicalOrder idl (vs |> List.mapi (fun i v -> [ PathSegment.Index i ], element, v))
                         |> Result.map (fun () -> VList vs))
-            | WireForm.KeyedMap(key, value), JArr xs ->
-                let rec go i acc rest =
-                    step {
-                        match rest with
-                        | [] -> return Ok(List.rev acc)
-                        | JArr [ kj; vj ] :: rest ->
-                            match!
-                                decodeValue idl key kj
-                                |> beneath (PathSegment.Index 0)
-                                |> beneath (PathSegment.Index i)
-                            with
-                            | Error e -> return Error e
+            }
+        | WireForm.KeyedMap(key, value), JArr xs ->
+            step {
+                let entry (i: int) (x: JVal) : Step<Result<IdlValue * IdlValue, DecodeError>> =
+                    match x with
+                    | JArr [ kj; vj ] ->
+                        decodeValue idl key kj
+                        |> beneath (PathSegment.Index 0)
+                        |> beneath (PathSegment.Index i)
+                        |> Step.bind (function
+                            | Error e -> Step.ret (Error e)
                             | Ok k ->
-                                match!
-                                    decodeValue idl value vj
-                                    |> beneath (PathSegment.Index 1)
-                                    |> beneath (PathSegment.Index i)
-                                with
-                                | Error e -> return Error e
-                                | Ok v -> return! go (i + 1) ((k, v) :: acc) rest
-                        | JArr entry :: _ ->
-                            return
-                                err
-                                    DecodeCode.OutOfRange
-                                    "a [key, value] array of 2 items"
-                                    (sprintf "an array of %d items" (List.length entry))
-                                |> under (PathSegment.Index i)
-                        | other :: _ -> return Error(Decoder.wrongKind "array" other) |> under (PathSegment.Index i)
-                    }
+                                decodeValue idl value vj
+                                |> beneath (PathSegment.Index 1)
+                                |> beneath (PathSegment.Index i)
+                                |> Step.map (Result.map (fun v -> k, v)))
+                    | JArr entry ->
+                        err
+                            DecodeCode.OutOfRange
+                            "a [key, value] array of 2 items"
+                            (sprintf "an array of %d items" (List.length entry))
+                        |> under (PathSegment.Index i)
+                        |> Step.ret
+                    | other ->
+                        Error(Decoder.wrongKind "array" other)
+                        |> under (PathSegment.Index i)
+                        |> Step.ret
 
-                let! entries = go 0 [] xs
+                let! entries = xs |> Step.collect entry
 
                 return
                     entries
@@ -274,28 +291,23 @@ module Decode =
                             (entries
                              |> List.mapi (fun i (k, _) -> [ PathSegment.Index i; PathSegment.Index 0 ], key, k))
                         |> Result.map (fun () -> VList(entries |> List.map (fun (k, v) -> VList [ k; v ]))))
-            | form, _ ->
-                // A sentinel position given a string that is not its sentinel holds the right KIND and
-                // the wrong value; every other fall-through is a kind the type does not take.
-                match form, j with
-                | WireForm.Sentinel _, JStr s ->
-                    return err DecodeCode.OutOfRange (WireForm.jsonKind form) ("'" + s + "'")
-                | _ -> return Error(Decoder.wrongKind (WireForm.jsonKind form) j)
-        }
-
-    /// Each JSON item at its type, refusals under the item's index (Phase 639).
-    and private decodeItems (idl: Idl) (typed: (IdlType * JVal) list) : Step<Result<IdlValue list, DecodeError>> =
-        let rec go i acc rest =
-            step {
-                match rest with
-                | [] -> return Ok(List.rev acc)
-                | (t, j) :: rest ->
-                    match! decodeValue idl t j |> beneath (PathSegment.Index i) with
-                    | Ok v -> return! go (i + 1) (v :: acc) rest
-                    | Error e -> return Error e
             }
+        | form, _ ->
+            // A sentinel position given a string that is not its sentinel holds the right KIND and
+            // the wrong value; every other fall-through is a kind the type does not take.
+            (match form, j with
+             | WireForm.Sentinel _, JStr s -> err DecodeCode.OutOfRange (WireForm.jsonKind form) ("'" + s + "'")
+             | _ -> Error(Decoder.wrongKind (WireForm.jsonKind form) j))
+            |> Step.ret
 
-        go 0 [] typed
+    /// Each JSON item at the type `typeAt` gives its index, refusals under the item's index (Phase 639).
+    and private decodeItems
+        (idl: Idl)
+        (typeAt: int -> IdlType)
+        (items: JVal list)
+        : Step<Result<IdlValue list, DecodeError>> =
+        items
+        |> Step.collect (fun i j -> decodeValue idl (typeAt i) j |> beneath (PathSegment.Index i))
 
     /// A tagged object read by its discriminator (Phase 520: `Decoder.tagDispatch` under the DECLARED
     /// key, Phase 108): each case reads the SAME object's declared fields, and its value is the tag
@@ -311,9 +323,7 @@ module Decode =
         | Error e -> Step.ret (Error e)
         | Ok(tag, fields) ->
             match j with
-            | JObj fs ->
-                decodeFields idl fields fs
-                |> Step.map (Result.map (fun flds -> VUnion(tag, flds)))
+            | JObj fs -> decodeFields idl fields fs (fun flds -> VUnion(tag, flds))
             | other -> Step.ret (Error(Decoder.wrongKind "object" other))
 
     /// Phase 474 — a presence-keyed union read from an object's members ([[WireForm.pickKeyed]]):
@@ -332,107 +342,108 @@ module Decode =
         (keyed: KeyedCase list)
         (fs: (string * JVal) list)
         : Step<Result<IdlValue option, DecodeError>> =
-        step {
-            match WireForm.pickKeyed u keyed fs with
-            | KeyedPick.NoCase -> return Ok None
-            | KeyedPick.BothPresent(first, second) ->
-                return
-                    err DecodeCode.OutOfRange (keyedExpected keyed) (sprintf "'%s' beside '%s'" second first)
-                    |> under (PathSegment.Key second)
-            | KeyedPick.Picked(c, k) ->
-                match! decodeFields idl c.Fields fs with
-                | Error e -> return Error e
+        match WireForm.pickKeyed u keyed fs with
+        | KeyedPick.NoCase -> Step.ret (Ok None)
+        | KeyedPick.BothPresent(first, second) ->
+            err DecodeCode.OutOfRange (keyedExpected keyed) (sprintf "'%s' beside '%s'" second first)
+            |> under (PathSegment.Key second)
+            |> Step.ret
+        | KeyedPick.Picked(c, k) ->
+            let synthesised (name: string, v: IdlValue) : Step<Result<unit, DecodeError>> =
+                let field = WireForm.synthesisedField u name
+
+                let canonical (x: IdlValue) =
+                    field
+                    |> Option.map (fun f ->
+                        Encode.valueJson idl f.Type x
+                        |> Result.map (Canonical.write Rendering.CrossHost))
+
+                match fs |> List.tryFind (fun (n, _) -> n = name), field, canonical v with
+                | None, _, _ -> Step.ret (Error(Decoder.missing name))
+                | Some(_, j), Some f, Some(Ok expected) ->
+                    decodeValue idl f.Type j
+                    |> beneath (PathSegment.Key name)
+                    |> Step.map (function
+                        | Error e -> Error e
+                        | Ok read when canonical read = Some(Ok expected) -> Ok()
+                        | Ok _ ->
+                            err DecodeCode.OutOfRange expected (Canonical.write Rendering.CrossHost j)
+                            |> under (PathSegment.Key name))
+                | Some _, _, _ ->
+                    err DecodeCode.SchemaFault "a synthesised member a case declares" (sprintf "member '%s'" name)
+                    |> Step.ret
+
+            decodeFields idl c.Fields fs id
+            |> Step.bind (function
+                | Error e -> Step.ret (Error e)
                 | Ok members ->
-                    let rec check rest =
-                        step {
-                            match rest with
-                            | [] -> return Ok(Some(VUnion(c.Tag, members)))
-                            | (name: string, v: IdlValue) :: rest ->
-                                let field = WireForm.synthesisedField u name
-
-                                let canonical (x: IdlValue) =
-                                    field
-                                    |> Option.map (fun f ->
-                                        Encode.valueJson idl f.Type x
-                                        |> Result.map (Canonical.write Rendering.CrossHost))
-
-                                match fs |> List.tryFind (fun (n, _) -> n = name), field, canonical v with
-                                | None, _, _ -> return Error(Decoder.missing name)
-                                | Some(_, j), Some f, Some(Ok expected) ->
-                                    match! decodeValue idl f.Type j |> beneath (PathSegment.Key name) with
-                                    | Error e -> return Error e
-                                    | Ok read when canonical read = Some(Ok expected) -> return! check rest
-                                    | Ok _ ->
-                                        return
-                                            err DecodeCode.OutOfRange expected (Canonical.write Rendering.CrossHost j)
-                                            |> under (PathSegment.Key name)
-                                | Some _, _, _ ->
-                                    return
-                                        err
-                                            DecodeCode.SchemaFault
-                                            "a synthesised member a case declares"
-                                            (sprintf "member '%s'" name)
-                        }
-
-                    return! check k.Synthesised
-        }
+                    k.Synthesised
+                    |> Step.fold (fun _ -> synthesised) (fun () () -> ()) () (fun () -> Some(VUnion(c.Tag, members))))
 
     /// Phase 732 — a record's members, its fields read at the reference's instantiation as a union
     /// case's are. An inline record's are read from the object holding it, through this same body.
-    and private decodeRecord
+    /// Both are made into the value by `finish`.
+    and private decodeRecord<'R>
         (idl: Idl)
         (r: RecordForm)
         (jfields: (string * JVal) list)
-        : Step<Result<(string * IdlValue) list, DecodeError>> =
+        (finish: (string * IdlValue) list -> 'R)
+        : Step<Result<'R, DecodeError>> =
         match r.Binding with
         | None -> Step.ret (arityOf "record" r.Name r.Args r.Decl.Params)
-        | Some binding -> decodeFields idl (WireForm.recordFields binding r.Decl) jfields
+        | Some binding -> decodeFields idl (WireForm.recordFields binding r.Decl) jfields finish
 
-    and private decodeFields
+    and private decodeFields<'R>
         (idl: Idl)
         (fields: IdlField list)
         (jfields: (string * JVal) list)
-        : Step<Result<(string * IdlValue) list, DecodeError>> =
-        let rec go acc rest =
-            step {
-                match rest with
-                | [] -> return Ok(List.rev acc)
-                // Phase 474 — an inline record's members and a presence-keyed union's are this object's
-                // own, read from it where the field is declared; a refusal inside one is at its member.
-                | (f: IdlField) :: rest when f.Opt <> HostOnly && WireForm.isInline idl f.Type ->
-                    let! read =
-                        match WireForm.inlineRecord idl f.Type, WireForm.keyedUnion idl f.Type with
-                        | Some r, _ -> decodeRecord idl r jfields |> Step.map (Result.map (VRecord >> Some))
-                        | _, Some(u, keyed) -> decodeKeyed idl u keyed jfields
-                        | None, None -> Step.ret (Ok None)
-
+        (finish: (string * IdlValue) list -> 'R)
+        : Step<Result<'R, DecodeError>> =
+        // The member one field reads to, or none.
+        let read (_: int) (f: IdlField) : Step<Result<(string * IdlValue) voption, DecodeError>> =
+            // Phase 474 — an inline record's members and a presence-keyed union's are this object's
+            // own, read from it where the field is declared; a refusal inside one is at its member.
+            if f.Opt <> HostOnly && WireForm.isInline idl f.Type then
+                (match WireForm.inlineRecord idl f.Type, WireForm.keyedUnion idl f.Type with
+                 | Some r, _ -> decodeRecord idl r jfields (VRecord >> Some)
+                 | _, Some(u, keyed) -> decodeKeyed idl u keyed jfields
+                 | None, None -> Step.ret (Ok None))
+                |> Step.map (fun read ->
                     match read, f.Opt with
-                    | Error e, _ -> return Error e
-                    | Ok(Some v), _ -> return! go ((f.Name, v) :: acc) rest
+                    | Error e, _ -> Error e
+                    | Ok(Some v), _ -> Ok(ValueSome(f.Name, v))
                     | Ok None, Required ->
                         match WireForm.keyedUnion idl f.Type with
-                        | Some(_, keyed) -> return Error(Decoder.missing (keyedFirst keyed))
-                        | None -> return Error(Decoder.missing f.Name)
-                    | Ok None, _ -> return! go acc rest
-                | (f: IdlField) :: rest ->
-                    // Phase 539 — the member is read under its spellings and dropped when its presence
-                    // condition fails ([[WireForm.readMember]]), so it reaches the optionality rules below
-                    // as the canonical form has it. Phase 723 (D288) — a refusal inside it is at the
-                    // spelling it was read under, as written, the generated decoders' path too; an absent
-                    // one is missing at its canonical spelling.
-                    match WireForm.readMember idl fields f jfields, f.Opt with
-                    | _, HostOnly -> return! go acc rest
-                    | None, Optional -> return! go acc rest
-                    // omit-at-default: an absent field restores its identity default
-                    | None, OmitDefault d -> return! go ((f.Name, d) :: acc) rest
-                    | None, Required -> return Error(Decoder.missing f.Name)
-                    | Some(spelt, j), _ ->
-                        match! decodeValue idl f.Type j |> beneath (PathSegment.Key spelt) with
-                        | Ok v -> return! go ((f.Name, v) :: acc) rest
-                        | Error e -> return Error e
-            }
+                        | Some(_, keyed) -> Error(Decoder.missing (keyedFirst keyed))
+                        | None -> Error(Decoder.missing f.Name)
+                    | Ok None, _ -> Ok ValueNone)
+            else
+                // Phase 539 — the member is read under its spellings and dropped when its presence
+                // condition fails ([[WireForm.readMember]]), so it reaches the optionality rules below
+                // as the canonical form has it. Phase 723 (D288) — a refusal inside it is at the
+                // spelling it was read under, as written, the generated decoders' path too; an absent
+                // one is missing at its canonical spelling.
+                match WireForm.readMember idl fields f jfields, f.Opt with
+                | _, HostOnly -> Step.ret (Ok ValueNone)
+                | None, Optional -> Step.ret (Ok ValueNone)
+                // omit-at-default: an absent field restores its identity default
+                | None, OmitDefault d -> Step.ret (Ok(ValueSome(f.Name, d)))
+                | None, Required -> Step.ret (Error(Decoder.missing f.Name))
+                | Some(spelt, j), _ ->
+                    decodeValue idl f.Type j
+                    |> Step.map (function
+                        | Ok v -> Ok(ValueSome(f.Name, v))
+                        | Error e -> Error(DecodeError.under (PathSegment.Key spelt) e))
 
-        go [] fields
+        fields
+        |> Step.fold
+            read
+            (fun acc m ->
+                match m with
+                | ValueSome x -> x :: acc
+                | ValueNone -> acc)
+            []
+            (fun members -> finish (List.rev members))
 
     /// A node: its `id`, then its kind, then the declared node envelope. Every refusal is `Decoder`'s
     /// (Phase 520): an absent `id` or kind member is `MissingField` at it and one of the wrong kind
@@ -445,12 +456,9 @@ module Decode =
         let withEnvelope (id: string) (fs: (string * JVal) list) (kind: Result<IdlValue, DecodeError>) =
             match kind with
             | Ok(VUnion(kindTag, fields)) ->
-                decodeFields idl idl.NodeFields fs
-                |> Step.map (
-                    Result.map (function
-                        | [] -> VNode(id, kindTag, fields)
-                        | envelope -> VNodeEnv(id, envelope, kindTag, fields))
-                )
+                decodeFields idl idl.NodeFields fs (function
+                    | [] -> VNode(id, kindTag, fields)
+                    | envelope -> VNodeEnv(id, envelope, kindTag, fields))
             | other -> Step.ret other
 
         let kinds = idl.Kinds |> List.map (fun k -> k.Tag, k.Fields)
@@ -493,53 +501,51 @@ module Decode =
     // its reader's to police, and is not entered.
     // -----------------------------------------------------------------------
 
-    /// Each check in order, up to the first refusal: what folding `Result.bind` over them answers.
-    let rec private inOrder (checks: (unit -> Step<Result<unit, DecodeError>>) list) : Step<Result<unit, DecodeError>> =
-        step {
-            match checks with
-            | [] -> return Ok()
-            | check :: rest ->
-                match! check () with
-                | Ok() -> return! inOrder rest
-                | Error e -> return Error e
-        }
+    /// Each part's check in order, up to the first refusal: what folding `Result.bind` over them answers.
+    let private inOrder
+        (check: int -> 'X -> Step<Result<unit, DecodeError>>)
+        (parts: 'X list)
+        : Step<Result<unit, DecodeError>> =
+        Step.fold check (fun () () -> ()) () id parts
 
-    // Phase 903 (DECISIONS.md D319) — on [[Step]], as [[decodeValue]] is.
+    // Phase 903 (DECISIONS.md D319) — on [[Step]], as [[decodeValue]] is: a position that holds no
+    // object is answered at once.
     let rec private strictValue (idl: Idl) (t: IdlType) (j: JVal) : Step<Result<unit, DecodeError>> =
-        step {
-            let disc = idl.Wire.Discriminator
+        let disc = idl.Wire.Discriminator
 
-            match WireForm.ofType idl t, j with
-            | WireForm.Record r, JObj fs ->
-                match r.Binding with
-                | Some binding -> return! strictObject idl [] (WireForm.recordFields binding r.Decl) j fs
-                | None -> return Ok()
-            | WireForm.Union { Decl = { Discrimination = UnionDiscrimination.ByPresence keyed } as u }, JObj fs ->
-                match Decoder.members (WireForm.keyedRoster u) j with
-                | Error e -> return Error e
-                | Ok() -> return! strictKeyed idl u keyed fs
-            | WireForm.Union u, JObj fs ->
-                match u.Binding, Decoder.tryMember disc j with
-                | Some binding, Some(JStr tag) ->
-                    match u.Decl.CaseByWireTag tag with
-                    | Some c -> return! strictObject idl [ disc ] (WireForm.caseFields binding c) j fs
-                    | None -> return Ok()
-                | _ -> return Ok()
-            | WireForm.Union u, bare ->
-                match
-                    u.Binding,
-                    u.Transparent
-                    |> Option.bind (fun t -> u.Decl.Cases |> List.tryFind (fun c -> c.Tag = t))
-                with
-                | Some binding, Some c ->
-                    match WireForm.caseFields binding c with
-                    | [ single ] -> return! strictValue idl single.Type bare
-                    | _ -> return Ok()
-                | _ -> return Ok()
-            | WireForm.Kind, JObj fs ->
-                return! strictTagged idl (idl.Kinds |> List.map (fun k -> k.Tag, k.Fields)) [] j fs
-            | WireForm.Op, JObj fs -> return! strictTagged idl (idl.Ops |> List.map (fun o -> o.Tag, o.Fields)) [] j fs
-            | WireForm.Node, JObj fs ->
+        match WireForm.ofType idl t, j with
+        | WireForm.Record r, JObj fs ->
+            match r.Binding with
+            | Some binding -> step { return! strictObject idl [] (WireForm.recordFields binding r.Decl) j fs }
+            | None -> Step.ret (Ok())
+        | WireForm.Union { Decl = { Discrimination = UnionDiscrimination.ByPresence keyed } as u }, JObj fs ->
+            match Decoder.members (WireForm.keyedRoster u) j with
+            | Error e -> Step.ret (Error e)
+            | Ok() -> step { return! strictKeyed idl u keyed fs }
+        | WireForm.Union u, JObj fs ->
+            match u.Binding, Decoder.tryMember disc j with
+            | Some binding, Some(JStr tag) ->
+                match u.Decl.CaseByWireTag tag with
+                | Some c -> step { return! strictObject idl [ disc ] (WireForm.caseFields binding c) j fs }
+                | None -> Step.ret (Ok())
+            | _ -> Step.ret (Ok())
+        | WireForm.Union u, bare ->
+            match
+                u.Binding,
+                u.Transparent
+                |> Option.bind (fun t -> u.Decl.Cases |> List.tryFind (fun c -> c.Tag = t))
+            with
+            | Some binding, Some c ->
+                match WireForm.caseFields binding c with
+                | [ single ] -> step { return! strictValue idl single.Type bare }
+                | _ -> Step.ret (Ok())
+            | _ -> Step.ret (Ok())
+        | WireForm.Kind, JObj fs ->
+            step { return! strictTagged idl (idl.Kinds |> List.map (fun k -> k.Tag, k.Fields)) [] j fs }
+        | WireForm.Op, JObj fs ->
+            step { return! strictTagged idl (idl.Ops |> List.map (fun o -> o.Tag, o.Fields)) [] j fs }
+        | WireForm.Node, JObj fs ->
+            step {
                 let kinds = idl.Kinds |> List.map (fun k -> k.Tag, k.Fields)
 
                 match idl.Wire.NodeEnvelope with
@@ -558,38 +564,42 @@ module Decode =
                     match! strictTagged idl kinds ("id" :: WireForm.roster idl [] idl.NodeFields) j fs with
                     | Error e -> return Error e
                     | Ok() -> return! strictFields idl idl.NodeFields fs
-            | WireForm.List inner, JArr xs ->
+            }
+        | WireForm.List inner, JArr xs ->
+            step {
                 return!
                     xs
-                    |> List.mapi (fun i x () -> strictValue idl inner x |> beneath (PathSegment.Index i))
-                    |> inOrder
-            | WireForm.Map vt, JObj fs ->
+                    |> inOrder (fun i x -> strictValue idl inner x |> beneath (PathSegment.Index i))
+            }
+        | WireForm.Map vt, JObj fs ->
+            step {
                 return!
                     fs
-                    |> List.map (fun (k, v) () -> strictValue idl vt v |> beneath (PathSegment.Key k))
-                    |> inOrder
-            // Phase 639 — a tuple's components and a keyed map's values may be objects; a set's elements
-            // and a keyed map's keys are orderable, so never one.
-            | WireForm.Tuple components, JArr xs when List.length xs = List.length components ->
-                return!
-                    List.zip components xs
-                    |> List.mapi (fun i (c, x) () -> strictValue idl c x |> beneath (PathSegment.Index i))
-                    |> inOrder
-            | WireForm.KeyedMap(_, vt), JArr xs ->
+                    |> inOrder (fun _ (k, v) -> strictValue idl vt v |> beneath (PathSegment.Key k))
+            }
+        // Phase 639 — a tuple's components and a keyed map's values may be objects; a set's elements
+        // and a keyed map's keys are orderable, so never one.
+        | WireForm.Tuple components, JArr xs when List.length xs = List.length components ->
+            step {
+                let at = List.toArray components
+
                 return!
                     xs
-                    |> List.indexed
-                    |> List.choose (fun (i, x) ->
+                    |> inOrder (fun i x -> strictValue idl at.[i] x |> beneath (PathSegment.Index i))
+            }
+        | WireForm.KeyedMap(_, vt), JArr xs ->
+            step {
+                return!
+                    xs
+                    |> inOrder (fun i x ->
                         match x with
                         | JArr [ _; v ] ->
-                            Some(fun () ->
-                                strictValue idl vt v
-                                |> beneath (PathSegment.Index 1)
-                                |> beneath (PathSegment.Index i))
-                        | _ -> None)
-                    |> inOrder
-            | _ -> return Ok()
-        }
+                            strictValue idl vt v
+                            |> beneath (PathSegment.Index 1)
+                            |> beneath (PathSegment.Index i)
+                        | _ -> Step.ret (Ok()))
+            }
+        | _ -> Step.ret (Ok())
 
     /// A tagged object's members, against the case its discriminator names; an unknown tag is the
     /// walk's to refuse.
@@ -629,7 +639,7 @@ module Decode =
         : Step<Result<unit, DecodeError>> =
         fields
         |> List.filter (fun f -> f.Opt <> HostOnly)
-        |> List.map (fun f () ->
+        |> inOrder (fun _ f ->
             match WireForm.inlineRecord idl f.Type, WireForm.keyedUnion idl f.Type with
             | Some r, _ -> strictFields idl (WireForm.instantiatedFields r) fs
             | _, Some(u, keyed) -> strictKeyed idl u keyed fs
@@ -639,7 +649,6 @@ module Decode =
                 match WireForm.readMember idl fields f fs with
                 | Some(spelt, v) -> strictValue idl f.Type v |> beneath (PathSegment.Key spelt)
                 | None -> Step.ret (Ok()))
-        |> inOrder
 
     /// A presence-keyed union's members on its holder's object: the case the reading picks, its own
     /// fields, then each member it synthesises at that member's declared type. Phase 745 — a synthesised
@@ -653,13 +662,15 @@ module Decode =
         : Step<Result<unit, DecodeError>> =
         match WireForm.pickKeyed u keyed fs with
         | KeyedPick.Picked(c, k) ->
-            (fun () -> strictFields idl c.Fields fs)
-            :: (k.Synthesised
-                |> List.map (fun (name, _) () ->
-                    match fs |> List.tryFind (fun (n, _) -> n = name), WireForm.synthesisedField u name with
-                    | Some(_, j), Some f -> strictValue idl f.Type j |> beneath (PathSegment.Key name)
-                    | _ -> Step.ret (Ok())))
-            |> inOrder
+            strictFields idl c.Fields fs
+            |> Step.bind (function
+                | Error e -> Step.ret (Error e)
+                | Ok() ->
+                    k.Synthesised
+                    |> inOrder (fun _ (name, _) ->
+                        match fs |> List.tryFind (fun (n, _) -> n = name), WireForm.synthesisedField u name with
+                        | Some(_, j), Some f -> strictValue idl f.Type j |> beneath (PathSegment.Key name)
+                        | _ -> Step.ret (Ok())))
         | _ -> Step.ret (Ok())
 
     /// [[valueDetailed]] under the STRICT-MEMBERS reading (Phase 550): an object the vocabulary

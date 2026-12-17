@@ -280,6 +280,31 @@ stage 256 "one level more, strictly" (fun () -> read true (document 513 nilText)
                         "one level more, strictly", capped ])
                   "each reading answers with the value or the refusal it gave on a stack deep enough for it"
 
+          testCase
+              "a list of 100,000 scalars is written, read, read strictly and checked as a declared default on a 256-kilobyte thread"
+          <| fun () ->
+              let answered =
+                  stagesAnswered
+                      """
+let many = VList [ for i in 1..100000 -> VInt i ]
+let listed (d: IdlValue) = { plain with Kinds = plain.Kinds @ [ { Tag = "L"; Category = "test"; Fields = [ f "xs" (TList TInt) (OmitDefault d) ]; Annotations = Annotations.Empty } ] }
+let text = match Encode.encode (listed (VList [])) (VNode("n", "L", [ "xs", many ])) with Ok s -> s | Error e -> e
+let again reading = match reading (listed (VList [])) text |> Result.mapError DecodeError.describe |> Result.bind (Encode.encode (listed (VList []))) with Ok s when s = text -> "the same text" | Ok _ -> "another text" | Error e -> e
+stage 256 "written" (fun () -> match Encode.encode (listed (VList [])) (VNode("n", "L", [ "xs", many ])) with Ok s -> sprintf "%d bytes, %s" s.Length (sha s) | Error e -> e)
+stage 256 "read" (fun () -> again Decode.decodeDetailed)
+stage 256 "read strictly" (fun () -> again Decode.decodeStrictDetailed)
+stage 256 "checked as a declared default" (fun () -> match Declare.check (listed many) with Ok _ -> "taken" | Error e -> sprintf "refused %d" e.Length)
+"""
+
+              Expect.equal
+                  answered
+                  (Map.ofList
+                      [ "written", "588933 bytes, 66A895BEA36EDC1D"
+                        "read", "the same text"
+                        "read strictly", "the same text"
+                        "checked as a declared default", "taken" ])
+                  "a long list is taken in a loop, not a frame per item"
+
           testCase "the omit-at-default test's equality answers as F#'s does, NaN included"
           <| fun () ->
               for seed in 1..40 do

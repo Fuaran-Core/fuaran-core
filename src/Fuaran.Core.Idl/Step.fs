@@ -4,11 +4,12 @@ open Fuaran.Core
 
 /// Phase 903 (DECISIONS.md D319) — one small machine the IDL's interpreters run on, so a value of any
 /// depth is read and written without exhausting the stack, as D84 rules for the renderers. A walk is
-/// written as it always was, one function per shape calling itself on each part, but in a `step`
-/// expression: a call answers a description of the work at once, and [[Step.run]] performs it with
-/// its pending continuations on a stack in the heap. Depth costs memory, never the process. The work
-/// is done in the order the expression states it, so every answer, refusal and side effect keeps its
-/// order. Fable-clean: no thread, no stack-size setting, nothing .NET-only.
+/// written as it always was, one function per shape calling itself on each part. A part that cannot
+/// nest is answered at once; a part that holds parts is written in a `step` expression, whose call
+/// answers a description of the work, and [[Step.run]] performs it with its pending continuations on
+/// a stack in the heap. Depth costs memory, never the process. The work is done in the order the
+/// walk states it, so every answer, refusal and side effect keeps its order. Fable-clean: no thread,
+/// no stack-size setting, nothing .NET-only.
 type internal Work =
     /// A finished answer.
     | Done of obj
@@ -17,66 +18,136 @@ type internal Work =
     /// Work, then what its answer is given to.
     | Then of Work * (obj -> Work)
 
-/// A [[Work]] whose answer is a `'T`.
+/// An answer of type `'T`: given at once, which costs nothing, or still to be worked out.
 [<Struct>]
-type internal Step<'T> = Step of Work
+type internal Step<'T> =
+    | Answered of answer: 'T
+    | Pending of work: Work
 
 /// The combinators and the machine.
 module internal Step =
 
-    let inline private work (Step w: Step<'T>) : Work = w
+    /// The work `m` describes, for the machine.
+    let internal work (m: Step<'T>) : Work =
+        match m with
+        | Answered x -> Done(box x)
+        | Pending w -> w
 
     /// The answer `x`.
-    let ret (x: 'T) : Step<'T> = Step(Done(box x))
+    let inline ret (x: 'T) : Step<'T> = Answered x
 
-    /// `m`, then `f` of its answer.
-    let bind (f: 'T -> Step<'U>) (m: Step<'T>) : Step<'U> =
-        Step(Then(work m, (fun o -> work (f (unbox<'T> o)))))
+    /// `m`, then `f` of its answer: at once when `m` is answered.
+    let inline bind ([<InlineIfLambda>] f: 'T -> Step<'U>) (m: Step<'T>) : Step<'U> =
+        match m with
+        | Answered x -> f x
+        | Pending w -> Pending(Then(w, (fun o -> work (f (unbox<'T> o)))))
 
-    /// `m`'s answer through `f`.
-    let map (f: 'T -> 'U) (m: Step<'T>) : Step<'U> =
-        Step(Then(work m, (fun o -> Done(box (f (unbox<'T> o))))))
+    /// `m`'s answer through `f`: at once when `m` is answered.
+    let inline map ([<InlineIfLambda>] f: 'T -> 'U) (m: Step<'T>) : Step<'U> =
+        match m with
+        | Answered x -> Answered(f x)
+        | Pending w -> Pending(Then(w, (fun o -> Done(box (f (unbox<'T> o))))))
 
-    /// The work `f` describes, begun only when the machine reaches it.
-    let delay (f: unit -> Step<'T>) : Step<'T> = Step(Later(fun () -> work (f ())))
+    /// The work `f` describes, begun only when the machine reaches it: what a part that holds parts is
+    /// written in, so that a walk never calls itself on the stack.
+    let inline delay ([<InlineIfLambda>] f: unit -> Step<'T>) : Step<'T> = Pending(Later(fun () -> work (f ())))
+
+    /// [[fold]] from the part at `at`, with `state` gathered from the parts before it.
+    let rec private foldFrom
+        (part: int -> 'X -> Step<Result<'Y, 'E>>)
+        (add: 'S -> 'Y -> 'S)
+        (finish: 'S -> 'R)
+        (at: int)
+        (state: 'S)
+        (parts: 'X list)
+        : Step<Result<'R, 'E>> =
+        let mutable at = at
+        let mutable state = state
+        let mutable parts = parts
+        let mutable next = ValueNone
+
+        while next.IsNone do
+            match parts with
+            | [] -> next <- ValueSome(Answered(Ok(finish state)))
+            | x :: rest ->
+                match part at x with
+                | Answered(Ok y) ->
+                    state <- add state y
+                    parts <- rest
+                    at <- at + 1
+                | Answered(Error e) -> next <- ValueSome(Answered(Error e))
+                | Pending w ->
+                    let before = state
+                    let after = at + 1
+
+                    next <-
+                        ValueSome(
+                            Pending(
+                                Then(
+                                    w,
+                                    fun o ->
+                                        match unbox<Result<'Y, 'E>> o with
+                                        | Ok y -> work (foldFrom part add finish after (add before y) rest)
+                                        | Error e -> Done(box (Error e: Result<'R, 'E>))
+                                )
+                            )
+                        )
+
+        next.Value
+
+    /// Each part's answer, `part` given its position and the part, in order, added to `state` by `add`,
+    /// and the whole made by `finish`; or the first refusal. A plain loop takes every part answered at
+    /// once, so only a part that holds parts reaches the machine, and a list of any length is taken
+    /// without a frame per item.
+    let fold
+        (part: int -> 'X -> Step<Result<'Y, 'E>>)
+        (add: 'S -> 'Y -> 'S)
+        (state: 'S)
+        (finish: 'S -> 'R)
+        (parts: 'X list)
+        : Step<Result<'R, 'E>> =
+        foldFrom part add finish 0 state parts
+
+    /// Each part's answer, in order, up to the first refusal ([[fold]]).
+    let collect (part: int -> 'X -> Step<Result<'Y, 'E>>) (parts: 'X list) : Step<Result<'Y list, 'E>> =
+        fold part (fun acc y -> y :: acc) [] List.rev parts
 
     /// Every step's answer, in order: each is run, whatever the ones before it answered.
     let all (steps: Step<'T> list) : Step<'T list> =
-        let rec go (acc: 'T list) (rest: Step<'T> list) : Step<'T list> =
-            match rest with
-            | [] -> ret (List.rev acc)
-            | s :: tail -> s |> bind (fun x -> go (x :: acc) tail)
-
-        delay (fun () -> go [] steps)
+        collect (fun _ -> map (fun x -> (Ok x: Result<'T, unit>))) steps
+        |> map (Result.defaultValue [])
 
     /// Perform the work, with its pending continuations on a stack in the heap.
     let run (m: Step<'T>) : 'T =
-        let pending = System.Collections.Generic.Stack<obj -> Work>()
-        let mutable current = work m
-        let mutable answer: obj = null
-        let mutable finished = false
+        match m with
+        | Answered x -> x
+        | Pending w ->
+            let pending = System.Collections.Generic.Stack<obj -> Work>()
+            let mutable current = w
+            let mutable answer: obj = null
+            let mutable finished = false
 
-        while not finished do
-            match current with
-            | Then(w, k) ->
-                pending.Push k
-                current <- w
-            | Later f -> current <- f ()
-            | Done o ->
-                if pending.Count = 0 then
-                    answer <- o
-                    finished <- true
-                else
-                    current <- pending.Pop () o
+            while not finished do
+                match current with
+                | Then(w, k) ->
+                    pending.Push k
+                    current <- w
+                | Later f -> current <- f ()
+                | Done o ->
+                    if pending.Count = 0 then
+                        answer <- o
+                        finished <- true
+                    else
+                        current <- pending.Pop () o
 
-        unbox<'T> answer
+            unbox<'T> answer
 
 /// The `step { }` expression.
 type internal StepBuilder() =
-    member _.Return(x: 'T) : Step<'T> = Step.ret x
-    member _.ReturnFrom(m: Step<'T>) : Step<'T> = m
-    member _.Bind(m: Step<'T>, f: 'T -> Step<'U>) : Step<'U> = Step.bind f m
-    member _.Delay(f: unit -> Step<'T>) : Step<'T> = Step.delay f
+    member inline _.Return(x: 'T) : Step<'T> = Step.ret x
+    member inline _.ReturnFrom(m: Step<'T>) : Step<'T> = m
+    member inline _.Bind(m: Step<'T>, [<InlineIfLambda>] f: 'T -> Step<'U>) : Step<'U> = Step.bind f m
+    member inline _.Delay([<InlineIfLambda>] f: unit -> Step<'T>) : Step<'T> = Step.delay f
 
 [<AutoOpen>]
 module internal StepExpression =
