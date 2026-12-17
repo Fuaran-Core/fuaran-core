@@ -6,6 +6,6 @@
   cap did so at 119. They now run on a stack in the heap, so a value 10,000 levels deep is written, checked as a
   declared default and printed by both backends on a one-megabyte thread, and a 512-level document is read, both
   ways, on a 256-kilobyte one, Debug and Release. The omit-at-default test compares a value with its default without
-  recursion, as F#'s equality compares it. A printed value's text is composed once rather than copied at each
-  level, so printing a 10,000-deep value takes a fifth of a second, not several. At an ordinary depth each walk
-  allocates more (a quarter to a half) and takes longer (see D319).
+  recursion, as F#'s equality compares it. Printing a 10,000-deep value takes a few seconds, each level's text
+  made from its parts'. At an ordinary depth the encoder and the check take at most a tenth longer, the readers
+  up to a quarter where most members nest, and the printers up to a half (see D319).

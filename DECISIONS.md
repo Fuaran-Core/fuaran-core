@@ -365,22 +365,29 @@ ruled that a value is written, checked and printed at any depth, with no limit; 
 presence-keyed case, the node envelope and the omit-at-default test, which encodes a default inside an encoding),
 `Decode`'s ordinary and strict readings, and the check's walk over a declared value (`Encode.dropped`, moved from
 `Declare`, which is held to its length) are the same arms in the same order, run as steps a loop drives from a stack
-in the heap (`Step`, internal). A refusal is built as before, its path grown as each step returns. The cycle guard
-of D318.4 enters a default's scope before its encoding and leaves it when that step is done. The omit-at-default test
-compares a value with its default by an explicit stack of pairs, each scalar as F# compares it (a NaN equal to
-nothing, 0.0 equal to -0.0).
+in the heap (`Step`, internal). Only a part that holds parts goes to that loop: a scalar, an enum, a text scalar, a
+sentinel or a verbatim value, and their refusals, are answered at once, and a walk over members, items or entries
+takes the answered ones in a plain loop, so a list of 100,000 scalars is taken on a 256-kilobyte stack. A refusal is
+built as before, its path grown as each step returns. The cycle guard of D318.4 enters a default's scope before its
+encoding and leaves it when that step is done. The omit-at-default test compares a value with its default by an
+explicit stack of pairs, each scalar as F# compares it (a NaN equal to nothing, 0.0 equal to -0.0).
 
 **D319.3 — the printers answer; they do not call back.** The generator may inline no IDL internal (D129), so it has
 its own walk: a printer answers a text, or the values it needs printed (each at its type, or the refusal in its
 place) and how its text is made from theirs. One loop prints what is needed from a heap stack, every need in order,
-and answers a value's first refusal among them, which is what a list's printing answered. The value printers of
-both backends and the declared-literal printers (the F# literal and the TypeScript omit test) run on it. A text is
-composed over marks and written out once, so a deep value's text is not copied once per level: printing a
-10,000-deep value took 1.8 s (F#) and 5.6 s (TypeScript) in Debug, and takes 0.2 s.
+and answers a value's first refusal among them, which is what a list's printing answered. The value printers of both
+backends and the declared-literal printers (the F# literal and the TypeScript omit test) run on it. Each level's
+text is made from its parts' texts, as the recursive printers made it, so a deep value's text is copied once per
+level: printing a 10,000-deep value takes 1.6 s (F#) and 5.0 s (TypeScript) in Debug, 1.7 s and 3.8 s in Release,
+which a printer that runs when code is generated can afford.
 
-**What it costs.** At an ordinary depth, medians of five, Release, each tree run alone and the two interleaved:
-the encoder and the check take at most 16 % longer, the readers 1 to 38 %, the printers 38 to 85 % (a few
-microseconds a value); each allocates 5 to 49 % more.
+**What it costs.** At an ordinary depth, medians of eleven, Release, each tree run alone and the two interleaved:
+the encoder and the check take 1 to 9 % longer on a nested value and at most 13 % on a list of 200 records, and
+every walk is within 10 % on a flat record of 24 members; the reader takes 13 to 21 % longer and the strict reading
+17 to 25 % where most members hold parts. The cost is per level of nesting, not per member: a part that holds parts
+is one deferred step, a continuation for each walk it is read through, and its answer boxed for the loop, some 330
+bytes a level for the reader, 700 for the strict reading and 410 for the encoder. The printers take 40 to 50 %
+longer (a few microseconds a value). Each walk allocates at most 22 % more.
 
 **Not changed here.** The vocabulary artifact's writer and reader and the generated modules' artifact stamp walk a
 declared default through `Codec.recursive`, which recurses; a default deep enough is refused by none of them and
