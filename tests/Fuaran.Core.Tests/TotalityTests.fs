@@ -1582,6 +1582,237 @@ let tests =
                   (Ok(Float 0.0))
                   "one value deviates by nothing"
 
+          testCase "StdDev of values whose squared deviations fall below the normal range is the value, not zero"
+          <| fun _ ->
+              let floats (xs: float list) =
+                  column "f" FloatType (xs |> List.map Float)
+
+              let near (expected: float) (r: Result<Cell, AggregateError>) (label: string) =
+                  match r with
+                  | Ok(Float f) when abs (f - expected) <= abs expected * 1e-15 -> ()
+                  | other -> failtestf "%s: expected about %g, got %A" label expected other
+
+              near 1e-200 (Column.aggregate StdDev (floats [ 1e-200; 3e-200 ])) "two values a squared deviation loses"
+              near 1e-160 (Column.aggregate StdDev (floats [ 1e-160; 3e-160 ])) "squares in the subnormal range"
+              near 5e-321 (Column.aggregate StdDev (floats [ 0.0; 1e-320 ])) "a subnormal spread"
+              near 2e-300 (Column.aggregate StdDev (floats [ -2e-300; 2e-300; 2e-300; -2e-300 ])) "four values"
+
+              near
+                  1e-200
+                  (Column.aggregate
+                      StdDev
+                      (column
+                          "d"
+                          DecimalType
+                          [ Decimal("0." + String.replicate 199 "0" + "1")
+                            Decimal("0." + String.replicate 199 "0" + "3") ]))
+                  "a decimal column reads its values at their nearest float"
+
+              Expect.equal
+                  (Column.aggregate StdDev (floats [ 1e-200; 1e-200; 1e-200 ]))
+                  (Ok(Float 0.0))
+                  "equal values deviate by nothing"
+
+              Expect.equal
+                  (answer (Column.aggregate StdDev (floats [ -0.0; -0.0 ])))
+                  (answer (Ok(Float 0.0)))
+                  "-0 deviates by +0"
+
+          testCase
+              "StdDev and the effective n answer the bits they answered wherever the plain formula stayed in the normal range"
+          <| fun _ ->
+              let minNormal = BitConverter.Int64BitsToDouble 0x0010000000000000L
+              let rng = Random 20261217
+
+              // A magnitude anywhere in the float range, the subnormals included: a significand in
+              // [1, 2) times two to an exponent drawn whole, built by doubling and halving, which is exact
+              // until the last step into the subnormals.
+              let magnitude () =
+                  let mutable x = 1.0 + rng.NextDouble()
+                  let e = rng.Next(-1074, 1024)
+
+                  for _ in 1 .. abs e do
+                      x <- if e > 0 then x * 2.0 else x * 0.5
+
+                  x
+
+              // A cluster of values about one magnitude: equal values, values one step apart, values
+              // spread across a few times the magnitude, and now and then a far value or a non-finite one.
+              let draw () =
+                  let n = 1 + rng.Next 9
+                  let m = magnitude ()
+
+                  [ for _ in 1..n ->
+                        match rng.Next 12 with
+                        | 0 -> m
+                        | 1 -> BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits m + int64 (rng.Next 3))
+                        | 2 -> -m
+                        | 3 -> magnitude ()
+                        | 4 when rng.Next 20 = 0 -> [| nan; infinity; -infinity; 0.0; -0.0 |][rng.Next 5]
+                        | _ -> m * (rng.NextDouble() * 8.0 - 4.0) ]
+
+              // The answer the plain formula gives over the values doubled or halved into the middle of
+              // the range, brought back: the reference a rescued answer is held near.
+              let rescaledPlain (formula: float list -> float) (back: bool) (xs: float list) =
+                  let top = xs |> List.map abs |> List.max
+                  let mutable k = 0
+                  let mutable t = top
+
+                  while t > 0.0 && t < 1.0 do
+                      t <- t * 2.0
+                      k <- k + 1
+
+                  while t >= 2.0 do
+                      t <- t * 0.5
+                      k <- k - 1
+
+                  let scaled =
+                      xs
+                      |> List.map (fun x ->
+                          let mutable y = x
+
+                          for _ in 1 .. abs k do
+                              y <- if k > 0 then y * 2.0 else y * 0.5
+
+                          y)
+
+                  let mutable r = formula scaled
+
+                  if back then
+                      for _ in 1 .. abs k do
+                          r <- if k > 0 then r * 0.5 else r * 2.0
+
+                  r
+
+              // Near the reference: within a relative 1e-13, or, where the spread is at the last place of
+              // the values themselves and no formula resolves it, within a few of those places.
+              let near (xs: float list) (expected: float) (got: float) =
+                  let top = xs |> List.map abs |> List.max
+
+                  abs (got - expected)
+                  <= abs expected * 1e-13
+                     + float xs.Length * 4.0 * 2.220446049250313e-16 * top
+                     + 5e-324
+
+              // The StdDev formula as it stood: the mean, the squared deviations added left to right.
+              let plainStdDev (xs: float list) =
+                  let n = float xs.Length
+                  let mean = List.fold (+) 0.0 xs / n
+                  sqrt (List.fold (fun acc x -> acc + (x - mean) * (x - mean)) 0.0 xs / n)
+
+              let plainMeanSquare (xs: float list) =
+                  let n = float xs.Length
+                  let mean = List.fold (+) 0.0 xs / n
+                  List.fold (fun acc x -> acc + (x - mean) * (x - mean)) 0.0 xs / n
+
+              // The form the overflow took, as it stood: a Welford recurrence over the values halved
+              // until the largest magnitude is at most one.
+              let welfordHalved (xs: float list) =
+                  let maxAbs = xs |> List.map abs |> List.max
+                  let mutable scale = 1.0
+
+                  while maxAbs * scale > 1.0 do
+                      scale <- scale * 0.5
+
+                  let mutable mean = 0.0
+                  let mutable m2 = 0.0
+                  let mutable k = 0
+
+                  for x in xs do
+                      k <- k + 1
+                      let y = x * scale
+                      let d = y - mean
+                      mean <- mean + d / float k
+                      m2 <- m2 + d * (y - mean)
+
+                  sqrt (m2 / float k) / scale
+
+              let before (xs: float list) : Result<Cell, AggregateError> =
+                  let plain = plainStdDev xs
+
+                  if isFinite plain || not (List.forall isFinite xs) then
+                      Ok(Float plain)
+                  else
+                      let s = welfordHalved xs
+
+                      if isFinite s then
+                          Ok(Float s)
+                      else
+                          Error(AggregateOverflow "f: stddev overflowed the float range")
+
+              let mutable kept = 0
+              let mutable rescued = 0
+              let mutable moved = 0
+
+              for _ in 1..200000 do
+                  let xs = draw ()
+                  let after = Column.aggregate StdDev (column "f" FloatType (xs |> List.map Float))
+                  let plain = plainStdDev xs
+
+                  if not (List.forall isFinite xs && isFinite plain && plainMeanSquare xs < minNormal) then
+                      // A value not finite, the overflow the halved form always took, or the normal range:
+                      // the answer it gave, to the bit.
+                      kept <- kept + 1
+
+                      if answer after <> answer (before xs) then
+                          failtestf "StdDev %A: was %A, is %A" xs (before xs) after
+                  else
+                      rescued <- rescued + 1
+                      let expected = rescaledPlain plainStdDev true xs
+
+                      match after with
+                      | Ok(Float g) when near xs expected g ->
+                          if answer after <> answer (Ok(Float plain)) then
+                              moved <- moved + 1
+
+                              // Only an answer that was not the formula's own moves.
+                              if answer (Ok(Float plain)) = answer (Ok(Float expected)) then
+                                  failtestf "StdDev %A: the answer %g was the formula's, and moved to %g" xs plain g
+                      | other -> failtestf "StdDev %A: expected about %g, got %A" xs expected other
+
+              Expect.isGreaterThan kept 80000 "the normal range was drawn"
+              Expect.isGreaterThan rescued 20000 "and the values whose squares leave it"
+              Expect.isGreaterThan moved 10000 "and the answers the fix moves"
+
+              // The effective n as it stood: (Σw · Σw) / Σw², a refusal where it was not finite.
+              let plainEffective (ws: float list) =
+                  let sw = List.fold (+) 0.0 ws
+                  let sww = List.fold (fun acc w -> acc + w * w) 0.0 ws
+                  sw, sww, (sw * sw) / sww
+
+              let mutable keptN = 0
+              let mutable rescuedN = 0
+
+              for _ in 1..200000 do
+                  let ws = draw () |> List.filter isFinite |> List.map abs
+
+                  if not ws.IsEmpty then
+                      let values = column "x" FloatType (ws |> List.map (fun _ -> Float 1.0))
+                      let weights = column "w" FloatType (ws |> List.map Float)
+                      let after = Column.aggregateWeighted EffectiveN values weights
+                      let sw, sww, plain = plainEffective ws
+
+                      if sw = 0.0 then
+                          Expect.equal after (Ok Null) "weights summing to zero"
+                      elif sww >= minNormal && isFinite (sw * sw) then
+                          keptN <- keptN + 1
+
+                          if answer after <> answer (Ok(Float plain)) then
+                              failtestf "EffectiveN %A: was %g, is %A" ws plain after
+                      else
+                          rescuedN <- rescuedN + 1
+
+                          let expected = rescaledPlain (fun s -> let _, _, a = plainEffective s in a) false ws
+
+                          match after with
+                          | Ok(Float g) when abs (g - expected) <= expected * 1e-13 ->
+                              if isFinite plain && plain = expected && g <> plain then
+                                  failtestf "EffectiveN %A: the answer %g was the formula's, and moved to %g" ws plain g
+                          | other -> failtestf "EffectiveN %A: expected about %g, got %A" ws expected other
+
+              Expect.isGreaterThan keptN 80000 "the normal range was drawn"
+              Expect.isGreaterThan rescuedN 20000 "and the weights whose squares or total leave it"
+
           testCase "the refusals keep their precedence in one pass"
           <| fun _ ->
               let huge = String.replicate 400 "9"

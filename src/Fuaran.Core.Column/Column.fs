@@ -549,6 +549,36 @@ module Column =
     let private isFiniteFloat (f: float) : bool =
         not (System.Double.IsNaN f || System.Double.IsInfinity f)
 
+    /// The smallest positive normal float, 2^-1022. A quantity below it has lost significand bits.
+    let private minNormal = 2.2250738585072014e-308
+
+    /// The power of two a column of finite values is multiplied by so that its largest magnitude
+    /// lies in (1/2, 1]: halved while that magnitude is above one, and doubled while it is at most a
+    /// half, up to 2^1000. Multiplying by it is exact, except where a value far below the largest
+    /// is halved into the subnormals; past 2^1000 every value and every difference of two is at
+    /// least 2^-74, and its square normal, so no larger power is needed. A largest magnitude of zero
+    /// takes one.
+    let private powerOfTwoScale (maxAbs: float) : float =
+        let mutable scale = 1.0
+
+        while maxAbs * scale > 1.0 do
+            scale <- scale * 0.5
+
+        while maxAbs > 0.0 && maxAbs * scale <= 0.5 && scale < 1.0715086071862673e301 do
+            scale <- scale * 2.0
+
+        scale
+
+    /// The largest magnitude among `xs`, zero for none.
+    let private largestMagnitude (xs: ResizeArray<float>) : float =
+        let mutable maxAbs = 0.0
+
+        for x in xs do
+            if abs x > maxAbs then
+                maxAbs <- abs x
+
+        maxAbs
+
     /// The mean and the POPULATION standard deviation of finite values, computed so that no
     /// intermediate leaves the float range (Phase 306) — the path `aggregate` takes only when the
     /// plain formulas overflowed on finite input. The values are scaled by a power of two (exact
@@ -558,17 +588,7 @@ module Column =
     /// results are scaled back. Both answers are bounded by the largest input magnitude, so
     /// scaling back cannot overflow except by the last rounding, which the caller names.
     let private scaledMoments (xs: ResizeArray<float>) : float * float =
-        let mutable maxAbs = 0.0
-
-        for x in xs do
-            if abs x > maxAbs then
-                maxAbs <- abs x
-
-        let mutable scale = 1.0
-
-        while maxAbs * scale > 1.0 do
-            scale <- scale * 0.5
-
+        let scale = powerOfTwoScale (largestMagnitude xs)
         let mutable mean = 0.0
         let mutable m2 = 0.0
         let mutable k = 0
@@ -762,8 +782,31 @@ module Column =
             else
                 finiteOr col "mean" (fst (scaledMoments (refold ()).Kept))
 
-    /// `StdDev`, the POPULATION form, over the kept numbers: the plain second moment, recomputed by
-    /// `scaledMoments` where it overflowed over finite input.
+    /// The plain population standard deviation of finite values, over the values multiplied by the
+    /// power of two that brings the largest magnitude into (1/2, 1] (`powerOfTwoScale`), and divided by
+    /// it after, rounding once: the plain formula run where its mean squared deviation is normal, so
+    /// it answers small values what it answers their multiples in the middle of the range.
+    let private rescaledStdDev (xs: ResizeArray<float>) : float =
+        let scale = powerOfTwoScale (largestMagnitude xs)
+        let n = float xs.Count
+        let mutable total = 0.0
+
+        for x in xs do
+            total <- total + x * scale
+
+        let mean = total / n
+        let mutable squares = 0.0
+
+        for x in xs do
+            let d = x * scale - mean
+            squares <- squares + d * d
+
+        sqrt (squares / n) / scale
+
+    /// `StdDev`, the POPULATION form, over the kept numbers: the plain second moment; recomputed by
+    /// `scaledMoments` where it overflowed over finite input, and by `rescaledStdDev` where the mean
+    /// squared deviation fell below the normal range — where the squared deviations lost their bits
+    /// or vanished, as `StdDev [1e-200; 3e-200]` answered 0. Equal values still answer `0`.
     let private floatStdDev (col: Column) (acc: FloatAcc) : Result<Cell, AggregateError> =
         if acc.Numbers = 0 then
             Ok Null
@@ -775,10 +818,13 @@ module Column =
             for x in acc.Kept do
                 squares <- squares + (x - mean) * (x - mean)
 
-            let deviation = sqrt (squares / n)
+            let meanSquare = squares / n
+            let deviation = sqrt meanSquare
 
-            if isFiniteFloat deviation || not acc.AllFinite then
+            if not acc.AllFinite || (isFiniteFloat deviation && meanSquare >= minNormal) then
                 Ok(Float deviation)
+            elif isFiniteFloat deviation then
+                Ok(Float(rescaledStdDev acc.Kept))
             else
                 finiteOr col "stddev" (snd (scaledMoments acc.Kept))
 
@@ -1242,7 +1288,10 @@ module Column =
     /// each overflowed an intermediate — a sum, or a square — though the answer is representable.
     /// Each is computed by its plain formula first; where that leaves the float range while every
     /// input was finite, `Median` halves before it adds, and `Mean` and `StdDev` are recomputed by
-    /// a scaled Welford recurrence (`scaledMoments`), whose intermediates cannot overflow. A float
+    /// a scaled Welford recurrence (`scaledMoments`), whose intermediates cannot overflow. Where
+    /// `StdDev`'s mean squared deviation falls below the normal range over finite input, as it does
+    /// for deviations below about `1e-154`, whose squares lose their bits, its plain formula is run
+    /// again over the values scaled by a power of two, and the answer scaled back. A float
     /// `Sum` has no such second form — the running total is the answer — so a total that leaves
     /// the range over finite input is a named `AggregateOverflow`, as an int `Sum` past int32
     /// always was. A column that itself HOLDS a NaN or an infinity is a different matter: the
@@ -1380,7 +1429,9 @@ module Column =
     ///  - `WeightedVariance = Σ wᵢ((xᵢ − m)(xᵢ − m)) / Σw`, `m` the weighted mean of a FIRST pass —
     ///    two passes, never the one-pass expansion `Σwx²/Σw − m²`, which cancels — and
     ///    POPULATION-scaled (by `Σw`), as `StdDev` divides by `n`.
-    ///  - `EffectiveN = (Σw · Σw) / Σw²` (Kish), `Σw²` the running total of `wᵢ · wᵢ`.
+    ///  - `EffectiveN = (Σw · Σw) / Σw²` (Kish), `Σw²` the running total of `wᵢ · wᵢ`. Where `Σw · Σw`
+    ///    is not finite or `Σw²` is below the normal range, the same fold over the weights scaled by a
+    ///    power of two, which leaves the ratio as it is: weights near `1e-162` or a total above `1e154`.
     ///
     /// Each is a `Float` (`aggType`), a decimal read at its nearest float as `Mean` reads one. Over
     /// weights of one, `WeightedSum` is a float `Sum`'s bits and `WeightedMean` is `Mean`'s (`1 · x`
@@ -1394,8 +1445,8 @@ module Column =
     /// decimal refusals, and a column of no numbers as `InvalidWeight`); then the first present
     /// weight, in row order, that is negative or not finite (`InvalidWeight`), whether or not its
     /// value is present. An answer that leaves the float range while every value read was finite is
-    /// a named `AggregateOverflow` — there is no second form, as a float `Sum` has none; a value
-    /// column that holds a NaN or an infinity answers what IEEE arithmetic gives.
+    /// a named `AggregateOverflow` — there is no second form but `EffectiveN`'s, as a float `Sum`
+    /// has none; a value column that holds a NaN or an infinity answers what IEEE arithmetic gives.
     let aggregateWeighted (fn: AggFn) (values: Column) (weights: Column) : Result<Cell, AggregateError> =
         let n = length values
 
@@ -1474,8 +1525,28 @@ module Column =
                                         squares <- squares + ws[i] * (d * d)
 
                                 Some(squares / sw, finite)
-                            // It reads only the weights, each finite (checked above).
-                            | EffectiveN -> Some((sw * sw) / sww, true)
+                            // It reads only the weights, each finite (checked above). Where the total's
+                            // square or the sum of squares left the normal range, the weights are
+                            // recomputed at a power of two (`powerOfTwoScale`), which the ratio does not see.
+                            | EffectiveN when sww >= minNormal && isFiniteFloat (sw * sw) -> Some((sw * sw) / sww, true)
+                            | EffectiveN ->
+                                let mutable maxW = 0.0
+
+                                for i in 0 .. n - 1 do
+                                    if xPresent[i] && wPresent[i] && ws[i] > maxW then
+                                        maxW <- ws[i]
+
+                                let scale = powerOfTwoScale maxW
+                                let mutable s = 0.0
+                                let mutable ss = 0.0
+
+                                for i in 0 .. n - 1 do
+                                    if xPresent[i] && wPresent[i] then
+                                        let w = ws[i] * scale
+                                        s <- s + w
+                                        ss <- ss + w * w
+
+                                Some((s * s) / ss, true)
                             | Sum
                             | Mean
                             | Min

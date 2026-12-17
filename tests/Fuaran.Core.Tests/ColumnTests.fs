@@ -982,6 +982,32 @@ let tests =
                       (Ok Null)
                       "no present pair is Null"
 
+          testCase "the effective n is unchanged by a common scale, however small or large the weights"
+          <| fun _ ->
+              let values = mkCol "x" FloatType [ Float 1.0; Float 2.0; Float 3.0 ]
+
+              let effective (ws: float list) =
+                  Column.aggregateWeighted EffectiveN values (mkCol "w" FloatType (ws |> List.map Float))
+
+              let near (expected: float) (r: Result<Cell, AggregateError>) (label: string) =
+                  match r with
+                  | Ok(Float f) when abs (f - expected) <= expected * 1e-15 -> ()
+                  | other -> failtestf "%s: expected about %g, got %A" label expected other
+
+              for w in [ 1.6e-162; 1e-200; 1e-310; 5e-324; 1e154; 1e200; 1.7e308 ] do
+                  near 3.0 (effective [ w; w; w ]) (sprintf "three equal weights of %g" w)
+
+              // (1 + 2 + 3)² / (1 + 4 + 9) = 36 / 14, at every scale.
+              let unscaled =
+                  match effective [ 1.0; 2.0; 3.0 ] with
+                  | Ok(Float f) -> f
+                  | other -> failtestf "unscaled: %A" other
+
+              for s in [ 1e-200; 1e-320; 1e200; 5e307 ] do
+                  near unscaled (effective [ s; 2.0 * s; 3.0 * s ]) (sprintf "weights 1, 2, 3 times %g" s)
+
+              near 1.0 (effective [ 1e300; 1e-300; 0.0 ]) "a weight far below the largest counts for nothing"
+
           testCase "a negative or non-finite weight is refused by name, never skipped"
           <| fun _ ->
               let values = mkCol "x" FloatType [ Float 1.0; Null; Float 3.0 ]
