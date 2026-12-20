@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "description": "A Core-owned vector family (Phase 913). SELF-ENUMERATED, as apply/ is: not indexed by the corpus root manifest.json. `vectors` counts the family's vectors. `adoption` is per host and is DATA: a host whose entry reads `proposed` reports the family BY NAME rather than skipping it, and flips its own entry in the change-set that lands its leg.",
+  "families": [
+    { "id": "arrowIpc", "kind": "vectors", "file": "arrow-ipc.json", "vectors": 21, "adoption": { "fuaran": { "status": "adopted", "cases": 21 }, "fuaran-ts": { "status": "proposed" }, "fuaran-py": { "status": "proposed" }, "fuaran-go": { "status": "proposed" }, "fuaran-rs": { "status": "proposed" }, "fuaran-core-rs": { "status": "proposed" }, "fuaran-core-go": { "status": "proposed" }, "fuaran-core-py": { "status": "proposed" } }, "description": "Apache Arrow IPC V5 stream round-trip, dictionary-encoded Utf8, Decimal128, UTC Timestamp and adversarial LangSec refusal vectors over Fuaran.Core.Column (Phase 913, DECISIONS.md D321)." }
+  ]
+}

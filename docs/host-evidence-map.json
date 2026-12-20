@@ -500,6 +500,7 @@
     {"model":"WireVersioning","rows":["evolution-classify-sound","evolution-additive-monotone","evolution-preserve-exact","evolution-unknown-transport-only","evolution-bump-refuses-at-the-edge","evolution-field-additive-monotone"]}
   ],
   "referenceOnly": [
+    {"family":"arrowIpc","file":"conformance/arrow/arrow-ipc.json","cases":21},
     {"family":"skeletonDiff","file":"conformance/diff/skeleton-diff.json","cases":14},
     {"family":"encodingProfile","file":"conformance/encoding/encoding-profiles.json","cases":47},
     {"family":"identity","file":"conformance/identity/identity.json","cases":9},

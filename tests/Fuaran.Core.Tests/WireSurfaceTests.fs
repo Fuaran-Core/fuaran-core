@@ -521,7 +521,9 @@ let internal notWire: (string * string) list =
       "Fuaran.Core.ContentAddress", "a digest of a document's canonical text; emits no document of its own"
       "Fuaran.Core.Unit", "a unit's canonical text is a string another package's document carries; emits no document"
       "Fuaran.Core.Text",
-      "the text kernel: an escaped string, a hash and a digest are fragments other packages' documents carry; emits no document" ]
+      "the text kernel: an escaped string, a hash and a digest are fragments other packages' documents carry; emits no document"
+      "Fuaran.Core.Column.Arrow",
+      "an Apache Arrow IPC binary stream codec over Fuaran.Core.Column (pinned under conformance/arrow/); emits binary frames, not a Wire JSON document" ]
 
 /// Build every document of one root: `(name, emitted bytes)`, plus the construction logs for the
 /// per-case documents so the suite can prove each reached its case.

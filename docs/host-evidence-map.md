@@ -183,6 +183,7 @@ Certified against the reference implementation alone, so a host passing one offe
 
 | Family | File | Cases |
 |---|---|---|
+| `arrowIpc` | [`conformance/arrow/arrow-ipc.json`](../conformance/arrow/arrow-ipc.json) | 21 |
 | `skeletonDiff` | [`conformance/diff/skeleton-diff.json`](../conformance/diff/skeleton-diff.json) | 14 |
 | `encodingProfile` | [`conformance/encoding/encoding-profiles.json`](../conformance/encoding/encoding-profiles.json) | 47 |
 | `identity` | [`conformance/identity/identity.json`](../conformance/identity/identity.json) | 9 |

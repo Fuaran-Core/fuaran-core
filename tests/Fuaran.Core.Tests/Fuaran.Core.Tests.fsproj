@@ -598,6 +598,8 @@
     <Compile Include="HashedPathEncodingTests.fs" />
     <!-- Phase 877 - every generator entry takes a checked vocabulary. Appended (append-only). -->
     <Compile Include="IdlCheckedVocabularyTests.fs" />
+    <!-- Phase 913 - Apache Arrow IPC zero-copy stream codec, LangSec decoder refusals and conformance vectors. Appended (append-only). -->
+    <Compile Include="ColumnArrowTests.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
   <ItemGroup>
@@ -629,6 +631,7 @@
     <ProjectReference Include="..\..\src\Fuaran.Core.ContentAddress\Fuaran.Core.ContentAddress.fsproj" />
     <ProjectReference Include="..\..\src\Fuaran.Core.Unit\Fuaran.Core.Unit.fsproj" />
     <ProjectReference Include="..\..\src\Fuaran.Core.Relation\Fuaran.Core.Relation.fsproj" />
+    <ProjectReference Include="..\..\src\Fuaran.Core.Column.Arrow\Fuaran.Core.Column.Arrow.fsproj" />
     <!-- Phase 131 — the F*-extracted oracle (never packed; see proofs/README.md). -->
     <ProjectReference Include="..\..\proofs\oracle\Fuaran.Core.Proofs.Oracle.fsproj" />
     <!-- Phase 482 — the oracle CLI, run as a process by OracleCliTests.fs (its copy in this output). -->

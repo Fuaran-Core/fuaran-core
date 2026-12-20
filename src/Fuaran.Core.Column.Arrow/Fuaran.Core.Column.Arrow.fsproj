@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>true</IsPackable>
+    <PackageId>Fuaran.Core.Column.Arrow</PackageId>
+    <Description>Fuaran.Core.Column.Arrow — total, zero-copy Apache Arrow IPC stream and record-batch codec over Fuaran.Core.Column: 64-byte-aligned primitive, LSB-first validity-bitmap, Decimal128, Date32, UTC Timestamp, Utf8 and dictionary-encoded Utf8 buffers with bijective Field metadata, zero-copy ReadOnlyMemory&lt;byte&gt; slicing on .NET, portable byte[] entry points for Fable, and typed LangSec refusal errors over untrusted frames. FSharp.Core only, zero third-party dependencies.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="ArrowTypes.fs" />
+    <Compile Include="ArrowPrimitives.fs" />
+    <Compile Include="ArrowFlatBuffers.fs" />
+    <Compile Include="ArrowIpc.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Fuaran.Core.Text\Fuaran.Core.Text.fsproj" />
+    <ProjectReference Include="..\Fuaran.Core.Unit\Fuaran.Core.Unit.fsproj" />
+    <ProjectReference Include="..\Fuaran.Core.Column\Fuaran.Core.Column.fsproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="FSharp.Core" />
+  </ItemGroup>
+</Project>

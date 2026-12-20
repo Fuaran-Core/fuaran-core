@@ -1,0 +1,189 @@
+# Fuaran.Core.Column.Arrow — public contract surface (Phase 183).
+# GENERATED from the built assembly's IL metadata. Do not hand-edit: regenerate with
+#   CORE_APPROVE_API=1 dotnet run --project tests/Fuaran.Core.Tests
+# and stage the baselines you meant to move BY NAME — the switch rewrites them all.
+# One ordinal-sorted line per externally-visible type, member, record field and union case.
+# See STABILITY.md "Public-surface baselines" for what each move class means.
+attribute Fuaran.Core.ArrowBatchView NoComparison
+attribute Fuaran.Core.ArrowBatchView NoEquality
+attribute Fuaran.Core.ArrowColumnView NoComparison
+attribute Fuaran.Core.ArrowColumnView NoEquality
+attribute Fuaran.Core.ArrowDecodeError RequireQualifiedAccess
+attribute Fuaran.Core.ArrowEncodeError RequireQualifiedAccess
+attribute Fuaran.Core.ArrowIpc RequireQualifiedAccess
+attribute Fuaran.Core.ArrowReadOptionsModule RequireQualifiedAccess
+attribute Fuaran.Core.ArrowStreamView NoComparison
+attribute Fuaran.Core.ArrowStreamView NoEquality
+attribute Fuaran.Core.ArrowWriteOptionsModule RequireQualifiedAccess
+ctor Fuaran.Core.ArrowBatchView..ctor(System.Int32, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.ArrowColumnView>)
+ctor Fuaran.Core.ArrowColumnView..ctor(Fuaran.Core.Field, System.Int32, System.Int32, System.ReadOnlyMemory`1<System.Byte>, System.ReadOnlyMemory`1<System.Byte>, System.ReadOnlyMemory`1<System.Byte>, Microsoft.FSharp.Core.FSharpOption`1<System.Int64>)
+ctor Fuaran.Core.ArrowReadOptions..ctor(System.Int32, System.Int64, System.Int32, System.Int32, System.Int32, System.Int32, System.Boolean)
+ctor Fuaran.Core.ArrowStream..ctor(Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Field>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Table>)
+ctor Fuaran.Core.ArrowStreamView..ctor(Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Field>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.ArrowBatchView>)
+ctor Fuaran.Core.ArrowWriteOptions..ctor(Microsoft.FSharp.Collections.FSharpSet`1<System.String>)
+field Fuaran.Core.ArrowDecodeError+Tags.BudgetExceeded : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.BufferCountMismatch : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.BufferOutOfBounds : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.BufferTooSmall : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.DictionaryIndexOutOfBounds : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.DuplicateColumnName : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.DuplicateSchema : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.EmptyStream : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.FieldNodeCountMismatch : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.InvalidBodyLength : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.InvalidCellValue : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.InvalidContinuationMarker : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.InvalidDecimalParameters : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.InvalidFieldMetadata : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.InvalidFieldNode : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.InvalidMetadataLength : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.InvalidUtf8 : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.InvalidValidityBuffer : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.MalformedFlatBuffer : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.MisalignedBuffer : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.MissingDictionaryBatch : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.MissingEndOfStream : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.MissingSchema : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.NonMonotonicOffsets : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.OffsetOutOfBounds : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.OverlappingBuffers : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.TrailingBytesAfterEndOfStream : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.TruncatedBody : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.TruncatedFrame : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.UnsupportedArrowType : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.UnsupportedCompression : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.UnsupportedEndianness : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.UnsupportedMessageHeader : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.UnsupportedMetadataVersion : System.Int32 (literal)
+field Fuaran.Core.ArrowDecodeError+Tags.UnsupportedTimezone : System.Int32 (literal)
+field Fuaran.Core.ArrowEncodeError+Tags.DecimalPrecisionOverflow : System.Int32 (literal)
+field Fuaran.Core.ArrowEncodeError+Tags.DecimalScaleOverflow : System.Int32 (literal)
+field Fuaran.Core.ArrowEncodeError+Tags.InvalidTable : System.Int32 (literal)
+field Fuaran.Core.ArrowEncodeError+Tags.SchemaMismatch : System.Int32 (literal)
+field Fuaran.Core.ArrowEncodeError+Tags.TimestampNanosecondOverflow : System.Int32 (literal)
+method Fuaran.Core.ArrowIpc.readStream(System.ReadOnlyMemory`1<System.Byte>) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.ArrowStream, Fuaran.Core.ArrowDecodeError>
+method Fuaran.Core.ArrowIpc.readStreamBytes(System.Byte[]) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.ArrowStream, Fuaran.Core.ArrowDecodeError>
+method Fuaran.Core.ArrowIpc.readStreamBytesWith(Fuaran.Core.ArrowReadOptions, System.Byte[]) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.ArrowStream, Fuaran.Core.ArrowDecodeError>
+method Fuaran.Core.ArrowIpc.readStreamView(System.ReadOnlyMemory`1<System.Byte>) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.ArrowStreamView, Fuaran.Core.ArrowDecodeError>
+method Fuaran.Core.ArrowIpc.readStreamViewWith(Fuaran.Core.ArrowReadOptions, System.ReadOnlyMemory`1<System.Byte>) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.ArrowStreamView, Fuaran.Core.ArrowDecodeError>
+method Fuaran.Core.ArrowIpc.readStreamWith(Fuaran.Core.ArrowReadOptions, System.ReadOnlyMemory`1<System.Byte>) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.ArrowStream, Fuaran.Core.ArrowDecodeError>
+method Fuaran.Core.ArrowIpc.readTable(System.ReadOnlyMemory`1<System.Byte>) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Table, Fuaran.Core.ArrowDecodeError>
+method Fuaran.Core.ArrowIpc.readTableBytes(System.Byte[]) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Table, Fuaran.Core.ArrowDecodeError>
+method Fuaran.Core.ArrowIpc.writeStream(Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Field>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Table>) : Microsoft.FSharp.Core.FSharpResult`2<System.Byte[], Fuaran.Core.ArrowEncodeError>
+method Fuaran.Core.ArrowIpc.writeStreamWith(Fuaran.Core.ArrowWriteOptions, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Field>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Table>) : Microsoft.FSharp.Core.FSharpResult`2<System.Byte[], Fuaran.Core.ArrowEncodeError>
+method Fuaran.Core.ArrowIpc.writeTable(Fuaran.Core.Table) : Microsoft.FSharp.Core.FSharpResult`2<System.Byte[], Fuaran.Core.ArrowEncodeError>
+method Fuaran.Core.ArrowIpc.writeTableWith(Fuaran.Core.ArrowWriteOptions, Fuaran.Core.Table) : Microsoft.FSharp.Core.FSharpResult`2<System.Byte[], Fuaran.Core.ArrowEncodeError>
+method Fuaran.Core.ArrowWriteOptionsModule.withDictionaryColumns(System.Collections.Generic.IEnumerable`1<System.String>) : Fuaran.Core.ArrowWriteOptions
+property Fuaran.Core.ArrowReadOptionsModule.defaults : Fuaran.Core.ArrowReadOptions { get }
+property Fuaran.Core.ArrowWriteOptionsModule.defaults : Fuaran.Core.ArrowWriteOptions { get }
+record-field Fuaran.Core.ArrowBatchView.Columns #1 : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.ArrowColumnView>
+record-field Fuaran.Core.ArrowBatchView.RowCount #0 : System.Int32
+record-field Fuaran.Core.ArrowColumnView.DictionaryId #6 : Microsoft.FSharp.Core.FSharpOption`1<System.Int64>
+record-field Fuaran.Core.ArrowColumnView.Field #0 : Fuaran.Core.Field
+record-field Fuaran.Core.ArrowColumnView.Length #1 : System.Int32
+record-field Fuaran.Core.ArrowColumnView.NullCount #2 : System.Int32
+record-field Fuaran.Core.ArrowColumnView.Offsets #4 : System.ReadOnlyMemory`1<System.Byte>
+record-field Fuaran.Core.ArrowColumnView.ValidityBitmap #3 : System.ReadOnlyMemory`1<System.Byte>
+record-field Fuaran.Core.ArrowColumnView.Values #5 : System.ReadOnlyMemory`1<System.Byte>
+record-field Fuaran.Core.ArrowReadOptions.MaxBatches #5 : System.Int32
+record-field Fuaran.Core.ArrowReadOptions.MaxBodyBytes #1 : System.Int64
+record-field Fuaran.Core.ArrowReadOptions.MaxColumns #4 : System.Int32
+record-field Fuaran.Core.ArrowReadOptions.MaxMetadataBytes #0 : System.Int32
+record-field Fuaran.Core.ArrowReadOptions.MaxRowsPerBatch #2 : System.Int32
+record-field Fuaran.Core.ArrowReadOptions.MaxTotalRows #3 : System.Int32
+record-field Fuaran.Core.ArrowReadOptions.Require64ByteAlignment #6 : System.Boolean
+record-field Fuaran.Core.ArrowStream.Batches #1 : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Table>
+record-field Fuaran.Core.ArrowStream.Schema #0 : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Field>
+record-field Fuaran.Core.ArrowStreamView.Batches #1 : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.ArrowBatchView>
+record-field Fuaran.Core.ArrowStreamView.Schema #0 : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Field>
+record-field Fuaran.Core.ArrowWriteOptions.DictionaryColumns #0 : Microsoft.FSharp.Collections.FSharpSet`1<System.String>
+type Fuaran.Core.ArrowBatchView (record)
+type Fuaran.Core.ArrowColumnView (record)
+type Fuaran.Core.ArrowDecodeError (union)
+type Fuaran.Core.ArrowDecodeError+BudgetExceeded (type)
+type Fuaran.Core.ArrowDecodeError+BufferCountMismatch (type)
+type Fuaran.Core.ArrowDecodeError+BufferOutOfBounds (type)
+type Fuaran.Core.ArrowDecodeError+BufferTooSmall (type)
+type Fuaran.Core.ArrowDecodeError+DictionaryIndexOutOfBounds (type)
+type Fuaran.Core.ArrowDecodeError+DuplicateColumnName (type)
+type Fuaran.Core.ArrowDecodeError+DuplicateSchema (type)
+type Fuaran.Core.ArrowDecodeError+FieldNodeCountMismatch (type)
+type Fuaran.Core.ArrowDecodeError+InvalidBodyLength (type)
+type Fuaran.Core.ArrowDecodeError+InvalidCellValue (type)
+type Fuaran.Core.ArrowDecodeError+InvalidContinuationMarker (type)
+type Fuaran.Core.ArrowDecodeError+InvalidDecimalParameters (type)
+type Fuaran.Core.ArrowDecodeError+InvalidFieldMetadata (type)
+type Fuaran.Core.ArrowDecodeError+InvalidFieldNode (type)
+type Fuaran.Core.ArrowDecodeError+InvalidMetadataLength (type)
+type Fuaran.Core.ArrowDecodeError+InvalidUtf8 (type)
+type Fuaran.Core.ArrowDecodeError+InvalidValidityBuffer (type)
+type Fuaran.Core.ArrowDecodeError+MalformedFlatBuffer (type)
+type Fuaran.Core.ArrowDecodeError+MisalignedBuffer (type)
+type Fuaran.Core.ArrowDecodeError+MissingDictionaryBatch (type)
+type Fuaran.Core.ArrowDecodeError+MissingEndOfStream (type)
+type Fuaran.Core.ArrowDecodeError+NonMonotonicOffsets (type)
+type Fuaran.Core.ArrowDecodeError+OffsetOutOfBounds (type)
+type Fuaran.Core.ArrowDecodeError+OverlappingBuffers (type)
+type Fuaran.Core.ArrowDecodeError+Tags (type)
+type Fuaran.Core.ArrowDecodeError+TrailingBytesAfterEndOfStream (type)
+type Fuaran.Core.ArrowDecodeError+TruncatedBody (type)
+type Fuaran.Core.ArrowDecodeError+TruncatedFrame (type)
+type Fuaran.Core.ArrowDecodeError+UnsupportedArrowType (type)
+type Fuaran.Core.ArrowDecodeError+UnsupportedEndianness (type)
+type Fuaran.Core.ArrowDecodeError+UnsupportedMessageHeader (type)
+type Fuaran.Core.ArrowDecodeError+UnsupportedMetadataVersion (type)
+type Fuaran.Core.ArrowDecodeError+UnsupportedTimezone (type)
+type Fuaran.Core.ArrowEncodeError (union)
+type Fuaran.Core.ArrowEncodeError+DecimalPrecisionOverflow (type)
+type Fuaran.Core.ArrowEncodeError+DecimalScaleOverflow (type)
+type Fuaran.Core.ArrowEncodeError+InvalidTable (type)
+type Fuaran.Core.ArrowEncodeError+SchemaMismatch (type)
+type Fuaran.Core.ArrowEncodeError+Tags (type)
+type Fuaran.Core.ArrowEncodeError+TimestampNanosecondOverflow (type)
+type Fuaran.Core.ArrowIpc (module)
+type Fuaran.Core.ArrowReadOptions (record)
+type Fuaran.Core.ArrowReadOptionsModule (module)
+type Fuaran.Core.ArrowStream (record)
+type Fuaran.Core.ArrowStreamView (record)
+type Fuaran.Core.ArrowWriteOptions (record)
+type Fuaran.Core.ArrowWriteOptionsModule (module)
+union-case Fuaran.Core.ArrowDecodeError.EmptyStream #0()
+union-case Fuaran.Core.ArrowDecodeError.MissingSchema #1()
+union-case Fuaran.Core.ArrowDecodeError.NewBudgetExceeded #18(limitName: System.String, actual: System.Int64, limit: System.Int64)
+union-case Fuaran.Core.ArrowDecodeError.NewBufferCountMismatch #22(expected: System.Int32, actual: System.Int32)
+union-case Fuaran.Core.ArrowDecodeError.NewBufferOutOfBounds #20(bufferIndex: System.Int32, offset: System.Int64, length: System.Int64, bodyLength: System.Int64)
+union-case Fuaran.Core.ArrowDecodeError.NewBufferTooSmall #26(column: System.String, kind: System.String, requiredBytes: System.Int64, actualBytes: System.Int64)
+union-case Fuaran.Core.ArrowDecodeError.NewDictionaryIndexOutOfBounds #31(column: System.String, row: System.Int32, index: System.Int64, dictionaryLength: System.Int32)
+union-case Fuaran.Core.ArrowDecodeError.NewDuplicateColumnName #34(column: System.String)
+union-case Fuaran.Core.ArrowDecodeError.NewDuplicateSchema #2(offset: System.Int32)
+union-case Fuaran.Core.ArrowDecodeError.NewFieldNodeCountMismatch #23(expected: System.Int32, actual: System.Int32)
+union-case Fuaran.Core.ArrowDecodeError.NewInvalidBodyLength #8(offset: System.Int32, length: System.Int64)
+union-case Fuaran.Core.ArrowDecodeError.NewInvalidCellValue #32(column: System.String, row: System.Int32, detail: System.String)
+union-case Fuaran.Core.ArrowDecodeError.NewInvalidContinuationMarker #5(offset: System.Int32, actual: System.UInt32)
+union-case Fuaran.Core.ArrowDecodeError.NewInvalidDecimalParameters #17(column: System.String, precision: System.Int32, scale: System.Int32, bitWidth: System.Int32)
+union-case Fuaran.Core.ArrowDecodeError.NewInvalidFieldMetadata #33(column: System.String, key: System.String, detail: System.String)
+union-case Fuaran.Core.ArrowDecodeError.NewInvalidFieldNode #24(column: System.String, length: System.Int64, nullCount: System.Int64, batchLength: System.Int64)
+union-case Fuaran.Core.ArrowDecodeError.NewInvalidMetadataLength #6(offset: System.Int32, length: System.Int32)
+union-case Fuaran.Core.ArrowDecodeError.NewInvalidUtf8 #29(column: System.String, row: System.Int32, byteOffset: System.Int32)
+union-case Fuaran.Core.ArrowDecodeError.NewInvalidValidityBuffer #25(column: System.String, detail: System.String)
+union-case Fuaran.Core.ArrowDecodeError.NewMalformedFlatBuffer #10(offset: System.Int32, detail: System.String)
+union-case Fuaran.Core.ArrowDecodeError.NewMisalignedBuffer #19(bufferIndex: System.Int32, offset: System.Int64, requiredAlignment: System.Int32)
+union-case Fuaran.Core.ArrowDecodeError.NewMissingDictionaryBatch #30(column: System.String, dictionaryId: System.Int64)
+union-case Fuaran.Core.ArrowDecodeError.NewMissingEndOfStream #3(offset: System.Int32)
+union-case Fuaran.Core.ArrowDecodeError.NewNonMonotonicOffsets #27(column: System.String, row: System.Int32, previousOffset: System.Int64, currentOffset: System.Int64)
+union-case Fuaran.Core.ArrowDecodeError.NewOffsetOutOfBounds #28(column: System.String, row: System.Int32, offset: System.Int64, dataLength: System.Int64)
+union-case Fuaran.Core.ArrowDecodeError.NewOverlappingBuffers #21(firstBufferIndex: System.Int32, secondBufferIndex: System.Int32)
+union-case Fuaran.Core.ArrowDecodeError.NewTrailingBytesAfterEndOfStream #4(offset: System.Int32, remainingBytes: System.Int32)
+union-case Fuaran.Core.ArrowDecodeError.NewTruncatedBody #9(offset: System.Int32, neededBytes: System.Int64, availableBytes: System.Int32)
+union-case Fuaran.Core.ArrowDecodeError.NewTruncatedFrame #7(offset: System.Int32, neededBytes: System.Int32, availableBytes: System.Int32)
+union-case Fuaran.Core.ArrowDecodeError.NewUnsupportedArrowType #15(column: System.String, detail: System.String)
+union-case Fuaran.Core.ArrowDecodeError.NewUnsupportedEndianness #12(endianness: System.Int16)
+union-case Fuaran.Core.ArrowDecodeError.NewUnsupportedMessageHeader #13(headerType: System.Byte)
+union-case Fuaran.Core.ArrowDecodeError.NewUnsupportedMetadataVersion #11(version: System.Int16)
+union-case Fuaran.Core.ArrowDecodeError.NewUnsupportedTimezone #16(column: System.String, timezone: System.String)
+union-case Fuaran.Core.ArrowDecodeError.UnsupportedCompression #14()
+union-case Fuaran.Core.ArrowEncodeError.NewDecimalPrecisionOverflow #3(column: System.String, row: System.Int32, value: System.String)
+union-case Fuaran.Core.ArrowEncodeError.NewDecimalScaleOverflow #2(column: System.String, row: System.Int32, scale: System.Int32)
+union-case Fuaran.Core.ArrowEncodeError.NewInvalidTable #0(error: Fuaran.Core.ColumnError)
+union-case Fuaran.Core.ArrowEncodeError.NewSchemaMismatch #1(batchIndex: System.Int32, detail: System.String)
+union-case Fuaran.Core.ArrowEncodeError.NewTimestampNanosecondOverflow #4(column: System.String, row: System.Int32, second: System.Double, fraction: System.Int32)

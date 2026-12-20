@@ -95,6 +95,8 @@
 ],"corpus":[
 {"file":"conformance/apply/manifest.json","values":37,"rootSha256":"23843c66d50e846b2d8152665495ccfea2b666724f8d7a4a064a181e15f26a14"},
 {"file":"conformance/apply/skeleton-apply.json","values":405,"rootSha256":"f12569569b77655d653e3e1745f8ddc09705778ac3701c9a948f6f6cdcbb08a2"},
+{"file":"conformance/arrow/arrow-ipc.json","values":625,"rootSha256":"ab0fe6a6a87438ae90c7b841cdf730ac8862fec48a8fa8ec2395d2c98d723297"},
+{"file":"conformance/arrow/manifest.json","values":28,"rootSha256":"c7d059433db6dc97dcba874e9a0407a110d06f7d081978400e5e44ea769e794a"},
 {"file":"conformance/chain/manifest.json","values":37,"rootSha256":"d964c3778ae06f25e7bafcc87ae238d3503cd49967fabc92e82cf8885647082a"},
 {"file":"conformance/chain/skeleton-chain.json","values":495,"rootSha256":"7d214bb61ca05085bd5d379f1d32a3462ad5fd046437b454c0fad0d0d8801815"},
 {"file":"conformance/dag/manifest.json","values":37,"rootSha256":"3b10a053c16e3c729871a8ec87225143d20339c48a9ac29f7742806ec6529068"},
