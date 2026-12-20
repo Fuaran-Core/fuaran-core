@@ -772,4 +772,40 @@ let digestOnTheSpine =
                     "v2", "3f07c27d58f766d15a1b8e5995230519d65300b44ccda4f3de9a8af7dc2b7599" ]
                   "the root Merkle digests, committed"
 
-              Expect.notEqual (snd roots[0]) (snd roots[1]) "the positive control: the profile moves the tree's digest" ]
+              Expect.notEqual (snd roots[0]) (snd roots[1]) "the positive control: the profile moves the tree's digest"
+
+          testCase "streaming ColumnCodec.encode output satisfies Canonical.isCanonical Rendering.CrossHost"
+          <| fun () ->
+              let mustCol name ty cells =
+                  match Column.ofCells name ty cells with
+                  | Ok c -> c
+                  | Error e -> failtestf "ofCells %s: %s" name (ColumnCodec.errorString e)
+
+              let sources =
+                  [ Ref "orders\n\"2026\""
+                    Embedded
+                        { Schema =
+                            [ Field.create "z" IntType
+                              Field.create "a" FloatType
+                              Field.create "b" BoolType
+                              Field.create "c" StringType
+                              Field.create "d" DateType
+                              Field.create "e" (TimestampType TimeUnit.Milliseconds)
+                              Field.create "f" DecimalType
+                              Field.create "g" Int64Type ]
+                          Columns =
+                            [ mustCol "z" IntType [ Int -42; Null; Int 0 ]
+                              mustCol "a" FloatType [ Float -0.0; Null; Float 1.25 ]
+                              mustCol "b" BoolType [ Bool true; Null; Bool false ]
+                              mustCol "c" StringType [ Str "a\tb"; Null; Str "" ]
+                              mustCol "d" DateType [ Date "2026-12-19"; Null; Date "1970-01-01" ]
+                              mustCol
+                                  "e"
+                                  (TimestampType TimeUnit.Milliseconds)
+                                  [ Timestamp "2026-12-19T12:34:56.7Z"; Null; Timestamp "1970-01-01T00:00:00Z" ]
+                              mustCol "f" DecimalType [ Decimal "-3.5"; Null; Decimal "0" ]
+                              mustCol "g" Int64Type [ Int64 9007199254740993L; Null; Int64 System.Int64.MinValue ] ] } ]
+
+              for src in sources do
+                  let text = ColumnCodec.encode src
+                  Expect.isTrue (Canonical.isCanonical Rendering.CrossHost text) text ]

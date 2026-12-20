@@ -4127,3 +4127,305 @@ let int64Tests =
               Expect.equal (ColumnCodec.readCell "c" Int64Type (JStr "-12")) (Ok(Int64 -12L)) "readCell"
               Expect.equal (ColumnCodec.writeCell "c" Int64Type (Int 3)) (Ok(JStr "3")) "writeCell widens an Int"
               Expect.equal (ColumnCodec.writeCell "c" Int64Type Null) (Ok(JStr "0")) "the absent slot" ]
+
+[<Tests>]
+let zeroBoxingAndStreamingCodecTests =
+    testList
+        "Column.zero-boxing equality and streaming codec"
+        [ testCase
+              "Vector.Equals and ColumnData.Equals compare 10,000-row primitive and sliced storages without per-row boxing"
+          <| fun () ->
+              let n = 10000
+
+              let checkZeroPerRow (label: string) (maxBytes: int64) (eq: unit -> bool) (neq: unit -> bool) =
+                  Expect.isTrue (eq ()) (label + ": equal pair")
+                  Expect.isFalse (neq ()) (label + ": unequal pair")
+                  let a0 = System.GC.GetAllocatedBytesForCurrentThread()
+                  let r = eq ()
+                  let allocated = System.GC.GetAllocatedBytesForCurrentThread() - a0
+                  Expect.isTrue r (label + ": measured equal pair")
+
+                  Expect.isLessThanOrEqual
+                      allocated
+                      maxBytes
+                      (sprintf "%s allocated %d B (cap %d B)" label allocated maxBytes)
+
+              let viA =
+                  Vector.slice 2 n (Vector.ofArray (Array.init (n + 4) (fun i -> i * 7 - 100)))
+
+              let viB = Vector.ofArray (Array.init n (fun i -> (i + 2) * 7 - 100))
+
+              let viC =
+                  Vector.ofArray (Array.init n (fun i -> if i = n - 1 then 0 else (i + 2) * 7 - 100))
+
+              let viBoxB, viBoxC = box viB, box viC
+              checkZeroPerRow "Vector<int>.Equals" 256L (fun () -> viA.Equals(viBoxB)) (fun () -> viA.Equals(viBoxC))
+
+              let vfA =
+                  Vector.slice
+                      1
+                      n
+                      (Vector.ofArray (
+                          Array.init (n + 2) (fun i ->
+                              if i % 97 = 0 then nan
+                              elif i % 53 = 0 then -0.0
+                              else float i * 0.25)
+                      ))
+
+              let vfB =
+                  Vector.ofArray (
+                      Array.init n (fun i ->
+                          let k = i + 1
+
+                          if k % 97 = 0 then -nan
+                          elif k % 53 = 0 then 0.0
+                          else float k * 0.25)
+                  )
+
+              let vfC =
+                  Vector.ofArray (Array.init n (fun i -> if i = n - 1 then 9999.0 else vfB[i]))
+
+              let vfBoxB, vfBoxC = box vfB, box vfC
+              checkZeroPerRow "Vector<float>.Equals" 256L (fun () -> vfA.Equals(vfBoxB)) (fun () -> vfA.Equals(vfBoxC))
+
+              let vbA =
+                  Vector.slice 3 n (Vector.ofArray (Array.init (n + 5) (fun i -> i % 3 <> 0)))
+
+              let vbB = Vector.ofArray (Array.init n (fun i -> (i + 3) % 3 <> 0))
+
+              let vbC =
+                  Vector.ofArray (Array.init n (fun i -> if i = n - 1 then not vbB[i] else vbB[i]))
+
+              let vbBoxB, vbBoxC = box vbB, box vbC
+              checkZeroPerRow "Vector<bool>.Equals" 256L (fun () -> vbA.Equals(vbBoxB)) (fun () -> vbA.Equals(vbBoxC))
+
+              let vlA =
+                  Vector.slice 1 n (Vector.ofArray (Array.init (n + 2) (fun i -> 9007199254740993L + int64 i)))
+
+              let vlB = Vector.ofArray (Array.init n (fun i -> 9007199254740993L + int64 (i + 1)))
+              let vlC = Vector.ofArray (Array.init n (fun i -> if i = n - 1 then -1L else vlB[i]))
+              let vlBoxB, vlBoxC = box vlB, box vlC
+              checkZeroPerRow "Vector<int64>.Equals" 256L (fun () -> vlA.Equals(vlBoxB)) (fun () -> vlA.Equals(vlBoxC))
+
+              let maskA = Validity.ofArray (Array.init n (fun i -> i % 7 <> 0))
+              let maskB = Validity.ofArray (Array.init n (fun i -> i % 7 <> 0))
+
+              let colPairs: (string * ColumnData * ColumnData * ColumnData) list =
+                  [ "Ints",
+                    (Column.ofInts "x" (Vector.ofArray (Array.init n (fun i -> if i % 7 = 0 then 11 else i))) maskA)
+                        .Data,
+                    (Column.ofInts "x" (Vector.ofArray (Array.init n (fun i -> if i % 7 = 0 then 22 else i))) maskB)
+                        .Data,
+                    (Column.ofInts "x" (Vector.ofArray (Array.init n (fun i -> if i = n - 1 then -9 else i))) maskB)
+                        .Data
+                    "Floats",
+                    (Column.ofFloats "x" vfA AllValid).Data,
+                    (Column.ofFloats "x" vfB AllValid).Data,
+                    (Column.ofFloats "x" vfC AllValid).Data
+                    "Bools",
+                    (Column.ofBools "x" vbA AllValid).Data,
+                    (Column.ofBools "x" vbB AllValid).Data,
+                    (Column.ofBools "x" vbC AllValid).Data
+                    "Dates",
+                    (Column.ofDates "x" viA AllValid).Data,
+                    (Column.ofDates "x" viB AllValid).Data,
+                    (Column.ofDates "x" viC AllValid).Data
+                    "Timestamps",
+                    (Column.ofTimestamps
+                        "x"
+                        TimeUnit.Milliseconds
+                        (Vector.ofArray (Array.init n (fun i -> 1.7e9 + float i)))
+                        None
+                        maskA)
+                        .Data,
+                    (Column.ofTimestamps
+                        "x"
+                        TimeUnit.Milliseconds
+                        (Vector.ofArray (Array.init n (fun i -> if i % 7 = 0 then 0.0 else 1.7e9 + float i)))
+                        (Some(Vector.ofArray (Array.init n (fun i -> if i % 7 = 0 then 555 else 0))))
+                        maskB)
+                        .Data,
+                    (Column.ofTimestamps
+                        "x"
+                        TimeUnit.Milliseconds
+                        (Vector.ofArray (Array.init n (fun i -> 1.7e9 + float i)))
+                        (Some(Vector.ofArray (Array.init n (fun i -> if i = n - 1 then 1 else 0))))
+                        maskB)
+                        .Data
+                    "Int64s",
+                    (Column.ofInt64s
+                        "x"
+                        (Vector.ofArray (Array.init n (fun i -> if i % 7 = 0 then 1L else 9007199254740993L + int64 i)))
+                        maskA)
+                        .Data,
+                    (Column.ofInt64s
+                        "x"
+                        (Vector.ofArray (Array.init n (fun i -> if i % 7 = 0 then 2L else 9007199254740993L + int64 i)))
+                        maskB)
+                        .Data,
+                    (Column.ofInt64s
+                        "x"
+                        (Vector.ofArray (Array.init n (fun i -> if i = n - 1 then -9L else 9007199254740993L + int64 i)))
+                        maskB)
+                        .Data ]
+
+              for label, dA, dB, dC in colPairs do
+                  let bB, bC = box dB, box dC
+                  checkZeroPerRow ("ColumnData." + label) 512L (fun () -> dA.Equals(bB)) (fun () -> dA.Equals(bC))
+
+          testCase
+              "streaming ColumnCodec.encode is byte-for-byte identical to Canonical.write over encodeJson across all types and malformed inputs"
+          <| fun () ->
+              for seed in 1..600 do
+                  let src = genMaybeBroken seed
+                  let expected = Canonical.write Rendering.CrossHost (ColumnCodec.encodeJson src)
+                  let actual = ColumnCodec.encode src
+                  Expect.equal actual expected (sprintf "genMaybeBroken seed %d" seed)
+
+              for seed in 1..400 do
+                  let src = genSource seed
+                  let expected = Canonical.write Rendering.CrossHost (ColumnCodec.encodeJson src)
+                  let actual = ColumnCodec.encode src
+                  Expect.equal actual expected (sprintf "genSource seed %d" seed)
+
+              let extremes =
+                  Embedded
+                      { Schema =
+                          [ Field.create "z_int" IntType
+                            Field.create "a_float" FloatType
+                            Field.create "b_bool" BoolType
+                            Field.create "c_str" StringType
+                            Field.create "d_date" DateType
+                            Field.create "e_ts_s" (TimestampType TimeUnit.Seconds)
+                            Field.create "f_ts_ms" (TimestampType TimeUnit.Milliseconds)
+                            Field.create "g_ts_us" (TimestampType TimeUnit.Microseconds)
+                            Field.create "h_ts_ns" (TimestampType TimeUnit.Nanoseconds)
+                            Field.create "i_dec" DecimalType
+                            Field.create "j_i64" Int64Type ]
+                        Columns =
+                          [ mkCol "z_int" IntType [ Int System.Int32.MinValue; Int 0; Null; Int System.Int32.MaxValue ]
+                            mkCol "a_float" FloatType [ Float -0.0; Float 1e-7; Null; Float 1e21 ]
+                            mkCol "b_bool" BoolType [ Bool true; Bool false; Null; Bool true ]
+                            mkCol "c_str" StringType [ Str ""; Str "a\nb\rc\t\"q\"\\s\u0000"; Null; Str "café" ]
+                            mkCol "d_date" DateType [ Date "0000-01-01"; Date "1969-12-31"; Null; Date "9999-12-31" ]
+                            mkCol
+                                "e_ts_s"
+                                (TimestampType TimeUnit.Seconds)
+                                [ Timestamp "0000-01-01T00:00:00Z"
+                                  Timestamp "1969-12-31T23:59:59Z"
+                                  Null
+                                  Timestamp "9999-12-31T23:59:59Z" ]
+                            mkCol
+                                "f_ts_ms"
+                                (TimestampType TimeUnit.Milliseconds)
+                                [ Timestamp "2026-12-19T12:00:00.5Z"
+                                  Timestamp "2026-12-19T12:00:00.007Z"
+                                  Null
+                                  Timestamp "2026-12-19T12:00:00Z" ]
+                            mkCol
+                                "g_ts_us"
+                                (TimestampType TimeUnit.Microseconds)
+                                [ Timestamp "2026-12-19T12:00:00.00005Z"
+                                  Timestamp "2026-12-19T12:00:00.123456Z"
+                                  Null
+                                  Timestamp "1970-01-01T00:00:00Z" ]
+                            mkCol
+                                "h_ts_ns"
+                                (TimestampType TimeUnit.Nanoseconds)
+                                [ Timestamp "2026-12-19T12:00:00.123456789Z"
+                                  Timestamp "2026-12-19T12:00:00.000000001Z"
+                                  Null
+                                  Timestamp "9999-12-31T23:59:59.9Z" ]
+                            mkCol
+                                "i_dec"
+                                DecimalType
+                                [ Decimal "0"
+                                  Decimal "-12345678901234567890.05"
+                                  Null
+                                  Int64 System.Int64.MinValue ]
+                            mkCol
+                                "j_i64"
+                                Int64Type
+                                [ Int64 System.Int64.MinValue
+                                  Int64 System.Int64.MaxValue
+                                  Null
+                                  Int64 9007199254740993L ] ] }
+
+              let wire = ColumnCodec.encode extremes
+
+              Expect.equal
+                  wire
+                  (Canonical.write Rendering.CrossHost (ColumnCodec.encodeJson extremes))
+                  "all-types extremes"
+
+              Expect.equal (ColumnCodec.decode wire) (Ok extremes) "all-types extremes round-trip"
+
+              let refSpecial = Ref "ns/table\n\"quoted\"\\path\u0007"
+
+              Expect.equal
+                  (ColumnCodec.encode refSpecial)
+                  (Canonical.write Rendering.CrossHost (ColumnCodec.encodeJson refSpecial))
+                  "escaped ref"
+
+          testCase
+              "streaming ColumnCodec.decode agrees identically with decodeJson across lenient forms, spoofed hints, masked slots and refusal precedence"
+          <| fun () ->
+              let referenceDecode (input: string) : Result<DataSource, ColumnError> =
+                  match Json.read ReadOptions.strict input with
+                  | Ok el -> ColumnCodec.decodeJson el
+                  | Error(JsonRefusal.Malformed e) -> Error(NotJson e)
+                  | Error(JsonRefusal.LimitExceeded b) when b.Limit = JsonLimit.Depth ->
+                      Error(
+                          NotJson
+                              { Kind = MaxDepthExceeded
+                                Position = b.Position
+                                Message = "max nesting depth " + string b.Declared + " exceeded" }
+                      )
+                  | Error(JsonRefusal.LimitExceeded b) ->
+                      Error(MalformedShape((DecodeError.ofJsonRefusal (JsonRefusal.LimitExceeded b)).Message))
+
+              let cases =
+                  [ "canonical-order",
+                    """{"columns":{"a":{"validity":[true,false],"values":[10,999]},"b":{"validity":[true,true],"values":[1.5,2]}},"schema":[{"name":"a","type":"int"},{"name":"b","type":"float"}]}"""
+                    "schema-first-values-first",
+                    """{"schema":[{"name":"d","type":"date"},{"name":"m","type":"decimal"}],"columns":{"d":{"values":["2024-02-29",""],"validity":[true,false]},"m":{"values":["12.50","0"],"validity":[true,false]}}}"""
+                    "values-only-all-types",
+                    """{"schema":[{"name":"i","type":"int"},{"name":"f","type":"float"},{"name":"b","type":"bool"},{"name":"s","type":"string"},{"name":"l","type":"int64"}],"columns":{"i":{"values":[-1,2]},"f":{"values":[0,3.5]},"b":{"values":[true,false]},"s":{"values":["x","y"]},"l":{"values":["9007199254740993","-9223372036854775808"]}}}"""
+                    "bare-array-with-schema", """{"schema":[{"name":"x","type":"float"}],"columns":{"x":[1,2,3.5]}}"""
+                    "bare-array-inferred-int-promotes-to-float",
+                    """{"columns":{"f":[1,2,3.5],"i":[1,2,3],"b":[false,true,false],"s":["a","b","c"]}}"""
+                    "spoofed-schema-in-string-cell-without-real-schema",
+                    """{"columns":{"s":["hello,\"schema\":[{\"name\":\"s\",\"type\":\"int\"}]"]}}"""
+                    "spoofed-schema-in-string-cell-with-real-schema",
+                    """{"columns":{"s":{"values":["x,\"schema\":[{\"name\":\"s\",\"type\":\"int\"}]"]}},"schema":[{"name":"s","type":"string"}]}"""
+                    "masked-noncanonical-placeholder-ignored",
+                    """{"schema":[{"name":"x","type":"int"}],"columns":{"x":{"values":["not-an-int",42],"validity":[false,true]}}}"""
+                    "surplus-nonobject-column-ignored",
+                    """{"columns":{"unused":123,"x":{"values":[5],"extra":true}},"schema":[{"name":"x","type":"int"}],"rootExtra":{"k":"v"}}"""
+                    "ref-outranks-bad-columns", """{"columns":123,"ref":"live"}"""
+                    "bad-schema-outranks-ref", """{"columns":123,"ref":"live","schema":99}"""
+                    "empty-schema-accepts-nonobject-columns", """{"columns":123,"schema":[]}"""
+                    "nonempty-schema-with-nonobject-columns", """{"columns":123,"schema":[{"name":"a","type":"int"}]}"""
+                    "syntax-error-after-bad-schema-outranks-shape", """{"schema":1,"bad":[1,}"""
+                    "trailing-chars-after-ragged-outranks-ragged", """{"columns":{"a":[1],"b":[1,2]}} trailing"""
+                    "null-in-surplus-rejected", """{"ref":"orders","extra":null}"""
+                    "length-mismatch-outranks-nonbool-validity-and-type-mismatch",
+                    """{"schema":[{"name":"x","type":"int"}],"columns":{"x":{"values":["bad",2],"validity":["notbool"]}}}"""
+                    "nonbool-validity-outranks-type-mismatch",
+                    """{"schema":[{"name":"x","type":"int"}],"columns":{"x":{"values":["bad"],"validity":[1]}}}""" ]
+
+              for label, input in cases do
+                  let actual = ColumnCodec.decode input
+                  let expected = referenceDecode input
+                  Expect.equal actual expected label
+
+              // Also confirm absent slots in adopted backing vectors hold the type's zero, matching TypeOps.fill.
+              match
+                  ColumnCodec.decode
+                      """{"columns":{"x":{"validity":[false,true],"values":[999,42]}},"schema":[{"name":"x","type":"int"}]}"""
+              with
+              | Ok(Embedded { Columns = [ c ] }) ->
+                  let v = (Column.tryInts c).Value
+                  Expect.equal v[0] 0 "absent int slot is zeroed before adoption"
+                  Expect.equal v[1] 42 "present int slot kept"
+              | other -> failtestf "expected decoded int column, got %A" other ]

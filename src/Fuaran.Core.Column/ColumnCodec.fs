@@ -69,6 +69,348 @@ module ColumnCodec =
 
     let private schemaJson (schema: Schema) : JVal = schema |> List.map fieldJson |> JArr
 
+#if !FABLE_COMPILER
+    let private writeFixedDigits (buf: char[]) (at: int) (width: int) (n: int) : unit =
+        let mutable v = n
+        let mutable k = width - 1
+
+        while k >= 0 do
+            buf[at + k] <- char (48 + (v % 10))
+            v <- v / 10
+            k <- k - 1
+
+    let private appendInt32 (sb: System.Text.StringBuilder) (buf: char[]) (x: int) : unit =
+        if x = 0 then
+            sb.Append('0') |> ignore
+        else
+            let neg = x < 0
+            let mutable u = if neg then uint32 (-(int64 x)) else uint32 x
+            let mutable p = 32
+
+            while u > 0u do
+                p <- p - 1
+                buf[p] <- char (48u + (u % 10u))
+                u <- u / 10u
+
+            if neg then
+                p <- p - 1
+                buf[p] <- '-'
+
+            sb.Append(buf, p, 32 - p) |> ignore
+
+    let private appendQuotedInt64 (sb: System.Text.StringBuilder) (buf: char[]) (x: int64) : unit =
+        if x = 0L then
+            sb.Append("\"0\"") |> ignore
+        else
+            let neg = x < 0L
+
+            let mutable u =
+                if x = System.Int64.MinValue then 9223372036854775808UL
+                elif neg then uint64 (-x)
+                else uint64 x
+
+            buf[31] <- '"'
+            let mutable p = 31
+
+            while u > 0UL do
+                p <- p - 1
+                buf[p] <- char (48UL + (u % 10UL))
+                u <- u / 10UL
+
+            if neg then
+                p <- p - 1
+                buf[p] <- '-'
+
+            p <- p - 1
+            buf[p] <- '"'
+            sb.Append(buf, p, 32 - p) |> ignore
+
+    let private appendQuotedDate (sb: System.Text.StringBuilder) (buf: char[]) (days: int) : unit =
+        if TemporalText.isDayInRange days then
+            buf[0] <- '"'
+            writeFixedDigits buf 1 4 (TemporalText.yearOfDays days)
+            buf[5] <- '-'
+            writeFixedDigits buf 6 2 (TemporalText.monthOfDays days)
+            buf[8] <- '-'
+            writeFixedDigits buf 9 2 (TemporalText.dayOfDays days)
+            buf[11] <- '"'
+            sb.Append(buf, 0, 12) |> ignore
+        else
+            sb.Append('"') |> ignore
+            Json.escapeInto sb (TemporalText.dateText days)
+            sb.Append('"') |> ignore
+
+    let private appendQuotedInstant
+        (sb: System.Text.StringBuilder)
+        (buf: char[])
+        (unit: TimeUnit)
+        (second: float)
+        (fraction: int)
+        : unit =
+        if not (System.Double.IsNaN second || System.Double.IsInfinity second) then
+            let day = floor (second / 86400.0)
+            let sod = int (second - day * 86400.0)
+            let days = int day
+
+            if
+                TemporalText.isDayInRange days
+                && sod >= 0
+                && sod < 86400
+                && fraction >= 0
+                && fraction < TimeUnit.scale unit
+            then
+                let mutable digits = 0
+                let mutable f = fraction
+
+                if fraction <> 0 then
+                    digits <- TimeUnit.digits unit
+
+                    while f % 10 = 0 do
+                        f <- f / 10
+                        digits <- digits - 1
+
+                buf[0] <- '"'
+                writeFixedDigits buf 1 4 (TemporalText.yearOfDays days)
+                buf[5] <- '-'
+                writeFixedDigits buf 6 2 (TemporalText.monthOfDays days)
+                buf[8] <- '-'
+                writeFixedDigits buf 9 2 (TemporalText.dayOfDays days)
+                buf[11] <- 'T'
+                writeFixedDigits buf 12 2 (sod / 3600)
+                buf[14] <- ':'
+                writeFixedDigits buf 15 2 (sod % 3600 / 60)
+                buf[17] <- ':'
+                writeFixedDigits buf 18 2 (sod % 60)
+
+                let totalLen =
+                    if digits > 0 then
+                        buf[20] <- '.'
+                        writeFixedDigits buf 21 digits f
+                        buf[21 + digits] <- 'Z'
+                        buf[22 + digits] <- '"'
+                        23 + digits
+                    else
+                        buf[20] <- 'Z'
+                        buf[21] <- '"'
+                        22
+
+                sb.Append(buf, 0, totalLen) |> ignore
+            else
+                sb.Append('"') |> ignore
+                Json.escapeInto sb (TemporalText.instantText unit second fraction)
+                sb.Append('"') |> ignore
+        else
+            sb.Append('"') |> ignore
+            Json.escapeInto sb (TemporalText.instantText unit second fraction)
+            sb.Append('"') |> ignore
+#endif
+
+    let private appendQuotedString (sb: System.Text.StringBuilder) (s: string) : unit =
+        sb.Append('"') |> ignore
+        Json.escapeInto sb s
+        sb.Append('"') |> ignore
+
+    let private appendColumnStream
+        (sb: System.Text.StringBuilder)
+#if !FABLE_COMPILER
+        (numBuf: char[])
+#endif
+        (c: Column)
+        : unit =
+        let n = Column.length c
+        let validity = Column.validity c
+        let rows = ColumnStorage.presentRows n validity
+        let limit = rows.Count
+
+        let inline isPresent (i: int) : bool = i < limit && ColumnStorage.isSet rows i
+
+        sb.Append("{\"validity\":[") |> ignore
+
+        match validity with
+        | AllValid ->
+            if n > 0 then
+                sb.Append("true") |> ignore
+                let mutable i = 1
+
+                while i < n do
+                    sb.Append(",true") |> ignore
+                    i <- i + 1
+        | Mask _ ->
+            if n > 0 then
+                sb.Append(if isPresent 0 then "true" else "false") |> ignore
+                let mutable i = 1
+
+                while i < n do
+                    sb.Append(if isPresent i then ",true" else ",false") |> ignore
+                    i <- i + 1
+
+        sb.Append("],\"values\":[") |> ignore
+
+        match c.Data with
+        | Ints(xs, _) ->
+            let ax = xs.Items
+            let ox = xs.Offset
+            let mutable i = 0
+
+            while i < n do
+                if i > 0 then
+                    sb.Append(',') |> ignore
+
+                if isPresent i then
+#if FABLE_COMPILER
+                    sb.Append(string (PackedBools.raw ax (ox + i))) |> ignore
+#else
+                    appendInt32 sb numBuf ax[ox + i]
+#endif
+                else
+                    sb.Append('0') |> ignore
+
+                i <- i + 1
+        | Floats(xs, _) ->
+            let ax = xs.Items
+            let ox = xs.Offset
+            let mutable i = 0
+
+            while i < n do
+                if i > 0 then
+                    sb.Append(',') |> ignore
+
+                if isPresent i then
+#if FABLE_COMPILER
+                    sb.Append(FloatLayout.canonical (PackedBools.raw ax (ox + i))) |> ignore
+#else
+                    sb.Append(FloatLayout.canonical ax[ox + i]) |> ignore
+#endif
+                else
+                    sb.Append('0') |> ignore
+
+                i <- i + 1
+        | Bools(xs, _) ->
+            let ax = xs.Items
+            let ox = xs.Offset
+#if FABLE_COMPILER
+            let packed = xs.Packed
+#endif
+            let mutable i = 0
+
+            while i < n do
+                if i > 0 then
+                    sb.Append(',') |> ignore
+
+                let b =
+                    if isPresent i then
+#if FABLE_COMPILER
+                        if packed then
+                            PackedBools.get (box ax) (ox + i)
+                        else
+                            PackedBools.raw ax (ox + i)
+#else
+                        ax[ox + i]
+#endif
+                    else
+                        false
+
+                sb.Append(if b then "true" else "false") |> ignore
+                i <- i + 1
+        | Strs(xs, _) ->
+            let ax = xs.Items
+            let ox = xs.Offset
+            let mutable i = 0
+
+            while i < n do
+                if i > 0 then
+                    sb.Append(',') |> ignore
+
+                if isPresent i then
+#if FABLE_COMPILER
+                    appendQuotedString sb (PackedBools.raw ax (ox + i))
+#else
+                    appendQuotedString sb ax[ox + i]
+#endif
+                else
+                    sb.Append("\"\"") |> ignore
+
+                i <- i + 1
+        | Dates(xs, _) ->
+            let ax = xs.Items
+            let ox = xs.Offset
+            let mutable i = 0
+
+            while i < n do
+                if i > 0 then
+                    sb.Append(',') |> ignore
+
+                if isPresent i then
+#if FABLE_COMPILER
+                    appendQuotedString sb (TemporalText.dateText (PackedBools.raw ax (ox + i)))
+#else
+                    appendQuotedDate sb numBuf ax[ox + i]
+#endif
+                else
+                    sb.Append("\"\"") |> ignore
+
+                i <- i + 1
+        | Timestamps(unit, xs, fOpt, _) ->
+            let ax = xs.Items
+            let ox = xs.Offset
+            let mutable i = 0
+
+            while i < n do
+                if i > 0 then
+                    sb.Append(',') |> ignore
+
+                if isPresent i then
+                    let frac = ColumnStorage.fractionAt fOpt i
+#if FABLE_COMPILER
+                    appendQuotedString sb (TemporalText.instantText unit (PackedBools.raw ax (ox + i)) frac)
+#else
+                    appendQuotedInstant sb numBuf unit ax[ox + i] frac
+#endif
+                else
+                    sb.Append("\"\"") |> ignore
+
+                i <- i + 1
+        | Decimals(xs, _) ->
+            let ax = xs.Items
+            let ox = xs.Offset
+            let mutable i = 0
+
+            while i < n do
+                if i > 0 then
+                    sb.Append(',') |> ignore
+
+                if isPresent i then
+#if FABLE_COMPILER
+                    appendQuotedString sb (PackedBools.raw ax (ox + i))
+#else
+                    appendQuotedString sb ax[ox + i]
+#endif
+                else
+                    sb.Append("\"0\"") |> ignore
+
+                i <- i + 1
+        | Int64s(xs, _) ->
+            let ax = xs.Items
+            let ox = xs.Offset
+            let mutable i = 0
+
+            while i < n do
+                if i > 0 then
+                    sb.Append(',') |> ignore
+
+                if isPresent i then
+#if FABLE_COMPILER
+                    appendQuotedString sb (string (PackedBools.raw ax (ox + i)))
+#else
+                    appendQuotedInt64 sb numBuf ax[ox + i]
+#endif
+                else
+                    sb.Append("\"0\"") |> ignore
+
+                i <- i + 1
+
+        sb.Append("]}") |> ignore
+
     /// Encode a `DataSource` to a `JVal` — embedded columns keyed by name (type comes from the
     /// schema, so it is not repeated), or a `ref` string beside an empty `schema`. The members are
     /// built in author order; `encode` renders them under `Canon`, which sorts keys, so the BYTES
@@ -90,12 +432,62 @@ module ColumnCodec =
         | Ref r -> JObj [ "schema", JArr []; "ref", JStr r ]
 
     /// The canonical wire string for a `DataSource` — rendered under the shared `$type` discipline
-    /// (`Canon`): Ordinal-sorted keys + the cross-host float layout, so a columnar payload is
-    /// byte-identical across the .NET, Fable, TS and Python hosts. **Assumes a source
-    /// `Table.validate` accepts** — use `tryEncode` for the guarded, total entry point on
+    /// (`Canon`): Ordinal-sorted keys + the cross-host float layout, streamed directly into a
+    /// `StringBuilder` without allocating intermediate per-row `JVal` values or list cells, so a
+    /// columnar payload is byte-identical across the .NET, Fable, TS and Python hosts. **Assumes a
+    /// source `Table.validate` accepts** — use `tryEncode` for the guarded, total entry point on
     /// untrusted/derived data.
     let encode (src: DataSource) : string =
-        Canonical.write Rendering.CrossHost (encodeJson src)
+        match src with
+        | Ref r ->
+            let sb = System.Text.StringBuilder(r.Length + 24)
+            sb.Append("{\"ref\":\"") |> ignore
+            Json.escapeInto sb r
+            sb.Append("\",\"schema\":[]}") |> ignore
+            string sb
+        | Embedded t ->
+            let orderedColumns =
+                t.Schema
+                |> List.map (fun f ->
+                    let col =
+                        t.Columns
+                        |> List.tryFind (fun c -> c.Name = f.Name)
+                        |> Option.defaultValue (Column.ofStrs f.Name Vector.empty AllValid)
+
+                    f.Name, col)
+                |> List.sortWith (fun (a, _) (b, _) -> System.String.CompareOrdinal(a, b))
+
+            let rowEst =
+                match orderedColumns with
+                | (_, c) :: _ -> Column.length c
+                | [] -> 0
+
+            let perCol = if rowEst > 1000000 then 16000000 else 32 + rowEst * 14
+            let capEst = min 67108864 (64 + max 1 orderedColumns.Length * perCol)
+            let sb = System.Text.StringBuilder(capEst)
+#if !FABLE_COMPILER
+            let numBuf = Array.zeroCreate<char> 32
+#endif
+            sb.Append("{\"columns\":{") |> ignore
+            let mutable first = true
+
+            for colName, col in orderedColumns do
+                if not first then
+                    sb.Append(',') |> ignore
+
+                first <- false
+                appendQuotedString sb colName
+                sb.Append(':') |> ignore
+#if FABLE_COMPILER
+                appendColumnStream sb col
+#else
+                appendColumnStream sb numBuf col
+#endif
+
+            sb.Append("},\"schema\":") |> ignore
+            sb.Append(Canonical.write Rendering.CrossHost (schemaJson t.Schema)) |> ignore
+            sb.Append('}') |> ignore
+            string sb
 
     /// Total, guarded encode (Phases 38 + 43 + 299): `Table.validate`, then `encode`. So over what
     /// `validate` accepts it is EXACTLY `Ok (encode src)` — a law in the suite pins it — and
@@ -470,12 +862,707 @@ module ColumnCodec =
                         |> Result.map (fun columns -> { Schema = schema; Columns = columns })
                         |> Result.bind (fun table -> Table.validate table |> Result.map (fun () -> Embedded table)))))
 
-    /// Decode a wire string into a `DataSource`, surfacing the codec envelope `ColumnError` (a
-    /// JSON-syntax failure becomes `NotJson`, carrying the parser's structured error).
+    exception private FallbackToAst
+
+    type private RawValues =
+        | RawInts of int[]
+        | RawFloats of float[]
+        | RawStrings of string[]
+        | RawBools of bool[]
+        | RawInvalid
+
+    type private StreamedColumn =
+        | TypedStreamed of ColumnType * ColumnData
+        | DynamicStreamed of ColumnType * ColumnData
+        | InvalidStreamed
+
+    let rec private skipValue (depth: int) (r: Reader) : unit =
+        if depth >= 32 then
+            Reader.value r |> ignore
+        else
+            match Reader.peek r with
+            | JsonToken.Array -> Reader.items (skipValue (depth + 1)) r
+            | JsonToken.Object -> Reader.members (fun _ sub -> skipValue (depth + 1) sub) r
+            | _ -> Reader.value r |> ignore
+
+    let private digits2 (s: string) (at: int) : int =
+        let c0 = s[at]
+        let c1 = s[at + 1]
+
+        if c0 >= '0' && c0 <= '9' && c1 >= '0' && c1 <= '9' then
+            (int c0 - 48) * 10 + (int c1 - 48)
+        else
+            -1
+
+    let private digits4 (s: string) (at: int) : int =
+        let hi = digits2 s at
+        let lo = digits2 s (at + 2)
+        if hi >= 0 && lo >= 0 then hi * 100 + lo else -1
+
+    let private daysInMonth (y: int) (m: int) : int =
+        match m with
+        | 2 ->
+            if y % 4 = 0 && (y % 100 <> 0 || y % 400 = 0) then
+                29
+            else
+                28
+        | 4
+        | 6
+        | 9
+        | 11 -> 30
+        | _ -> 31
+
+    let private tryParseDaysFast (s: string) : struct (bool * int) =
+        if isNull s || s.Length <> 10 || s[4] <> '-' || s[7] <> '-' then
+            struct (false, 0)
+        else
+            let y = digits4 s 0
+            let m = digits2 s 5
+            let d = digits2 s 8
+
+            if y >= 0 && m >= 1 && m <= 12 && d >= 1 && d <= daysInMonth y m then
+                struct (true, TemporalText.daysOfCivil y m d)
+            else
+                struct (false, 0)
+
+    let private pow10 (k: int) : int =
+        let mutable p = 1
+        let mutable j = 0
+
+        while j < k do
+            p <- p * 10
+            j <- j + 1
+
+        p
+
+    let private tryParseInstantFast (unit: TimeUnit) (s: string) : struct (bool * float * int) =
+        if
+            isNull s
+            || s.Length < 20
+            || s.Length > 30
+            || s[4] <> '-'
+            || s[7] <> '-'
+            || s[10] <> 'T'
+            || s[13] <> ':'
+            || s[16] <> ':'
+        then
+            struct (false, 0.0, 0)
+        else
+            let y = digits4 s 0
+            let m = digits2 s 5
+            let d = digits2 s 8
+            let h = digits2 s 11
+            let mi = digits2 s 14
+            let se = digits2 s 17
+
+            if
+                y < 0
+                || m < 1
+                || m > 12
+                || d < 1
+                || d > daysInMonth y m
+                || h < 0
+                || h > 23
+                || mi < 0
+                || mi > 59
+                || se < 0
+                || se > 59
+            then
+                struct (false, 0.0, 0)
+            elif s.Length = 20 then
+                if s[19] = 'Z' then
+                    let second =
+                        float (TemporalText.daysOfCivil y m d) * 86400.0
+                        + float (h * 3600 + mi * 60 + se)
+
+                    struct (true, second, 0)
+                else
+                    struct (false, 0.0, 0)
+            elif s.Length >= 22 && s[19] = '.' && s[s.Length - 1] = 'Z' && s[s.Length - 2] <> '0' then
+                let n = s.Length - 21
+                let unitDigits = TimeUnit.digits unit
+
+                if n > unitDigits then
+                    struct (false, 0.0, 0)
+                else
+                    let mutable ok = true
+                    let mutable acc = 0
+                    let mutable k = 0
+
+                    while ok && k < n do
+                        let c = s[20 + k]
+
+                        if c >= '0' && c <= '9' then
+                            acc <- acc * 10 + (int c - 48)
+                            k <- k + 1
+                        else
+                            ok <- false
+
+                    if ok then
+                        let second =
+                            float (TemporalText.daysOfCivil y m d) * 86400.0
+                            + float (h * 3600 + mi * 60 + se)
+
+                        struct (true, second, acc * pow10 (unitDigits - n))
+                    else
+                        struct (false, 0.0, 0)
+            else
+                struct (false, 0.0, 0)
+
+    let private readBoolArray (r: Reader) : bool[] =
+        if Reader.peek r <> JsonToken.Array then
+            raise FallbackToAst
+
+        let acc = ResizeArray<bool>()
+
+        Reader.items
+            (fun itemR ->
+                if Reader.peek itemR <> JsonToken.Bool then
+                    raise FallbackToAst
+
+                match Reader.value itemR with
+                | JBool b -> acc.Add b
+                | _ -> raise FallbackToAst)
+            r
+
+        acc.ToArray()
+
+    /// Stream a validity array with zero mask allocation when every entry is `true`.
+    let private readValidityStream (r: Reader) : struct (int * Validity) =
+        if Reader.peek r <> JsonToken.Array then
+            raise FallbackToAst
+
+        let mutable mask = Array.empty<bool>
+        let mutable masked = false
+        let mutable count = 0
+
+        let ensureCapacity (needed: int) =
+            if needed > mask.Length then
+                let nextCap = max 16 (mask.Length * 2)
+                let grown = Array.zeroCreate<bool> nextCap
+                Array.blit mask 0 grown 0 count
+                mask <- grown
+
+        Reader.items
+            (fun itemR ->
+                if Reader.peek itemR <> JsonToken.Bool then
+                    raise FallbackToAst
+
+                match Reader.value itemR with
+                | JBool true ->
+                    if masked then
+                        ensureCapacity (count + 1)
+                        mask[count] <- true
+
+                    count <- count + 1
+                | JBool false ->
+                    if not masked then
+                        let initCap = max 16 (count * 2)
+                        mask <- Array.zeroCreate<bool> initCap
+
+                        if count > 0 then
+                            Array.fill mask 0 count true
+
+                        masked <- true
+                    else
+                        ensureCapacity (count + 1)
+
+                    count <- count + 1
+                | _ -> raise FallbackToAst)
+            r
+
+        if not masked then
+            struct (count, AllValid)
+        else
+            let finalMask = if mask.Length = count then mask else Array.sub mask 0 count
+            struct (count, Mask(Vector.adopt finalMask))
+
+    let private readTypedValues (ty: ColumnType) (r: Reader) : RawValues =
+        if Reader.peek r <> JsonToken.Array then
+            skipValue 0 r
+            RawInvalid
+        else
+            match ty with
+            | IntType -> RawInts(Reader.ints r)
+            | FloatType -> RawFloats(Reader.floats r)
+            | BoolType -> RawBools(readBoolArray r)
+            | StringType
+            | DateType
+            | TimestampType _
+            | DecimalType
+            | Int64Type -> RawStrings(Reader.strings r)
+
+    let private readDynamicValues (r: Reader) : RawValues =
+        if Reader.peek r <> JsonToken.Array then
+            skipValue 0 r
+            RawInvalid
+        else
+            // 0 = empty, 1 = int, 2 = float, 3 = bool, 4 = string, -1 = mixed/invalid
+            let mutable mode = 0
+            let mutable ints: ResizeArray<int> = null
+            let mutable floats: ResizeArray<float> = null
+            let mutable bools: ResizeArray<bool> = null
+            let mutable strs: ResizeArray<string> = null
+
+            Reader.items
+                (fun itemR ->
+                    if mode < 0 then
+                        skipValue 0 itemR
+                    else
+                        match Reader.peek itemR with
+                        | JsonToken.Number ->
+                            match Reader.value itemR with
+                            | JInt v ->
+                                if mode = 0 then
+                                    mode <- 1
+                                    ints <- ResizeArray<int>()
+                                    ints.Add v
+                                elif mode = 1 then
+                                    ints.Add v
+                                elif mode = 2 then
+                                    floats.Add(float v)
+                                else
+                                    mode <- -1
+                            | JFloat v ->
+                                if mode = 0 then
+                                    mode <- 2
+                                    floats <- ResizeArray<float>()
+                                    floats.Add v
+                                elif mode = 1 then
+                                    mode <- 2
+                                    floats <- ResizeArray<float>(ints.Count + 4)
+                                    let mutable j = 0
+                                    let cnt = ints.Count
+
+                                    while j < cnt do
+                                        floats.Add(float ints[j])
+                                        j <- j + 1
+
+                                    ints <- null
+                                    floats.Add v
+                                elif mode = 2 then
+                                    floats.Add v
+                                else
+                                    mode <- -1
+                            | _ -> mode <- -1
+                        | JsonToken.Bool ->
+                            match Reader.value itemR with
+                            | JBool b ->
+                                if mode = 0 then
+                                    mode <- 3
+                                    bools <- ResizeArray<bool>()
+                                    bools.Add b
+                                elif mode = 3 then
+                                    bools.Add b
+                                else
+                                    mode <- -1
+                            | _ -> mode <- -1
+                        | JsonToken.String ->
+                            match Reader.value itemR with
+                            | JStr s ->
+                                if mode = 0 then
+                                    mode <- 4
+                                    strs <- ResizeArray<string>()
+                                    strs.Add s
+                                elif mode = 4 then
+                                    strs.Add s
+                                else
+                                    mode <- -1
+                            | _ -> mode <- -1
+                        | _ ->
+                            skipValue 0 itemR
+                            mode <- -1)
+                r
+
+            match mode with
+            | 1 -> RawInts(ints.ToArray())
+            | 2 -> RawFloats(floats.ToArray())
+            | 3 -> RawBools(bools.ToArray())
+            | 4 -> RawStrings(strs.ToArray())
+            | _ -> RawInvalid
+
+    let private buildTypedColumnData (ty: ColumnType) (raw: RawValues) (validity: Validity) : ColumnData =
+        match ty, raw with
+        | IntType, RawInts xs ->
+            match validity with
+            | AllValid -> ()
+            | Mask _ ->
+                let n = xs.Length
+                let rows = ColumnStorage.presentRows n validity
+                let limit = rows.Count
+                let mutable i = 0
+
+                while i < n do
+                    if not (i < limit && ColumnStorage.isSet rows i) then
+                        xs[i] <- 0
+
+                    i <- i + 1
+
+            Ints(Vector.adopt xs, validity)
+        | FloatType, RawFloats xs ->
+            match validity with
+            | AllValid -> ()
+            | Mask _ ->
+                let n = xs.Length
+                let rows = ColumnStorage.presentRows n validity
+                let limit = rows.Count
+                let mutable i = 0
+
+                while i < n do
+                    if not (i < limit && ColumnStorage.isSet rows i) then
+                        xs[i] <- 0.0
+
+                    i <- i + 1
+
+            Floats(Vector.adopt xs, validity)
+        | BoolType, RawBools xs ->
+            match validity with
+            | AllValid -> ()
+            | Mask _ ->
+                let n = xs.Length
+                let rows = ColumnStorage.presentRows n validity
+                let limit = rows.Count
+                let mutable i = 0
+
+                while i < n do
+                    if not (i < limit && ColumnStorage.isSet rows i) then
+                        xs[i] <- false
+
+                    i <- i + 1
+
+            Bools(Vector.adopt xs, validity)
+        | StringType, RawStrings xs ->
+            match validity with
+            | AllValid -> ()
+            | Mask _ ->
+                let n = xs.Length
+                let rows = ColumnStorage.presentRows n validity
+                let limit = rows.Count
+                let mutable i = 0
+
+                while i < n do
+                    if not (i < limit && ColumnStorage.isSet rows i) then
+                        xs[i] <- ""
+
+                    i <- i + 1
+
+            Strs(Vector.adopt xs, validity)
+        | DecimalType, RawStrings xs ->
+            let n = xs.Length
+            let rows = ColumnStorage.presentRows n validity
+            let limit = rows.Count
+            let mutable i = 0
+
+            while i < n do
+                if i < limit && ColumnStorage.isSet rows i then
+                    let c = DecimalText.canonicalOrNull xs[i]
+
+                    if isNull c then
+                        raise FallbackToAst
+
+                    xs[i] <- c
+                else
+                    xs[i] <- DecimalText.zero
+
+                i <- i + 1
+
+            Decimals(Vector.adopt xs, validity)
+        | Int64Type, RawStrings xs ->
+            let n = xs.Length
+            let out = Array.zeroCreate<int64> n
+            let rows = ColumnStorage.presentRows n validity
+            let limit = rows.Count
+            let mutable i = 0
+
+            while i < n do
+                if i < limit && ColumnStorage.isSet rows i then
+                    match Int64Text.tryParse xs[i] with
+                    | Some v -> out[i] <- v
+                    | None -> raise FallbackToAst
+
+                i <- i + 1
+
+            Int64s(Vector.adopt out, validity)
+        | DateType, RawStrings xs ->
+            let n = xs.Length
+            let out = Array.zeroCreate<int> n
+            let rows = ColumnStorage.presentRows n validity
+            let limit = rows.Count
+            let mutable i = 0
+
+            while i < n do
+                if i < limit && ColumnStorage.isSet rows i then
+                    let struct (ok, d) = tryParseDaysFast xs[i]
+
+                    if not ok then
+                        raise FallbackToAst
+
+                    out[i] <- d
+
+                i <- i + 1
+
+            Dates(Vector.adopt out, validity)
+        | TimestampType unit, RawStrings xs ->
+            let n = xs.Length
+            let seconds = Array.zeroCreate<float> n
+            let mutable fraction = Array.empty<int>
+            let mutable hasFrac = false
+            let rows = ColumnStorage.presentRows n validity
+            let limit = rows.Count
+            let mutable i = 0
+
+            while i < n do
+                if i < limit && ColumnStorage.isSet rows i then
+                    let struct (ok, sec, frac) = tryParseInstantFast unit xs[i]
+
+                    if not ok then
+                        raise FallbackToAst
+
+                    seconds[i] <- sec
+
+                    if frac <> 0 && unit <> TimeUnit.Seconds then
+                        if not hasFrac then
+                            fraction <- Array.zeroCreate<int> n
+                            hasFrac <- true
+
+                        fraction[i] <- frac
+
+                i <- i + 1
+
+            let fracVec = if hasFrac then Some(Vector.adopt fraction) else None
+            Timestamps(unit, Vector.adopt seconds, fracVec, validity)
+        | _ -> raise FallbackToAst
+
+    let private rawValuesLength (raw: RawValues) : int =
+        match raw with
+        | RawInts xs -> xs.Length
+        | RawFloats xs -> xs.Length
+        | RawStrings xs -> xs.Length
+        | RawBools xs -> xs.Length
+        | RawInvalid -> -1
+
+    let private readStreamedColumn (knownType: ColumnType option) (r: Reader) : StreamedColumn =
+        let finalize (raw: RawValues) (validityOpt: struct (int * Validity) voption) : StreamedColumn =
+            match raw with
+            | RawInvalid -> InvalidStreamed
+            | _ ->
+                let n = rawValuesLength raw
+
+                let validity =
+                    match validityOpt with
+                    | ValueNone -> AllValid
+                    | ValueSome(struct (validLen, v)) ->
+                        if validLen <> n then
+                            raise FallbackToAst
+
+                        v
+
+                match knownType with
+                | Some ty -> TypedStreamed(ty, buildTypedColumnData ty raw validity)
+                | None ->
+                    match raw with
+                    | RawInts _ -> DynamicStreamed(IntType, buildTypedColumnData IntType raw validity)
+                    | RawFloats _ -> DynamicStreamed(FloatType, buildTypedColumnData FloatType raw validity)
+                    | RawBools _ -> DynamicStreamed(BoolType, buildTypedColumnData BoolType raw validity)
+                    | RawStrings _ -> DynamicStreamed(StringType, buildTypedColumnData StringType raw validity)
+                    | RawInvalid -> InvalidStreamed
+
+        match Reader.peek r with
+        | JsonToken.Array ->
+            let raw =
+                match knownType with
+                | Some ty -> readTypedValues ty r
+                | None -> readDynamicValues r
+
+            finalize raw ValueNone
+        | JsonToken.Object ->
+            let mutable rawOpt = ValueNone
+            let mutable validityOpt = ValueNone
+
+            Reader.members
+                (fun key subR ->
+                    if key = "values" then
+                        let raw =
+                            match knownType with
+                            | Some ty -> readTypedValues ty subR
+                            | None -> readDynamicValues subR
+
+                        rawOpt <- ValueSome raw
+                    elif key = "validity" then
+                        validityOpt <- ValueSome(readValidityStream subR)
+                    else
+                        skipValue 0 subR)
+                r
+
+            match rawOpt with
+            | ValueNone -> InvalidStreamed
+            | ValueSome raw -> finalize raw validityOpt
+        | _ ->
+            skipValue 0 r
+            InvalidStreamed
+
+    /// Advisory schema hint from a canonical trailing `"schema":[...]` member when `"columns"`
+    /// precedes `"schema"`. Verified against the real `"schema"` member read by `Reader.read`.
+    let private tryHintColumnTypes (s: string) : Map<string, ColumnType> =
+        if isNull s || s.Length < 20 then
+            Map.empty
+        else
+#if FABLE_COMPILER
+            let idx = s.LastIndexOf("\"schema\":")
+#else
+            let idx = s.LastIndexOf("\"schema\":", System.StringComparison.Ordinal)
+#endif
+            if idx <= 8 || s.Length - idx > 65536 then
+                Map.empty
+            else
+                match Json.read ReadOptions.strict ("{" + s.Substring(idx)) with
+                | Ok el ->
+                    match Decoder.tryMember "schema" el with
+                    | Some schemaEl ->
+                        match decodeSchema schemaEl with
+                        | Ok fields ->
+                            match Table.firstDuplicate (fields |> List.map _.Name) with
+                            | Some _ -> Map.empty
+                            | None -> fields |> List.fold (fun m f -> Map.add f.Name f.Type m) Map.empty
+                        | Error _ -> Map.empty
+                    | None -> Map.empty
+                | Error _ -> Map.empty
+
+    let private streamDataSource (hintTypes: Map<string, ColumnType>) (r: Reader) : DataSource =
+        if Reader.peek r <> JsonToken.Object then
+            raise FallbackToAst
+
+        let mutable realSchemaOpt: Schema option = None
+        let mutable refOpt: string option = None
+        let mutable sawColumns = false
+        let mutable columnsNotObject = false
+        let mutable usedAnyHint = false
+        let cols = System.Collections.Generic.Dictionary<string, StreamedColumn>()
+
+        Reader.members
+            (fun key subR ->
+                if key = "schema" then
+                    match decodeSchema (Reader.value subR) with
+                    | Ok schema -> realSchemaOpt <- Some schema
+                    | Error _ -> raise FallbackToAst
+                elif key = "ref" then
+                    if Reader.peek subR <> JsonToken.String then
+                        raise FallbackToAst
+
+                    match Reader.value subR with
+                    | JStr refName -> refOpt <- Some refName
+                    | _ -> raise FallbackToAst
+                elif key = "columns" then
+                    sawColumns <- true
+
+                    if Reader.peek subR <> JsonToken.Object then
+                        columnsNotObject <- true
+                        skipValue 0 subR
+                    else
+                        Reader.members
+                            (fun colName colR ->
+                                match realSchemaOpt with
+                                | Some schema ->
+                                    match schema |> List.tryFind (fun f -> f.Name = colName) with
+                                    | None -> skipValue 0 colR
+                                    | Some f -> cols[colName] <- readStreamedColumn (Some f.Type) colR
+                                | None ->
+                                    match Map.tryFind colName hintTypes with
+                                    | Some hintedType ->
+                                        usedAnyHint <- true
+                                        cols[colName] <- readStreamedColumn (Some hintedType) colR
+                                    | None -> cols[colName] <- readStreamedColumn None colR)
+                            subR
+                else
+                    skipValue 0 subR)
+            r
+
+        match refOpt with
+        | Some refName -> Ref refName
+        | None ->
+            if not sawColumns then
+                raise FallbackToAst
+
+            match realSchemaOpt with
+            | Some [] -> Embedded { Schema = []; Columns = [] }
+            | Some schema ->
+                if columnsNotObject then
+                    raise FallbackToAst
+
+                let built =
+                    schema
+                    |> List.map (fun f ->
+                        match cols.TryGetValue f.Name with
+                        | false, _ -> raise FallbackToAst
+                        | true, InvalidStreamed -> raise FallbackToAst
+                        | true, TypedStreamed(decodedType, data) ->
+                            if decodedType <> f.Type then
+                                raise FallbackToAst
+
+                            { Name = f.Name; Data = data }
+                        | true, DynamicStreamed(inferredType, data) ->
+                            if inferredType = f.Type then
+                                { Name = f.Name; Data = data }
+                            else
+                                raise FallbackToAst)
+
+                let table = { Schema = schema; Columns = built }
+
+                match Table.validate table with
+                | Ok() -> Embedded table
+                | Error _ -> raise FallbackToAst
+            | None ->
+                if usedAnyHint || columnsNotObject then
+                    raise FallbackToAst
+
+                let keys = Array.zeroCreate<string> cols.Count
+                let mutable idx = 0
+
+                for kv in cols do
+                    keys[idx] <- kv.Key
+                    idx <- idx + 1
+
+                Array.sortInPlaceWith (fun a b -> System.String.CompareOrdinal(a, b)) keys
+                let mutable schemaRev = []
+                let mutable colsRev = []
+                let mutable k = 0
+
+                while k < keys.Length do
+                    let name = keys[k]
+
+                    match cols[name] with
+                    | DynamicStreamed(inferredType, data) ->
+                        schemaRev <- Field.create name inferredType :: schemaRev
+                        colsRev <- { Name = name; Data = data } :: colsRev
+                    | _ -> raise FallbackToAst
+
+                    k <- k + 1
+
+                let table =
+                    { Schema = List.rev schemaRev
+                      Columns = List.rev colsRev }
+
+                match Table.validate table with
+                | Ok() -> Embedded table
+                | Error _ -> raise FallbackToAst
+
+    /// Decode a wire string into a `DataSource`, streaming directly through `Reader.read` into
+    /// typed column vectors without allocating a full `JVal` tree or dummy validity list, while
+    /// surfacing the exact `ColumnError` envelope on every refusal.
     let decode (s: string) : Result<DataSource, ColumnError> =
-        Json.read ReadOptions.strict s
-        |> Result.mapError ofJsonRefusal
-        |> Result.bind decodeJson
+        let hints = tryHintColumnTypes s
+
+        try
+            match Reader.read ReadOptions.strict (streamDataSource hints) s with
+            | Ok src -> Ok src
+            | Error _ ->
+                Json.read ReadOptions.strict s
+                |> Result.mapError ofJsonRefusal
+                |> Result.bind decodeJson
+        with FallbackToAst ->
+            Json.read ReadOptions.strict s
+            |> Result.mapError ofJsonRefusal
+            |> Result.bind decodeJson
 
     // ---- one cell (Phase 514) ----
     // A value a document carries OUTSIDE a table — a predicate's literal, a model's argument to a

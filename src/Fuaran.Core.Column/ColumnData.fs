@@ -140,20 +140,295 @@ module internal ColumnStorage =
 
             h
 
-    /// Equal at every present row, under `VectorElements.equal`.
-    let presentEqual (xs: Vector<'T>) (vx: Validity) (ys: Vector<'T>) (vy: Validity) : bool =
-        xs.Length = ys.Length
-        && sameMask xs.Length vx vy
-        && (let mutable same = true
-            let mutable i = 0
+    let private isAllPresent (vx: Validity) (vy: Validity) : bool =
+        match vx, vy with
+        | AllValid, _
+        | _, AllValid -> true
+        | _ -> false
 
-            while same && i < xs.Length do
-                if Validity.isPresent i vx then
-                    same <- VectorElements.equal xs[i] ys[i]
+    /// Equal at every present row of `int` vectors, with no boxing.
+    let presentEqualInts (xs: Vector<int>) (vx: Validity) (ys: Vector<int>) (vy: Validity) : bool =
+        let n = xs.Length
 
-                i <- i + 1
+        n = ys.Length
+        && sameMask n vx vy
+        && (if n = 0 then
+                true
+            elif isAllPresent vx vy then
+                let ax = xs.Items
+                let ox = xs.Offset
+                let ay = ys.Items
+                let oy = ys.Offset
+#if FABLE_COMPILER
+                if obj.ReferenceEquals(ax, ay) && ox = oy then
+                    true
+                else
+                    let mutable same = true
+                    let mutable i = 0
 
-            same)
+                    while same && i < n do
+                        same <- (PackedBools.raw ax (ox + i): int) = (PackedBools.raw ay (oy + i): int)
+                        i <- i + 1
+
+                    same
+#else
+                System.MemoryExtensions.SequenceEqual(
+                    System.ReadOnlySpan<int>(ax, ox, n),
+                    System.ReadOnlySpan<int>(ay, oy, n)
+                )
+#endif
+            else
+                let ax = xs.Items
+                let ox = xs.Offset
+                let ay = ys.Items
+                let oy = ys.Offset
+
+                if obj.ReferenceEquals(ax, ay) && ox = oy then
+                    true
+                else
+                    let rows = presentRows n vx
+                    let limit = rows.Count
+                    let mutable same = true
+                    let mutable i = 0
+
+                    while same && i < limit do
+                        if isSet rows i then
+#if FABLE_COMPILER
+                            same <- (PackedBools.raw ax (ox + i): int) = (PackedBools.raw ay (oy + i): int)
+#else
+                            same <- ax[ox + i] = ay[oy + i]
+#endif
+
+                        i <- i + 1
+
+                    same)
+
+    /// Equal at every present row of `float` vectors under `VectorElements.equalFloat`, with no boxing.
+    let presentEqualFloats (xs: Vector<float>) (vx: Validity) (ys: Vector<float>) (vy: Validity) : bool =
+        let n = xs.Length
+
+        n = ys.Length
+        && sameMask n vx vy
+        && (if n = 0 then
+                true
+            elif isAllPresent vx vy then
+                let ax = xs.Items
+                let ox = xs.Offset
+                let ay = ys.Items
+                let oy = ys.Offset
+#if FABLE_COMPILER
+                if obj.ReferenceEquals(ax, ay) && ox = oy then
+                    true
+                else
+                    let mutable same = true
+                    let mutable i = 0
+
+                    while same && i < n do
+                        same <- VectorElements.equalFloat (PackedBools.raw ax (ox + i)) (PackedBools.raw ay (oy + i))
+
+                        i <- i + 1
+
+                    same
+#else
+                VectorElements.equalFloats ax ox ay oy n
+#endif
+            else
+                let ax = xs.Items
+                let ox = xs.Offset
+                let ay = ys.Items
+                let oy = ys.Offset
+
+                if obj.ReferenceEquals(ax, ay) && ox = oy then
+                    true
+                else
+                    let rows = presentRows n vx
+                    let limit = rows.Count
+                    let mutable same = true
+                    let mutable i = 0
+
+                    while same && i < limit do
+                        if isSet rows i then
+#if FABLE_COMPILER
+                            same <-
+                                VectorElements.equalFloat (PackedBools.raw ax (ox + i)) (PackedBools.raw ay (oy + i))
+#else
+                            same <- VectorElements.equalFloat ax[ox + i] ay[oy + i]
+#endif
+
+                        i <- i + 1
+
+                    same)
+
+    /// Equal at every present row of `bool` vectors, with no boxing.
+    let presentEqualBools (xs: Vector<bool>) (vx: Validity) (ys: Vector<bool>) (vy: Validity) : bool =
+        let n = xs.Length
+
+        n = ys.Length
+        && sameMask n vx vy
+        && (if n = 0 then
+                true
+            elif isAllPresent vx vy then
+#if FABLE_COMPILER
+                xs.Equals(ys)
+#else
+                System.MemoryExtensions.SequenceEqual(
+                    System.ReadOnlySpan<bool>(xs.Items, xs.Offset, n),
+                    System.ReadOnlySpan<bool>(ys.Items, ys.Offset, n)
+                )
+#endif
+            else
+                let ax = xs.Items
+                let ox = xs.Offset
+                let ay = ys.Items
+                let oy = ys.Offset
+
+                if obj.ReferenceEquals(ax, ay) && ox = oy then
+                    true
+                else
+                    let rows = presentRows n vx
+                    let limit = rows.Count
+                    let mutable same = true
+                    let mutable i = 0
+#if FABLE_COMPILER
+                    let px = xs.Packed
+                    let py = ys.Packed
+
+                    while same && i < limit do
+                        if isSet rows i then
+                            let bx =
+                                if px then
+                                    PackedBools.get (box ax) (ox + i)
+                                else
+                                    PackedBools.raw ax (ox + i)
+
+                            let by =
+                                if py then
+                                    PackedBools.get (box ay) (oy + i)
+                                else
+                                    PackedBools.raw ay (oy + i)
+
+                            same <- bx = by
+
+                        i <- i + 1
+#else
+                    while same && i < limit do
+                        if isSet rows i then
+                            same <- ax[ox + i] = ay[oy + i]
+
+                        i <- i + 1
+#endif
+                    same)
+
+    /// Equal at every present row of `string` vectors, with no boxing.
+    let presentEqualStrings (xs: Vector<string>) (vx: Validity) (ys: Vector<string>) (vy: Validity) : bool =
+        let n = xs.Length
+
+        n = ys.Length
+        && sameMask n vx vy
+        && (if n = 0 then
+                true
+            elif isAllPresent vx vy then
+                let ax = xs.Items
+                let ox = xs.Offset
+                let ay = ys.Items
+                let oy = ys.Offset
+#if FABLE_COMPILER
+                if obj.ReferenceEquals(ax, ay) && ox = oy then
+                    true
+                else
+                    let mutable same = true
+                    let mutable i = 0
+
+                    while same && i < n do
+                        same <- (PackedBools.raw ax (ox + i): string) = (PackedBools.raw ay (oy + i): string)
+                        i <- i + 1
+
+                    same
+#else
+                VectorElements.equalStrings ax ox ay oy n
+#endif
+            else
+                let ax = xs.Items
+                let ox = xs.Offset
+                let ay = ys.Items
+                let oy = ys.Offset
+
+                if obj.ReferenceEquals(ax, ay) && ox = oy then
+                    true
+                else
+                    let rows = presentRows n vx
+                    let limit = rows.Count
+                    let mutable same = true
+                    let mutable i = 0
+
+                    while same && i < limit do
+                        if isSet rows i then
+#if FABLE_COMPILER
+                            same <- (PackedBools.raw ax (ox + i): string) = (PackedBools.raw ay (oy + i): string)
+#else
+                            same <- ax[ox + i] = ay[oy + i]
+#endif
+
+                        i <- i + 1
+
+                    same)
+
+    /// Equal at every present row of `int64` vectors, with no boxing.
+    let presentEqualInt64s (xs: Vector<int64>) (vx: Validity) (ys: Vector<int64>) (vy: Validity) : bool =
+        let n = xs.Length
+
+        n = ys.Length
+        && sameMask n vx vy
+        && (if n = 0 then
+                true
+            elif isAllPresent vx vy then
+                let ax = xs.Items
+                let ox = xs.Offset
+                let ay = ys.Items
+                let oy = ys.Offset
+#if FABLE_COMPILER
+                if obj.ReferenceEquals(ax, ay) && ox = oy then
+                    true
+                else
+                    let mutable same = true
+                    let mutable i = 0
+
+                    while same && i < n do
+                        same <- (PackedBools.raw ax (ox + i): int64) = (PackedBools.raw ay (oy + i): int64)
+                        i <- i + 1
+
+                    same
+#else
+                System.MemoryExtensions.SequenceEqual(
+                    System.ReadOnlySpan<int64>(ax, ox, n),
+                    System.ReadOnlySpan<int64>(ay, oy, n)
+                )
+#endif
+            else
+                let ax = xs.Items
+                let ox = xs.Offset
+                let ay = ys.Items
+                let oy = ys.Offset
+
+                if obj.ReferenceEquals(ax, ay) && ox = oy then
+                    true
+                else
+                    let rows = presentRows n vx
+                    let limit = rows.Count
+                    let mutable same = true
+                    let mutable i = 0
+
+                    while same && i < limit do
+                        if isSet rows i then
+#if FABLE_COMPILER
+                            same <- (PackedBools.raw ax (ox + i): int64) = (PackedBools.raw ay (oy + i): int64)
+#else
+                            same <- ax[ox + i] = ay[oy + i]
+#endif
+
+                        i <- i + 1
+
+                    same)
 
     /// The fraction of row `i` of a timestamp column: `0` where the column holds none (`None` reads
     /// as every fraction zero, Phase 422) and for an index off the fraction vector's end.
@@ -168,12 +443,21 @@ module internal ColumnStorage =
     let sameFraction (n: int) (vx: Validity) (fx: Vector<int> option) (fy: Vector<int> option) : bool =
         match fx, fy with
         | None, None -> true
+#if !FABLE_COMPILER
+        | Some a, Some b when vx = AllValid && a.Length >= n && b.Length >= n ->
+            System.MemoryExtensions.SequenceEqual(
+                System.ReadOnlySpan<int>(a.Items, a.Offset, n),
+                System.ReadOnlySpan<int>(b.Items, b.Offset, n)
+            )
+#endif
         | _ ->
+            let rows = presentRows n vx
+            let limit = rows.Count
             let mutable same = true
             let mutable i = 0
 
-            while same && i < n do
-                if Validity.isPresent i vx then
+            while same && i < limit do
+                if isSet rows i then
                     same <- fractionAt fx i = fractionAt fy i
 
                 i <- i + 1
@@ -274,22 +558,22 @@ type ColumnData =
         | Decimals(xs, _) -> xs.Length
         | Int64s(xs, _) -> xs.Length
 
-    /// Equal by their cells (see the type).
+    /// Equal by their cells (see the type), specialised per storage case so primitive comparisons never box.
     override this.Equals(other: obj) : bool =
         match other with
         | :? ColumnData as that ->
             match this, that with
-            | Ints(xs, vx), Ints(ys, vy) -> ColumnStorage.presentEqual xs vx ys vy
-            | Floats(xs, vx), Floats(ys, vy) -> ColumnStorage.presentEqual xs vx ys vy
-            | Bools(xs, vx), Bools(ys, vy) -> ColumnStorage.presentEqual xs vx ys vy
-            | Strs(xs, vx), Strs(ys, vy) -> ColumnStorage.presentEqual xs vx ys vy
-            | Dates(xs, vx), Dates(ys, vy) -> ColumnStorage.presentEqual xs vx ys vy
+            | Ints(xs, vx), Ints(ys, vy) -> ColumnStorage.presentEqualInts xs vx ys vy
+            | Floats(xs, vx), Floats(ys, vy) -> ColumnStorage.presentEqualFloats xs vx ys vy
+            | Bools(xs, vx), Bools(ys, vy) -> ColumnStorage.presentEqualBools xs vx ys vy
+            | Strs(xs, vx), Strs(ys, vy) -> ColumnStorage.presentEqualStrings xs vx ys vy
+            | Dates(xs, vx), Dates(ys, vy) -> ColumnStorage.presentEqualInts xs vx ys vy
             | Timestamps(ux, xs, fx, vx), Timestamps(uy, ys, fy, vy) ->
                 ux = uy
-                && ColumnStorage.presentEqual xs vx ys vy
+                && ColumnStorage.presentEqualFloats xs vx ys vy
                 && ColumnStorage.sameFraction xs.Length vx fx fy
-            | Decimals(xs, vx), Decimals(ys, vy) -> ColumnStorage.presentEqual xs vx ys vy
-            | Int64s(xs, vx), Int64s(ys, vy) -> ColumnStorage.presentEqual xs vx ys vy
+            | Decimals(xs, vx), Decimals(ys, vy) -> ColumnStorage.presentEqualStrings xs vx ys vy
+            | Int64s(xs, vx), Int64s(ys, vy) -> ColumnStorage.presentEqualInt64s xs vx ys vy
             | _ -> false
         | _ -> false
 

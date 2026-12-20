@@ -26,10 +26,43 @@ module internal VectorElements =
         elif f = 0.0 then 0
         else hash f
 
-    /// Element equality: floats by `Cell.compareFloat`, everything else structurally.
+    /// Float equality under the column layer's float identity: `-0.0` equals `0.0` and every NaN is
+    /// one value, agreeing with `Cell.compareFloat x y = 0` without boxing.
+    let inline equalFloat (x: float) (y: float) : bool =
+        (x = y) || (System.Double.IsNaN x && System.Double.IsNaN y)
+
+    /// Contiguous float range equality under `equalFloat`, with no per-element boxing.
+    let equalFloats (a: float[]) (oa: int) (b: float[]) (ob: int) (n: int) : bool =
+        if obj.ReferenceEquals(a, b) && oa = ob then
+            true
+        else
+            let mutable same = true
+            let mutable i = 0
+
+            while same && i < n do
+                same <- equalFloat a[oa + i] b[ob + i]
+                i <- i + 1
+
+            same
+
+    /// Contiguous string range equality, ordinal and null-safe, with no generic dispatch.
+    let equalStrings (a: string[]) (oa: int) (b: string[]) (ob: int) (n: int) : bool =
+        if obj.ReferenceEquals(a, b) && oa = ob then
+            true
+        else
+            let mutable same = true
+            let mutable i = 0
+
+            while same && i < n do
+                same <- a[oa + i] = b[ob + i]
+                i <- i + 1
+
+            same
+
+    /// Element equality: floats by `equalFloat`, everything else structurally.
     let equal (a: 'T) (b: 'T) : bool =
         match box a, box b with
-        | (:? float as x), (:? float as y) -> Cell.compareFloat x y = 0
+        | (:? float as x), (:? float as y) -> equalFloat x y
         | _ -> Unchecked.equals a b
 
     /// Element hash, agreeing with `equal`.
@@ -166,28 +199,102 @@ type Vector<'T> internal (items: 'T[], offset: int, length: int) =
 #endif
 
     /// Element-wise equality under the float-aware identity (`VectorElements.equal`), over the
-    /// view's own range only.
+    /// view's own range only, specialised by statically known scalar element type on .NET and by
+    /// packed representation under Fable so primitive comparisons never box.
     override this.Equals(other: obj) : bool =
         match other with
         | :? Vector<'T> as that ->
             if length <> that.Length then
                 false
+            elif length = 0 then
+                true
             else
-                let mutable same = true
-                let mutable i = 0
-
-                while same && i < length do
+                let thatItems = that.Items
+                let thatOffset = that.Offset
 #if FABLE_COMPILER
-                    same <-
-                        VectorElements.equal
-                            (PackedBools.read packed items (offset + i))
-                            (PackedBools.read that.Packed that.Items (that.Offset + i))
-#else
-                    same <- VectorElements.equal items[offset + i] that.Items[that.Offset + i]
-#endif
-                    i <- i + 1
+                if packed && that.Packed then
+                    if obj.ReferenceEquals(items, thatItems) && offset = thatOffset then
+                        true
+                    else
+                        let mutable same = true
+                        let mutable i = 0
 
-                same
+                        while same && i < length do
+                            let lhs = PackedBools.get (box items) (offset + i)
+                            let rhs = PackedBools.get (box thatItems) (thatOffset + i)
+                            same <- lhs = rhs
+                            i <- i + 1
+
+                        same
+                elif not packed && not that.Packed then
+                    let mutable same = true
+                    let mutable i = 0
+
+                    while same && i < length do
+                        same <-
+                            VectorElements.equal
+                                (PackedBools.raw items (offset + i))
+                                (PackedBools.raw thatItems (thatOffset + i))
+
+                        i <- i + 1
+
+                    same
+                else
+                    let mutable same = true
+                    let mutable i = 0
+
+                    while same && i < length do
+                        same <-
+                            VectorElements.equal
+                                (PackedBools.read packed items (offset + i))
+                                (PackedBools.read that.Packed thatItems (thatOffset + i))
+
+                        i <- i + 1
+
+                    same
+#else
+                if typeof<'T> = typeof<int> then
+                    let a = unbox<int[]> (box items)
+                    let b = unbox<int[]> (box that.Items)
+
+                    System.MemoryExtensions.SequenceEqual(
+                        System.ReadOnlySpan<int>(a, offset, length),
+                        System.ReadOnlySpan<int>(b, that.Offset, length)
+                    )
+                elif typeof<'T> = typeof<float> then
+                    let a = unbox<float[]> (box items)
+                    let b = unbox<float[]> (box that.Items)
+                    VectorElements.equalFloats a offset b that.Offset length
+                elif typeof<'T> = typeof<bool> then
+                    let a = unbox<bool[]> (box items)
+                    let b = unbox<bool[]> (box that.Items)
+
+                    System.MemoryExtensions.SequenceEqual(
+                        System.ReadOnlySpan<bool>(a, offset, length),
+                        System.ReadOnlySpan<bool>(b, that.Offset, length)
+                    )
+                elif typeof<'T> = typeof<string> then
+                    let a = unbox<string[]> (box items)
+                    let b = unbox<string[]> (box that.Items)
+                    VectorElements.equalStrings a offset b that.Offset length
+                elif typeof<'T> = typeof<int64> then
+                    let a = unbox<int64[]> (box items)
+                    let b = unbox<int64[]> (box that.Items)
+
+                    System.MemoryExtensions.SequenceEqual(
+                        System.ReadOnlySpan<int64>(a, offset, length),
+                        System.ReadOnlySpan<int64>(b, that.Offset, length)
+                    )
+                else
+                    let mutable same = true
+                    let mutable i = 0
+
+                    while same && i < length do
+                        same <- VectorElements.equal items[offset + i] thatItems[thatOffset + i]
+                        i <- i + 1
+
+                    same
+#endif
         | _ -> false
 
     /// The length combined with the first `VectorElements.HashedPrefix` elements, by the same
