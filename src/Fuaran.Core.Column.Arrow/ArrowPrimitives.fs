@@ -411,8 +411,12 @@ module internal ArrowPrimitives =
                             precision
                     )
                 else
-                    let digitsArr = revDigits.ToArray()
-                    Array.Reverse digitsArr
+                    let count = revDigits.Count
+                    let digitsArr = Array.zeroCreate<char> count
+
+                    for idx = 0 to count - 1 do
+                        digitsArr[idx] <- revDigits[count - 1 - idx]
+
                     let digits = String(digitsArr)
 
                     let raw =

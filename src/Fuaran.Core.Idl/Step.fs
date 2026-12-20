@@ -10,6 +10,7 @@ open Fuaran.Core
 /// a stack in the heap. Depth costs memory, never the process. The work is done in the order the
 /// walk states it, so every answer, refusal and side effect keeps its order. Fable-clean: no thread,
 /// no stack-size setting, nothing .NET-only.
+[<RequireQualifiedAccess>]
 type internal Work =
     /// A finished answer.
     | Done of obj
@@ -19,7 +20,7 @@ type internal Work =
     | Then of Work * (obj -> Work)
 
 /// An answer of type `'T`: given at once, which costs nothing, or still to be worked out.
-[<Struct>]
+[<Struct; RequireQualifiedAccess>]
 type internal Step<'T> =
     | Answered of answer: 'T
     | Pending of work: Work
@@ -30,27 +31,28 @@ module internal Step =
     /// The work `m` describes, for the machine.
     let internal work (m: Step<'T>) : Work =
         match m with
-        | Answered x -> Done(box x)
-        | Pending w -> w
+        | Step.Answered x -> Work.Done(box x)
+        | Step.Pending w -> w
 
     /// The answer `x`.
-    let inline ret (x: 'T) : Step<'T> = Answered x
+    let inline ret (x: 'T) : Step<'T> = Step.Answered x
 
     /// `m`, then `f` of its answer: at once when `m` is answered.
     let inline bind ([<InlineIfLambda>] f: 'T -> Step<'U>) (m: Step<'T>) : Step<'U> =
         match m with
-        | Answered x -> f x
-        | Pending w -> Pending(Then(w, (fun o -> work (f (unbox<'T> o)))))
+        | Step.Answered x -> f x
+        | Step.Pending w -> Step.Pending(Work.Then(w, (fun o -> work (f (unbox<'T> o)))))
 
     /// `m`'s answer through `f`: at once when `m` is answered.
     let inline map ([<InlineIfLambda>] f: 'T -> 'U) (m: Step<'T>) : Step<'U> =
         match m with
-        | Answered x -> Answered(f x)
-        | Pending w -> Pending(Then(w, (fun o -> Done(box (f (unbox<'T> o))))))
+        | Step.Answered x -> Step.Answered(f x)
+        | Step.Pending w -> Step.Pending(Work.Then(w, (fun o -> Work.Done(box (f (unbox<'T> o))))))
 
     /// The work `f` describes, begun only when the machine reaches it: what a part that holds parts is
     /// written in, so that a walk never calls itself on the stack.
-    let inline delay ([<InlineIfLambda>] f: unit -> Step<'T>) : Step<'T> = Pending(Later(fun () -> work (f ())))
+    let inline delay ([<InlineIfLambda>] f: unit -> Step<'T>) : Step<'T> =
+        Step.Pending(Work.Later(fun () -> work (f ())))
 
     /// [[fold]] from the part at `at`, with `state` gathered from the parts before it.
     let rec private foldFrom
@@ -68,27 +70,27 @@ module internal Step =
 
         while next.IsNone do
             match parts with
-            | [] -> next <- ValueSome(Answered(Ok(finish state)))
+            | [] -> next <- ValueSome(Step.Answered(Ok(finish state)))
             | x :: rest ->
                 match part at x with
-                | Answered(Ok y) ->
+                | Step.Answered(Ok y) ->
                     state <- add state y
                     parts <- rest
                     at <- at + 1
-                | Answered(Error e) -> next <- ValueSome(Answered(Error e))
-                | Pending w ->
+                | Step.Answered(Error e) -> next <- ValueSome(Step.Answered(Error e))
+                | Step.Pending w ->
                     let before = state
                     let after = at + 1
 
                     next <-
                         ValueSome(
-                            Pending(
-                                Then(
+                            Step.Pending(
+                                Work.Then(
                                     w,
                                     fun o ->
                                         match unbox<Result<'Y, 'E>> o with
                                         | Ok y -> work (foldFrom part add finish after (add before y) rest)
-                                        | Error e -> Done(box (Error e: Result<'R, 'E>))
+                                        | Error e -> Work.Done(box (Error e: Result<'R, 'E>))
                                 )
                             )
                         )
@@ -120,8 +122,8 @@ module internal Step =
     /// Perform the work, with its pending continuations on a stack in the heap.
     let run (m: Step<'T>) : 'T =
         match m with
-        | Answered x -> x
-        | Pending w ->
+        | Step.Answered x -> x
+        | Step.Pending w ->
             let pending = System.Collections.Generic.Stack<obj -> Work>()
             let mutable current = w
             let mutable answer: obj = null
@@ -129,11 +131,11 @@ module internal Step =
 
             while not finished do
                 match current with
-                | Then(w, k) ->
+                | Work.Then(w, k) ->
                     pending.Push k
                     current <- w
-                | Later f -> current <- f ()
-                | Done o ->
+                | Work.Later f -> current <- f ()
+                | Work.Done o ->
                     if pending.Count = 0 then
                         answer <- o
                         finished <- true
