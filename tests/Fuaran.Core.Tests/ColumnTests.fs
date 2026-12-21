@@ -1093,6 +1093,49 @@ let tests =
               | Error e -> failtestf "decimal text that is not decimal: %A" e
               | Ok c -> failtestf "decimal text that is not decimal answered %A" c
 
+          testCase "the effective n reads a decimal value's presence, never its float; the other three refuse it"
+          <| fun _ ->
+              let pastFloat = "1" + String.replicate 400 "0"
+              let values = mkCol "x" DecimalType [ Decimal pastFloat; Decimal "1" ]
+              let ones = mkCol "w" IntType [ Int 1; Int 1 ]
+
+              Expect.equal
+                  (Column.aggregateWeighted EffectiveN values ones)
+                  (Ok(Float 2.0))
+                  "two present rows at weights of one"
+
+              Expect.equal
+                  (Column.aggregateWeighted
+                      EffectiveN
+                      (mkCol "x" DecimalType [ Decimal pastFloat; Null; Decimal "1" ])
+                      (mkCol "w" FloatType [ Float 3.0; Float 5.0; Float 1.0 ]))
+                  (Ok(Float 1.6))
+                  "a null value still skips its pair: (3 + 1)² / (9 + 1)"
+
+              for fn in [ WeightedSum; WeightedMean; WeightedVariance ] do
+                  match Column.aggregateWeighted fn values ones with
+                  | Error(AggregateOverflow detail) ->
+                      Expect.stringContains detail "is past the float range" (sprintf "%A reads the value" fn)
+                  | other -> failtestf "%A over a decimal past the float range: %A" fn other
+
+              // Decimal text that is not decimal is refused wherever it stands, after a decimal past the range too.
+              match
+                  Column.aggregateWeighted EffectiveN (mkCol "x" DecimalType [ Decimal pastFloat; Decimal "1e3" ]) ones
+              with
+              | Error(CellOutsideType("x", DecimalType, _)) -> ()
+              | other -> failtestf "decimal text that is not decimal: %A" other
+
+              match Column.aggregateWeighted EffectiveN (mkCol "s" StringType [ Str "a"; Str "b" ]) ones with
+              | Error(IncompatibleAggType(EffectiveN, StringType, _)) -> ()
+              | other -> failtestf "string values: %A" other
+
+              // The weights are read as floats, so a weight past the range is refused as before.
+              match
+                  Column.aggregateWeighted EffectiveN values (mkCol "w" DecimalType [ Decimal pastFloat; Decimal "1" ])
+              with
+              | Error(AggregateOverflow detail) -> Expect.stringContains detail "w: the decimal " "the weight is named"
+              | other -> failtestf "a weight past the float range: %A" other
+
           testCase "an answer past the float range over finite values is a named overflow"
           <| fun _ ->
               let values = mkCol "x" FloatType [ Float 1e300; Float 1e300 ]

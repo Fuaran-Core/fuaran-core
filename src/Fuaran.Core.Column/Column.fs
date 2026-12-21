@@ -1358,8 +1358,12 @@ module Column =
     /// read at its nearest float, as `Mean` reads one. `None` for a column that holds no numbers. A
     /// decimal whose text is not decimal text anywhere in the column is the named `CellOutsideType`;
     /// otherwise the first decimal past the float range is the named `AggregateOverflow`, its
-    /// message ending `pastFloat`.
-    let private numbersByRow (col: Column) (pastFloat: string) : Result<(bool[] * float[]) option, AggregateError> =
+    /// message ending with `pastFloat`'s text. With `pastFloat` `None` the caller reads presence only
+    /// (Phase 917): no decimal is converted, so its number stays `0` and none is past the range.
+    let private numbersByRow
+        (col: Column)
+        (pastFloat: string option)
+        : Result<(bool[] * float[]) option, AggregateError> =
         let n = length col
         let present: bool[] = Array.zeroCreate n
         let numbers: float[] = Array.zeroCreate n
@@ -1392,22 +1396,21 @@ module Column =
 
             let outside =
                 walkDecimals col xs v (fun i text ->
-                    match DecimalText.tryToFloat text with
-                    | Some f ->
-                        present[i] <- true
-                        numbers[i] <- f
-                    | None ->
-                        if past.Value.IsNone then
+                    present[i] <- true
+
+                    match pastFloat with
+                    | None -> ()
+                    | Some reason ->
+                        match DecimalText.tryToFloat text with
+                        | Some f -> numbers[i] <- f
+                        | None when past.Value.IsNone ->
                             past.Value <-
                                 Some(
                                     AggregateOverflow(
-                                        col.Name
-                                        + ": the decimal "
-                                        + text
-                                        + " is past the float range, and "
-                                        + pastFloat
+                                        col.Name + ": the decimal " + text + " is past the float range, and " + reason
                                     )
-                                ))
+                                )
+                        | None -> ())
 
             match outside, past.Value with
             | Some e, _
@@ -1433,7 +1436,8 @@ module Column =
     ///    is not finite or `Σw²` is below the normal range, the same fold over the weights scaled by a
     ///    power of two, which leaves the ratio as it is: weights near `1e-162` or a total above `1e154`.
     ///
-    /// Each is a `Float` (`aggType`), a decimal read at its nearest float as `Mean` reads one. Over
+    /// Each is a `Float` (`aggType`), a decimal read at its nearest float as `Mean` reads one, except
+    /// that `EffectiveN` reads only whether a value is present and converts none (Phase 917). Over
     /// weights of one, `WeightedSum` is a float `Sum`'s bits and `WeightedMean` is `Mean`'s (`1 · x`
     /// is `x` exactly, and a sum of ones is exact); over equal weights `EffectiveN` is the count.
     /// `Null` where no pair is present or the weights of the present pairs sum to zero.
@@ -1441,8 +1445,9 @@ module Column =
     /// Refused by name, never skipped: an unweighted `fn` (`WeightUnread`); a weight column whose
     /// length is not the values' (`InvalidWeight`); then every refusal of the VALUES — a decimal
     /// text that is not decimal (`CellOutsideType`), a column of no numbers (`IncompatibleAggType`),
-    /// a decimal past the float range (`AggregateOverflow`) — before the weights' (the same two
-    /// decimal refusals, and a column of no numbers as `InvalidWeight`); then the first present
+    /// a decimal past the float range (`AggregateOverflow`; never for `EffectiveN`, which does not
+    /// read the number) — before the weights' (the same two decimal refusals, whatever `fn` is, and
+    /// a column of no numbers as `InvalidWeight`); then the first present
     /// weight, in row order, that is negative or not finite (`InvalidWeight`), whether or not its
     /// value is present. An answer that leaves the float range while every value read was finite is
     /// a named `AggregateOverflow` — there is no second form but `EffectiveN`'s, as a float `Sum`
@@ -1463,11 +1468,16 @@ module Column =
                 )
             )
         else
-            match numbersByRow values (aggFnTag fn + " is a float") with
+            let pastFloat =
+                match fn with
+                | EffectiveN -> None
+                | _ -> Some(aggFnTag fn + " is a float")
+
+            match numbersByRow values pastFloat with
             | Error e -> Error e
             | Ok None -> Error(IncompatibleAggType(fn, values.Type, numericTypes))
             | Ok(Some(xPresent, xs)) ->
-                match numbersByRow weights "a weight is read as a float" with
+                match numbersByRow weights (Some "a weight is read as a float") with
                 | Error e -> Error e
                 | Ok None ->
                     Error(
