@@ -626,7 +626,8 @@ module EncodingProfileVectors =
     /// an unprofiled one; the capture
     /// pre-image each profile hashes; the attestation claim and seal over a string holding a line feed,
     /// and the checkpoint-rooted DAG each profile verifies from its checkpoint (Phase 760); the content
-    /// pack's fingerprint, a slot tree's spelling and a keyed record's key (Phase 762); and guard
+    /// pack's fingerprint, a slot tree's spelling and a keyed record's key (Phase 762); the names of the
+    /// four renderings (Phase 764); and guard
     /// parity — the canonical writer refuses, under every profile, each value the other guarded
     /// renderers refuse (Phase 495).
     let private runShared () : Corpus.Outcome list =
@@ -718,6 +719,27 @@ module EncodingProfileVectors =
                        fail name (sprintf "firstBreakFrom %A; under v2 %A" unnamed (under EncodingProfile.V2)))
 
           yield! hashedPathChecks ()
+          // Phase 764 — the rendering names a record can declare, pinned as strings: each reads back as its
+          // rendering, and a store profile and its rendering carry one name
+          for text, r in
+              [ "v1", Rendering.V1
+                "v2", Rendering.V2
+                "cross-host", Rendering.CrossHost
+                "declared", Rendering.Declared ] do
+              let name = "rendering name / " + text
+
+              if Rendering.name r = Some text && Rendering.tryParse text = Some r then
+                  pass name
+              else
+                  fail name (sprintf "name %A; tryParse %A" (Rendering.name r) (Rendering.tryParse text))
+
+          for p in EncodingProfile.all do
+              expect
+                  ("rendering name / the rendering of profile " + EncodingProfile.name p)
+                  "Rendering.name"
+                  (EncodingProfile.name p)
+                  (Rendering.name (Rendering.ofProfile p) |> Option.defaultValue "no name")
+
           // Phase 495 — guard parity. The three values no profile renders as text that parses back,
           // one per refused class; the canonical writer refuses each under every profile, as the other
           // two guarded renderers do. Not rows of the rendered table: that pins the renderings of
