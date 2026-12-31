@@ -376,7 +376,9 @@ because no attestation or seal writer found runs under the default and K2 moves 
 2. **A cycle is a DAG break**: `DagBreakReason` gains the case, `Dag.firstBreak` names the earliest undrained
    node, `fromJsonlVerified` refuses a cyclic store, `dagBreakReasonLaws` and the roster follow, the Rust spine's
    `dag.rs` twin follows in the same phase (as fuaran-core#779 carried its), and `proofs/Chain.fst`'s sentence that
-   a cycle "needs a collision" is stated as what it is, a consequence of `hash_injective`. Breaking.
+   a cycle "needs a collision" is stated as what it is, a consequence of `hash_injective`. Breaking. Built as D324
+   (fuaran-core#824), which found that last clause wrong: a self-parented node is a fixed point, not a collision, and
+   an injective hash can have one.
 3. **The keyed journal binds the invocation** (K2): the attempt record's identity, the replay refusal, the seam
    verbs that pass the identity, and a keyed-capture vector for the refusal; the positional journal's guidance
    says to thread `invocationPreimage`, not the key, as `eff`. Breaking.
@@ -385,8 +387,10 @@ because no attestation or seal writer found runs under the default and K2 moves 
 
 - `proofs/Chain.fst`'s header says a DAG whose ids all recompute cannot carry a cycle. That holds under the
   `hash_injective` premise the file states and is measured false under the default (case 3). Candidate 2 above.
+  Corrected by D324.6: it does not hold under that premise either.
 - `PipelineSeamLaws` holds a pipeline's node keys distinct by sampling a domain's generator, so "the per-node
   capture journal cannot hand one node another's recorded value". Nothing refuses a colliding pair at run time.
   Candidate 3 above closes the journal half.
 - `STABILITY.md` lists what `verifyChain` / `verifyDag` detect (reordering, a dropped link, a bit flip) and says
-  nothing about a cycle. Candidate 1's posture text is where that sentence is corrected.
+  nothing about a cycle. Candidate 1's posture text is where that sentence is corrected. Corrected by D324, with the
+  check itself.

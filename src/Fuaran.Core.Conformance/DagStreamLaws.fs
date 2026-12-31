@@ -1552,14 +1552,16 @@ module internal DagStreamLaws =
     /// exactly the untyped string the type exists to remove, and nothing would say so. So this family
     /// drives the walker into EVERY break it can produce and asserts the reason is named.
     ///
-    /// The two breaks are BUILT each iteration rather than drawn, so the sample cannot miss one: a
+    /// The three breaks are BUILT each iteration rather than drawn, so the sample cannot miss one: a
     /// node's op is tampered while its map KEY is left alone (which is what makes the stored id
     /// disagree with the recomputed one), and a node another node NAMES is deleted. The deletion has
     /// to be a deletion rather than a re-pointed parent, because re-pointing changes the pre-image
     /// and the walker reports the content-id mismatch first — so `MissingParent` is unreachable by
-    /// tampering a node's own fields. The last two laws are the non-vacuity guards — each break kind
-    /// was actually observed — because "no unnamed reason was minted" is trivially true of a walk
-    /// that never broke.
+    /// tampering a node's own fields. The third is a ring of one to four nodes, each the next one's
+    /// parent, whose ids recompute: they are minted under a `HashFn` that reads no parent, because under
+    /// the kit's own hash a ring that recomputes has to be searched for (Phase 824). The last law is the
+    /// non-vacuity guard — each break kind was actually observed — because "no unnamed reason was
+    /// minted" is trivially true of a walk that never broke.
     ///
     /// The `toString` / `ofString` pair is certified here too, in both directions: the round trip is
     /// the identity on the named cases, and an unknown string lands in `Unrecognised` VERBATIM rather
@@ -1572,6 +1574,14 @@ module internal DagStreamLaws =
         let sw = LawKit.intWitness
 
         let hashFn = OpStream.defaultHash
+
+        // reads no parent, so a node keeps its id whatever parents it names
+        let parentBlind: HashFn = fun _ payload -> hashFn "" payload
+
+        let namedReasons =
+            [ DagBreakReason.ContentIdMismatch
+              DagBreakReason.MissingParent
+              DagBreakReason.Cyclic ]
 
         let unnamed =
             LawKit.LawCell "every reason the DAG walker mints is a NAMED DagBreakReason case"
@@ -1651,8 +1661,30 @@ module internal DagStreamLaws =
             | Some r -> seen <- Set.add (DagBreakReason.toString r) seen
             | None -> ()
 
+            // cycle: a ring in which every id recomputes and every parent is held, so neither check on a
+            // node's own fields fires and only the drain can tell.
+            let blind = OpStream.canonical parentBlind sw
+            let length = 1 + op0 % 4
+            let actor = Human "ring"
+            let ids = [ for i in 1..length -> Dag.nodeId blind [] actor (op0 + i) ]
+
+            let ring =
+                ids
+                |> List.mapi (fun i id ->
+                    id,
+                    { Id = id
+                      Parents = [ ids[(i + 1) % length] ]
+                      Actor = actor
+                      Op = op0 + i + 1 })
+                |> Map.ofList
+                |> dagOf
+
+            match reasonOf "cyclic" at (Dag.firstBreak blind ring) with
+            | Some r -> seen <- Set.add (DagBreakReason.toString r) seen
+            | None -> ()
+
             // ---- the string pair, both directions ----
-            for named in [ DagBreakReason.ContentIdMismatch; DagBreakReason.MissingParent ] do
+            for named in namedReasons do
                 roundTrip.Check(
                     DagBreakReason.ofString (DagBreakReason.toString named) = named,
                     fun () ->
@@ -1681,12 +1713,8 @@ module internal DagStreamLaws =
                         )
                 ))
 
-        let expected =
-            [ DagBreakReason.toString DagBreakReason.ContentIdMismatch
-              DagBreakReason.toString DagBreakReason.MissingParent ]
-            |> Set.ofList
-
-        let missing = Set.difference expected seen
+        let missing =
+            Set.difference (namedReasons |> List.map DagBreakReason.toString |> Set.ofList) seen
 
         dagWalk.Check(
             Set.isEmpty missing,

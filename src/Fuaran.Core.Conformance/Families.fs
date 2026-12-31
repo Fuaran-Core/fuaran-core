@@ -636,8 +636,8 @@ module Families =
           "ChainBreakReason.ofString ChainBreakReason.toString OpStream.firstChainBreak EffectCapture.firstCaptureBreak"
           ("Conformance.dagBreakReasonLaws", [], seam, []),
           Unconditional
-              "each iteration BUILDS both break kinds on the DAG walk — a node whose op is tampered with its map key left alone, and a named parent deleted — rather than drawing them, and the family's own last law fails if either kind was not actually observed",
-          built "both break kinds are built each iteration",
+              "each iteration BUILDS all three break kinds on the DAG walk — a node whose op is tampered with its map key left alone, a named parent deleted, and a ring of parents whose ids recompute — rather than drawing them, and the family's own last law fails if any kind was not actually observed",
+          built "all three break kinds are built each iteration",
           "DagBreakReason.ofString DagBreakReason.toString Dag.firstBreak"
           ("Conformance.witnessSurfaceLaws", [], noWitness, []),
           Unconditional

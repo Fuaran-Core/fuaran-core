@@ -55,10 +55,12 @@
    every WALKER theorem here, deliberately: it produces a perfectly intact structure, and what
    catches it is a signed head, not a walker. Since Phase 193 that composition is section 8, for
    the LINEAR chain: the signature is two parameters and one named premise, and nothing about an
-   algorithm, a key or a keyring is modelled. The DAG's heads are not signed here. Cycles: a DAG
-   whose ids all recompute cannot carry one (a node's id folds its parents', so a cycle needs a
-   collision), and `Dag.isAcyclic` is a separate check on a structurally-loaded DAG. And the
-   `StreamConfig` migration path (`legacyActorConfig`, `rehash`) — the model carries the canonical
+   algorithm, a key or a keyring is modelled. The DAG's heads are not signed here. Cycles: that
+   every id recomputes and every parent is held does NOT rule one out, whatever the hash is
+   assumed to be. A node that is its own parent is a fixed point of the hash, not a collision, and
+   `clean_walk_admits_a_cycle` (section 2) exhibits one under a hash that is injective. So
+   production does not leave it to the hash: since Phase 824 `Dag.firstBreak` ends with a third
+   check, that every node drains, and that check is not modelled here. And the `StreamConfig` migration path (`legacyActorConfig`, `rehash`) — the model carries the canonical
    payload only, with the payload's shape a parameter so a second config is a second instantiation
    rather than a second model.
 
@@ -441,7 +443,14 @@ let actor_op_splice_unambiguous
 (* PREMISE 1 — THE CRYPTOGRAPHIC ONE, and after Phase 145 the only claim about the hash itself: two
    (key, value) pairs that mint one digest ARE the same pair. An explicit parameter rather than an
    `assume`, so every theorem that spends it says so in its signature and every theorem that does
-   not, does not. *)
+   not, does not.
+
+   What it does not give is acyclicity. It says that no two pairs share a digest; a node that is its
+   own parent is ONE pair whose digest is its own key, `h k v == k`, and an injective hash may have
+   such a pair (`clean_walk_admits_a_cycle`, section 2). Nor is the premise true of production's
+   default, a 32-bit FNV-1a, under which such a pair is found in under a second. That nobody can
+   compute a cycle under SHA-256 is the usual expectation of that hash; it is neither this premise
+   nor a theorem here, and since Phase 824 no answer of `Dag.firstBreak` rests on it. *)
 [@@ noextract_to "FSharp"]
 let hash_injective (h: string -> string -> string) : Type =
   k1: string -> v1: string -> k2: string -> v2: string ->
@@ -548,6 +557,11 @@ let node_injective_derived
    nodes — and then any node on or below a cycle in ascending key order (Phase 311; it walked
    `Map.toList` until then); the model walks its list in the order it is given, and the differential
    host hands it exactly the order production walks, so the order under test is production's own.
+
+   The model carries the two checks that walk makes of each node. Production's third (Phase 824) is
+   made once, after a walk that found nothing: a node the drain left is the break `cyclic history`.
+   It is not modelled: `DagClosure.fst` section 13 proves that a drain places every node exactly when
+   the set is acyclic, and the join of the two is production's.
    ====================================================================================== *)
 
 type dnode (op: eqtype) = { dparents: list string; dactor: string; dop: op }
@@ -584,8 +598,8 @@ let break_content (key: string) (recomputed: string) : Tot dbreak =
 let break_parent (key: string) (missing: string) : Tot dbreak =
   { bnode = key; breason = "missing parent"; bexpected = ""; bgot = missing }
 
-(* F#: `Dag.firstBreak`, clause for clause — the id check first, the parent check second, so a
-   node that is both mis-keyed and dangling reports the id mismatch, exactly as production does.
+(* F#: `Dag.firstBreak`'s walk, clause for clause — the id check first, the parent check second, so
+   a node that is both mis-keyed and dangling reports the id mismatch, exactly as production does.
    `keys` is the WHOLE DAG's key list, computed once and carried down the walk, because that is
    what `dag.Nodes.ContainsKey` consults at every step. *)
 let rec first_break_from
@@ -616,8 +630,8 @@ let first_break
   : Tot (found dbreak) =
   first_break_from h enc_op le (keys_of es) es
 
-(* F#: `Dag.verifyDag` — `firstBreak … |> Option.isNone`. One definition of integrity, localising
-   or boolean, exactly as production has it. *)
+(* F#: `Dag.verifyDag` — `firstBreak … |> Option.isNone`, on a DAG that drains. One definition of
+   integrity, localising or boolean, exactly as production has it. *)
 let verify_dag
   (#op: eqtype)
   (h: string -> string -> string)
@@ -689,6 +703,53 @@ let break_none_iff
     (ensures
       verify_dag h enc_op le es == (all_ok h enc_op le es && parents_present (keys_of es) es)) =
   break_none_iff_from h enc_op le (keys_of es) es
+
+(* ---- what "no break" does not mean: that the DAG is acyclic (Phase 824) ---- *)
+
+(* `h`, except that the one pair (`x`, `v`) is sent to `x`. *)
+[@@ noextract_to "FSharp"]
+let with_fixed_point (h: string -> string -> string) (x: string) (v: string) (k': string) (v': string)
+  : Tot string =
+  if k' = x && v' = v then x else h k' v'
+
+(* It is injective whenever `h` is and `h` never mints `x`. Applied to its first five arguments this
+   is a `hash_injective (with_fixed_point h x v)`. *)
+[@@ noextract_to "FSharp"]
+let with_fixed_point_injective
+  (h: string -> string -> string)
+  (hinj: hash_injective h)
+  (x: string)
+  (v: string)
+  (fresh: (k: string -> v': string -> Lemma (~(h k v' == x))))
+  (k1: string)
+  (v1: string)
+  (k2: string)
+  (v2: string)
+  : Lemma
+    (requires with_fixed_point h x v k1 v1 == with_fixed_point h x v k2 v2)
+    (ensures k1 == k2 /\ v1 == v2) =
+  if k1 = x && v1 = v
+  then (if k2 = x && v2 = v then () else fresh k2 v2)
+  else if k2 = x && v2 = v then fresh k1 v1 else hinj k1 v1 k2 v2
+
+(* THEOREM. Under that hash a node that is its own parent passes both checks: its id recomputes, and
+   its one parent is held. So a walk that finds nothing says nothing about cycles, and the premise
+   `hash_injective` does not change that. *)
+let clean_walk_admits_a_cycle
+  (#op: eqtype)
+  (h: string -> string -> string)
+  (enc_op: op -> string)
+  (le: string -> string -> bool)
+  (x: string)
+  (actor: string)
+  (o: op)
+  : Lemma
+    (ensures
+      verify_dag (with_fixed_point h x (actor ^ "|" ^ enc_op o)) enc_op le
+        [{ ekey = x; enode = { dparents = [x]; dactor = actor; dop = o } }]) =
+  let h' = with_fixed_point h x (actor ^ "|" ^ enc_op o) in
+  assert (isort le [x] == [x]);
+  assert (node_hash h' enc_op le [x] actor o == x)
 
 (* ======================================================================================
    3. Intactness — a DAG grown by `append` and `merge` alone has no break.

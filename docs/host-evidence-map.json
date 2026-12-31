@@ -73,6 +73,7 @@
     {"id":"arbitration-differential","level":"tested","model":"Arbitrate","families":[],"oracle":[]},
     {"id":"arbitration-pinned-order","level":"policy","families":[],"oracle":[]},
     {"id":"chain-intact-verifies","level":"proved","model":"Chain","families":[{"family":"skeletonChain","file":"conformance/chain/skeleton-chain.json","cases":16},{"family":"skeletonDag","file":"conformance/dag/skeleton-dag.json","cases":4}],"oracle":["chain.verify"]},
+    {"id":"clean-walk-admits-a-cycle","level":"proved","model":"Chain","families":[{"family":"skeletonChain","file":"conformance/chain/skeleton-chain.json","cases":16},{"family":"skeletonDag","file":"conformance/dag/skeleton-dag.json","cases":4}],"oracle":["chain.verify"]},
     {"id":"chain-tamper-detected","level":"proved","model":"Chain","families":[{"family":"skeletonChain","file":"conformance/chain/skeleton-chain.json","cases":16},{"family":"skeletonDag","file":"conformance/dag/skeleton-dag.json","cases":4}],"oracle":["chain.verify"]},
     {"id":"chain-unconditional-break-classes","level":"proved","model":"Chain","families":[{"family":"skeletonChain","file":"conformance/chain/skeleton-chain.json","cases":16},{"family":"skeletonDag","file":"conformance/dag/skeleton-dag.json","cases":4}],"oracle":["chain.verify"]},
     {"id":"merge-id-parent-order-independent","level":"proved","model":"Chain","families":[{"family":"skeletonChain","file":"conformance/chain/skeleton-chain.json","cases":16},{"family":"skeletonDag","file":"conformance/dag/skeleton-dag.json","cases":4}],"oracle":["chain.verify"]},
