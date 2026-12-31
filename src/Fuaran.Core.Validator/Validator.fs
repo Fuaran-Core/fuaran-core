@@ -1116,7 +1116,7 @@ module ColumnValidator =
     /// **Total over what it cannot compare (Phase 298).** A NaN bound compares false with every
     /// value, so the rule used to pass every cell: a NaN `lo` or `hi` is now one `COL-BADRANGE` error
     /// located at the column, and no cell is read. A NaN cell, and a `Decimal` cell whose text is not
-    /// decimal, are `COL-NAN` errors at the cell — a value the rule cannot place inside or outside
+    /// decimal or is past the digit limit, are `COL-NAN` errors at the cell — a value the rule cannot place inside or outside
     /// the range is a finding, never a pass. An infinite bound is a number and is honoured.
     let inRange (column: string) (lo: float) (hi: float) : ColumnRule =
         rule (ruleId "inRange" [ column; Cell.token (Float lo); Cell.token (Float hi) ]) (fun t ->
@@ -1165,8 +1165,9 @@ module ColumnValidator =
                 // statement about magnitude, and leaving the case out would pass every decimal column
                 // unchecked. Past the float range `tryToFloat` refuses (Phase 299) rather than answering
                 // ∞; such a decimal text is out of every finite range, so it is read as the infinity of
-                // its sign here, where "out of range" is the whole question. Text that is not decimal is
-                // unreadable (Phase 298: a finding, where it used to pass unread).
+                // its sign here, where "out of range" is the whole question. Text that is not decimal, or is
+                // past the digit limit (Phase 827), is unreadable (Phase 298: a finding, where it used to
+                // pass unread).
                 | Decimals(xs, _) ->
                     over (fun i ->
                         let s = xs[i]

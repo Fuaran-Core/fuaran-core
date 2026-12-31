@@ -14,10 +14,19 @@ namespace Fuaran.Core
 /// texts denote one number exactly when their canonical forms are one string, so equality, grouping
 /// and distinctness over canonical cells are string equality and need no arithmetic.
 ///
-/// Arbitrary precision: the digits are strings, so nothing here overflows or rounds. Pure, total,
-/// FSharp.Core only, Fable-clean — no host `decimal`, whose range and layout differ by host.
+/// THE LIMIT is `maxDigits` digits (Phase 827, DECISIONS.md D328), counted over the canonical text, so
+/// the sign, the point and every zero the canonical form does not write are free. A text past it is not a
+/// decimal: every function here refuses it as it refuses text outside the grammar, and `add` refuses a
+/// sum past it. `isPastDigitLimit` tells the two refusals apart. Inside the limit the digits are strings,
+/// so nothing overflows or rounds. Pure, total, FSharp.Core only, Fable-clean — no host `decimal`, whose
+/// range and layout differ by host.
 [<RequireQualifiedAccess>]
 module DecimalText =
+
+    /// The most digits a decimal holds (Phase 827, DECISIONS.md D328), counted over its canonical text: a
+    /// resource limit, for an evaluator's multiplication and division cost the square of a decimal's
+    /// length. The lone `0` of an integer part is a digit, so `0.5` has two.
+    let maxDigits: int = 4096
 
     let private isDigit (c: char) : bool = c >= '0' && c <= '9'
 
@@ -88,10 +97,17 @@ module DecimalText =
     /// Zero, in canonical form.
     let zero: string = "0"
 
-    /// The canonical form of `s` with no option around it — `s` itself where it is already
-    /// canonical — or `null` where `s` is not decimal text. The admission an aggregate's walk
-    /// makes per row.
-    let internal canonicalOrNull (s: string) : string =
+    /// The digits of a text in canonical SHAPE: every character but the sign and the point.
+    let internal digitCount (s: string) : int =
+        s.Length - (if s[0] = '-' then 1 else 0) - (if s.IndexOf '.' < 0 then 0 else 1)
+
+    /// Is a text in canonical shape inside `maxDigits`? A text no longer than the limit is, unread.
+    let internal withinLimit (s: string) : bool =
+        s.Length <= maxDigits || digitCount s <= maxDigits
+
+    /// The canonical spelling of `s` whatever its length — `s` itself where it has that shape — or `null`
+    /// where `s` is outside the grammar.
+    let private spelling (s: string) : string =
         if canonicalShape s then
             s
         else
@@ -99,15 +115,32 @@ module DecimalText =
             | Some p -> render p
             | None -> null
 
-    /// The canonical form of `s`, or `None` where `s` is not decimal text. A text already canonical
-    /// is answered as itself, with no copy.
+    /// The canonical form of `s` with no option around it — `s` itself where it is already
+    /// canonical — or `null` where `s` is not decimal text or is past `maxDigits`. The admission an
+    /// aggregate's walk makes per row.
+    let internal canonicalOrNull (s: string) : string =
+        match spelling s with
+        | null -> null
+        | c -> if withinLimit c then c else null
+
+    /// Is `s` decimal text whose canonical form has more than `maxDigits` digits? It tells the refusal of a
+    /// decimal past the limit from the refusal of text that is not decimal: every other function here
+    /// answers both alike. Where `add` answers `None` and this is `false` of both operands, each of them
+    /// decimal text, it is the sum that is past the limit.
+    let isPastDigitLimit (s: string) : bool =
+        match spelling s with
+        | null -> false
+        | c -> not (withinLimit c)
+
+    /// The canonical form of `s`, or `None` where `s` is not decimal text or is past `maxDigits`. A text
+    /// already canonical is answered as itself, with no copy.
     let tryCanonical (s: string) : string option =
         match canonicalOrNull s with
         | null -> None
         | c -> Some c
 
-    /// True where `s` is decimal text already in canonical form.
-    let isCanonical (s: string) : bool = canonicalShape s
+    /// True where `s` is decimal text already in canonical form, and inside `maxDigits`.
+    let isCanonical (s: string) : bool = canonicalShape s && withinLimit s
 
     // Canonical texts are read in place, one digit at a PLACE: `0` the units, `1` the tens, `-1`
     // the tenths. A place outside a text's digits reads `0`, which aligns two texts at the point
@@ -161,7 +194,8 @@ module DecimalText =
     /// already made, or `tryCanonical`'s answer; nothing here checks it. The sum is written into one
     /// `char[]` laid out as its text — a slot for the sign, the integer places with one more for a
     /// carry, the point, the fraction places — from the lowest place up, and the one string is the
-    /// span that survives the trim. Nothing is parsed, padded or split.
+    /// span that survives the trim. Nothing is parsed, padded or split. The answer is not held to
+    /// `maxDigits`: whoever gives it out judges it (`withinLimit`).
     let internal addCanonical (a: string) (b: string) : string =
         let na, nb = a[0] = '-', b[0] = '-'
         let sa, pa = intStart a, pointAt a
@@ -224,26 +258,28 @@ module DecimalText =
             System.String(text, start, last - start + 1)
 
     /// A running sum's next total: `text` where `total` is `null` (no row yet), else the exact sum.
-    /// Both must be canonical, as an admitted row and an earlier total are.
+    /// Both must be canonical, as an admitted row and an earlier total are. A running total is not held to
+    /// `maxDigits` — only the answer is — so the order of the rows never decides whether a sum is refused;
+    /// over admitted rows it stays under twice the limit and the digits of the row count.
     let internal addToTotal (total: string) (text: string) : string =
         if isNull total then text else addCanonical total text
 
     /// The numeric order of two decimal texts as `-1` / `0` / `1`, or `None` where either is not
-    /// decimal text. Canonical or not: `1.50` and `1.5` compare equal.
+    /// decimal text or is past `maxDigits`. Canonical or not: `1.50` and `1.5` compare equal.
     let compare (a: string) (b: string) : int option =
         match tryCanonical a, tryCanonical b with
         | Some ca, Some cb -> Some(compareCanonical ca cb)
         | _ -> None
 
     /// The exact sum of two decimal texts, in canonical form, or `None` where either is not decimal
-    /// text. Nothing is rounded and nothing overflows.
+    /// text, or where either or the sum is past `maxDigits`. Nothing is rounded.
     let add (a: string) (b: string) : string option =
         match tryCanonical a, tryCanonical b with
-        | Some ca, Some cb -> Some(addCanonical ca cb)
+        | Some ca, Some cb -> Some(addCanonical ca cb) |> Option.filter withinLimit
         | _ -> None
 
-    /// The nearest `float` to a decimal text, or `None` where it is not decimal text OR its
-    /// magnitude is past the float range (Phase 299: a text of some 309 digits read as `∞`
+    /// The nearest `float` to a decimal text, or `None` where it is not decimal text, is past
+    /// `maxDigits`, OR its magnitude is past the float range (Phase 299: a text of some 309 digits read as `∞`
     /// silently until then, and an infinity is not the nearest float to any decimal). This is the
     /// one place the type rounds, and it is for the aggregates whose result is a `float` by
     /// declaration (`Mean` / `Median` / `StdDev`); a value that must stay exact never comes through it.

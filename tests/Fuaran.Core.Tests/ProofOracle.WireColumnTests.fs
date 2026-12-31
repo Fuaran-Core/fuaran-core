@@ -466,7 +466,12 @@ let tests =
                     "1 "
                     "12345678901234567890.000100"
                     "-000.000"
-                    "x" ]
+                    "x"
+                    // the digit limit and one digit past it, either side of the point (Phase 827)
+                    System.String('9', DecimalText.maxDigits)
+                    System.String('9', DecimalText.maxDigits + 1)
+                    "-0." + System.String('1', DecimalText.maxDigits - 1)
+                    "-0." + System.String('1', DecimalText.maxDigits) ]
 
               let t =
                   Tally.empty [ "Canonicalised"; "Refused" ]

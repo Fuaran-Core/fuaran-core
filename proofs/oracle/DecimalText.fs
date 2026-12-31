@@ -316,7 +316,41 @@ if (match (p.fp) with
      end))))
 
 
-let try_canonical : Prims.list<sym>  ->  FStar_Pervasives_Native.option<Prims.list<sym>> = (fun ( s  :  Prims.list<sym> ) -> (match ((parts s)) with
+let max_digits : Prims.nat = (Prims.parse_int "4096")
+
+
+let digits : dparts  ->  Prims.nat = (fun ( p  :  dparts ) -> (( 
+if (match (p.ip) with
+| [] -> begin
+     true
+     end
+| uu___ -> begin
+     false
+     end) then begin
+     (Prims.parse_int "1")
+     end else begin
+     (ListAlgebra.len p.ip)
+     end) + (ListAlgebra.len p.fp)))
+
+
+let within : dparts  ->  Prims.bool = (fun ( p  :  dparts ) -> ((digits p) <= max_digits))
+
+
+let admitted : Prims.list<sym>  ->  FStar_Pervasives_Native.option<dparts> = (fun ( s  :  Prims.list<sym> ) -> (match ((parts s)) with
+| FStar_Pervasives_Native.Some (p) -> begin
+      
+if (within p) then begin
+     FStar_Pervasives_Native.Some (p)
+     end else begin
+     FStar_Pervasives_Native.None
+     end
+     end
+| FStar_Pervasives_Native.None -> begin
+     FStar_Pervasives_Native.None
+     end))
+
+
+let try_canonical : Prims.list<sym>  ->  FStar_Pervasives_Native.option<Prims.list<sym>> = (fun ( s  :  Prims.list<sym> ) -> (match ((admitted s)) with
 | FStar_Pervasives_Native.None -> begin
      FStar_Pervasives_Native.None
      end
@@ -427,8 +461,8 @@ let sub_magnitudes : Prims.list<digit>  ->  Prims.list<digit>  ->  Prims.list<di
 
 let uu___ = (sub_lsb (ListAlgebra.rev a) (ListAlgebra.rev b) (Prims.parse_int "0"))
 in (match (uu___) with
-| (digits, uu___1) -> begin
-     (ListAlgebra.rev digits)
+| (digits1, uu___1) -> begin
+     (ListAlgebra.rev digits1)
      end)))
 
 
@@ -484,7 +518,7 @@ if pa.negative then begin
      end)
 
 
-let compare : Prims.list<sym>  ->  Prims.list<sym>  ->  FStar_Pervasives_Native.option<Prims.int> = (fun ( a  :  Prims.list<sym> ) ( b  :  Prims.list<sym> ) -> (match ((((parts a)), ((parts b)))) with
+let compare : Prims.list<sym>  ->  Prims.list<sym>  ->  FStar_Pervasives_Native.option<Prims.int> = (fun ( a  :  Prims.list<sym> ) ( b  :  Prims.list<sym> ) -> (match ((((admitted a)), ((admitted b)))) with
 | (FStar_Pervasives_Native.Some (pa), FStar_Pervasives_Native.Some (pb)) -> begin
      FStar_Pervasives_Native.Some ((compare_parts pa pb))
      end
@@ -556,9 +590,17 @@ in {negative = (negative && (not (is_zero))); ip = ip'; fp = fp'}))))))
      end)))
 
 
-let add : Prims.list<sym>  ->  Prims.list<sym>  ->  FStar_Pervasives_Native.option<Prims.list<sym>> = (fun ( a  :  Prims.list<sym> ) ( b  :  Prims.list<sym> ) -> (match ((((parts a)), ((parts b)))) with
+let add : Prims.list<sym>  ->  Prims.list<sym>  ->  FStar_Pervasives_Native.option<Prims.list<sym>> = (fun ( a  :  Prims.list<sym> ) ( b  :  Prims.list<sym> ) -> (match ((((admitted a)), ((admitted b)))) with
 | (FStar_Pervasives_Native.Some (pa), FStar_Pervasives_Native.Some (pb)) -> begin
-     FStar_Pervasives_Native.Some ((render (add_parts pa pb)))
+     (
+
+let pc = (add_parts pa pb)
+in  
+if (within pc) then begin
+     FStar_Pervasives_Native.Some ((render pc))
+     end else begin
+     FStar_Pervasives_Native.None
+     end)
      end
 | (uu___, uu___1) -> begin
      FStar_Pervasives_Native.None

@@ -486,8 +486,8 @@ module Column =
 
     /// A decimal column's present rows as `aggregate` admits them (Phase 299), walked in row order:
     /// each text CANONICALISED and handed to `step` with its row, so `1.50` and `1.5` are one value
-    /// everywhere below; the first text that is not decimal text stops the walk as the named
-    /// `CellOutsideType` it answers. This is the one admission an aggregate makes — a cell of every
+    /// everywhere below; the first text that is not decimal text, or is past the digit limit (Phase 827),
+    /// stops the walk as the named `CellOutsideType` it answers. This is the one admission an aggregate makes — a cell of every
     /// other column is of its column's type by construction (Phase 417) — and since it covers the
     /// whole column before any answer is given, it outranks every other refusal. The canonical texts
     /// are not kept: a column-long array of them would hold every fresh text alive at once.
@@ -509,7 +509,17 @@ module Column =
 
                 match DecimalText.canonicalOrNull text with
                 | null ->
-                    outside <- Some(CellOutsideType(col.Name, col.Type, "decimal text '" + text + "' (not decimal)"))
+                    let found =
+                        // A text past the limit is named by its row, not repeated: it can be of any length.
+                        if DecimalText.isPastDigitLimit text then
+                            "a decimal past the limit of "
+                            + string DecimalText.maxDigits
+                            + " digits at row "
+                            + string i
+                        else
+                            "decimal text '" + text + "' (not decimal)"
+
+                    outside <- Some(CellOutsideType(col.Name, col.Type, found))
                 | c -> step i c
 
             i <- i + 1
@@ -1227,14 +1237,28 @@ module Column =
         | Max -> answer (walk (fun _ _ -> ())) (fun () -> Ok(extreme false col))
         | CountDistinct -> answer (walk (fun _ _ -> ())) (fun () -> Ok(Int(distinctCount col)))
         | Sum ->
-            // EXACT (`0.33.0`) — never through `float`, so nothing is rounded and nothing overflows —
-            // and a `Decimal`; `Null` over no present row. The total is `null` until the first row.
+            // EXACT (`0.33.0`) — never through `float`, so nothing is rounded — and a `Decimal`; `Null`
+            // over no present row. The total is `null` until the first row, and is held to the digit limit
+            // once, as the answer (Phase 827), so the rows' order never decides whether it is refused.
             let total: string ref = ref null
 
             let add _ text =
                 total.Value <- DecimalText.addToTotal total.Value text
 
-            answer (walk add) (fun () -> Ok(if isNull total.Value then Null else Decimal total.Value))
+            answer (walk add) (fun () ->
+                if isNull total.Value then
+                    Ok Null
+                elif DecimalText.withinLimit total.Value then
+                    Ok(Decimal total.Value)
+                else
+                    Error(
+                        AggregateOverflow(
+                            "sum overflowed decimal: "
+                            + string (DecimalText.digitCount total.Value)
+                            + " digits, past the limit of "
+                            + string DecimalText.maxDigits
+                        )
+                    ))
         | Mean
         | StdDev
         | Median ->
@@ -1260,15 +1284,16 @@ module Column =
     /// named `AggregateOverflow` past the 64-bit range; its `Min`/`Max` compare exactly; its
     /// `Mean`/`Median`/`StdDev` read each value at its nearest float, as a decimal column's do.
     ///
-    /// A `DecimalType` column is numeric (`0.33.0`). Its `Sum` is EXACT and is a `Decimal`; its
+    /// A `DecimalType` column is numeric (`0.33.0`). Its `Sum` is EXACT and is a `Decimal`, refused as a
+    /// named `AggregateOverflow` where the total has more than `DecimalText.maxDigits` digits (Phase 827); its
     /// `Min`/`Max` compare exactly; its `Mean`/`Median`/`StdDev` are `float`, as `aggType` declares
     /// for every source type, and are the nearest float to each value — a value past the float
     /// range is a named `AggregateOverflow`, never an infinity.
     ///
     /// A DECIMAL COLUMN IS ADMITTED FIRST (Phase 299): a present `Decimal` whose text is not decimal
-    /// text is a named `CellOutsideType` — never truncated, dropped or counted by shape — and every
-    /// one is read canonicalised, so `1.50` and `1.5` are one value everywhere below. No other
-    /// column can hold a cell outside its type (Phase 417). Numbers ORDER through the column layer's
+    /// text, or is past the digit limit, is a named `CellOutsideType` — never truncated, dropped or
+    /// counted by shape — and every one is read canonicalised, so `1.50` and `1.5` are one value
+    /// everywhere below. No other column can hold a cell outside its type (Phase 417). Numbers ORDER through the column layer's
     /// float order: NaN is one value and sorts last, `-0` equals `0`, so `Min`, `Max` and `Median`
     /// over a column holding a NaN answer the same on every host (`Max` is NaN, `Min` is not, and
     /// `Median` counts NaN at the top).

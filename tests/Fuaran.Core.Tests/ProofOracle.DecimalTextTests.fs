@@ -41,7 +41,14 @@ let private decimalOrder: Differential<int option, FStar_Pervasives_Native.optio
 /// The decimal-text tally: the texts the canonicaliser read, rewrote and refused, and the pair
 /// shapes the order and the sum were compared over.
 let private decTally =
-    Tally.empty [ "Accepted"; "Refused"; "Trimmed"; "CrossSign"; "DifferentScale"; "Cancelled" ]
+    Tally.empty
+        [ "Accepted"
+          "Refused"
+          "Trimmed"
+          "CrossSign"
+          "DifferentScale"
+          "Cancelled"
+          "SumPastLimit" ]
 
 /// `tryCanonical` beside the model's, over one text.
 let private canonicalProbe (canonical: string -> string option) (s: string) (t: Tally) : Tally =
@@ -113,6 +120,24 @@ let private decTexts (seed: int) (count: int) : string list =
 
               sign + lead + ip + fp ]
 
+/// Texts at the digit limit and past it (Phase 827), which no random draw reaches: digits either side of
+/// the point, zeros and a sign the count does not see, and the lone `0` that it does.
+let private limitTexts: string list =
+    let run (c: char) n = System.String(c, n)
+    let limit = DecimalText.maxDigits
+
+    [ run '9' limit
+      run '9' (limit + 1)
+      "-00" + run '9' (limit - 7) + "." + run '3' 7 + "00"
+      run '9' (limit - 7) + "." + run '3' 8
+      "0." + run '1' (limit - 1)
+      "0." + run '1' limit
+      run '0' (limit + 9)
+      run '9' (limit + 1) + "x" ]
+
+/// A case whose pool holds `limitTexts`: the model recurses once a digit.
+let private modelled (case: unit -> unit) : unit -> unit = fun () -> onBigStack case
+
 let private decSign (n: int) : int =
     if n < 0 then -1
     elif n > 0 then 1
@@ -128,8 +153,9 @@ let tests =
 
           testCase
               "the decimal-text oracle agrees with DecimalText.tryCanonical, compare and add over a generated pool of texts and pairs"
+          << modelled
           <| fun _ ->
-              let texts = decTexts 2790 400
+              let texts = decTexts 2790 400 @ limitTexts
 
               let canonicals =
                   decTally
@@ -163,7 +189,15 @@ let tests =
                     "-123456789012345678901234.5", "123456789012345678901234.50"
                     "0", "-0.0" ]
 
-              let pairs = List.zip (decTexts 2791 1500) (decTexts 2792 1500) @ cancelling
+              // ... and the limit: each of its texts beside a short one, a short fraction and itself, so a
+              // sum is refused for an operand, for its own length, and answered at the limit
+              let limits =
+                  [ for a in limitTexts do
+                        for b in [ "1"; "-0.5"; a ] do
+                            a, b
+                            b, a ]
+
+              let pairs = List.zip (decTexts 2791 1500) (decTexts 2792 1500) @ cancelling @ limits
 
               let sums =
                   decTally
@@ -183,6 +217,7 @@ let tests =
                           |> Tally.bumpIf (ca.StartsWith "-" <> cb.StartsWith "-") "CrossSign"
                           |> Tally.bumpIf (ca.Contains "." <> cb.Contains ".") "DifferentScale"
                           |> Tally.bumpIf (DecimalText.add a b = Some "0") "Cancelled"
+                          |> Tally.bumpIf (DecimalText.add a b = None) "SumPastLimit"
                       | _ -> t)
 
               Differential.expectAgrees "the decimal-text order and sum" sums
@@ -191,6 +226,8 @@ let tests =
               Expect.isGreaterThan (Tally.count "DifferentScale" sums) 100 "pairs of different scale (the alignment)"
 
               Expect.isGreaterThan (Tally.count "Cancelled" sums) 0 "a pair that cancels to zero (the sign-on-zero arm)"
+
+              Expect.isGreaterThan (Tally.count "SumPastLimit" sums) 2 "sums past the limit of admitted operands"
 
           testCase
               "a decimal-text canonicaliser that keeps the written scale, or an ORDINAL comparator over canonical text, DISAGREES with the model — the measurement can fail"
@@ -271,12 +308,15 @@ let tests =
 
           testCase
               "isCanonical is the model's fixed point, a canonical text is answered as itself, and Sum over canonical cells is the model's fold"
+          << modelled
           <| fun _ ->
               // `isCanonical` is a scan with no parse behind it: it must accept exactly the texts
               // the model's canonicaliser gives back unchanged — the pool's refused forms, zeros to
               // trim and `-0` among them.
               let texts =
-                  decTexts 6130 600 @ [ "-0"; "0"; "-0.5"; "0.0"; "00"; "10"; "1.10"; "-01" ]
+                  decTexts 6130 600
+                  @ [ "-0"; "0"; "-0.5"; "0.0"; "00"; "10"; "1.10"; "-01" ]
+                  @ limitTexts
 
               for s in texts do
                   let fixedPoint =
@@ -285,6 +325,13 @@ let tests =
                       | FStar_Pervasives_Native.None -> false
 
                   Expect.equal (DecimalText.isCanonical s) fixedPoint (sprintf "isCanonical %A" s)
+
+                  // The two refusals of a text, told apart: past the limit, or outside the grammar.
+                  Expect.equal
+                      (DecimalText.isPastDigitLimit s)
+                      (DecimalText.tryCanonical s = None
+                       && Option.isSome (ofMOpt (ModelDecimal.parts (decToSyms s))))
+                      (sprintf "isPastDigitLimit %A" s)
 
                   if fixedPoint then
                       match DecimalText.tryCanonical s with

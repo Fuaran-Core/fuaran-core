@@ -910,12 +910,34 @@ if (match (p.fp) with
      end))))
 
 
+let max_digits : Prims.nat = (Prims.parse_int "4096")
+
+
+let within : dparts  ->  Prims.bool = (fun ( p  :  dparts ) -> ((( 
+if (match (p.ip) with
+| [] -> begin
+     true
+     end
+| uu___ -> begin
+     false
+     end) then begin
+     (Prims.parse_int "1")
+     end else begin
+     (ListAlgebra.len p.ip)
+     end) + (ListAlgebra.len p.fp)) <= max_digits))
+
+
 let try_canonical : Prims.list<WireCanon.ch>  ->  FStar_Pervasives_Native.option<Prims.list<WireCanon.ch>> = (fun ( s  :  Prims.list<WireCanon.ch> ) -> (match ((parts s)) with
 | FStar_Pervasives_Native.None -> begin
      FStar_Pervasives_Native.None
      end
 | FStar_Pervasives_Native.Some (p) -> begin
+      
+if (within p) then begin
      FStar_Pervasives_Native.Some ((render_parts p))
+     end else begin
+     FStar_Pervasives_Native.None
+     end
      end))
 
 

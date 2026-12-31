@@ -458,11 +458,19 @@ let render_parts (p: dparts) : Tot (list ch) =
       (app (if Nil? p.ip then [zero_ch] else p.ip)
            (if Nil? p.fp then [] else CDot :: p.fp))
 
+(* F#: `DecimalText.maxDigits` (Phase 827, DECISIONS.md D328). *)
+let max_digits : nat = 4096
+
+(* F#: `DecimalText.withinLimit`, over the parts the text is written from: the digits written, the lone `0`
+   of an empty integer part one of them. *)
+let within (p: dparts) : Tot bool =
+  (if Nil? p.ip then 1 else len p.ip) + len p.fp <= max_digits
+
 (* F#: `DecimalText.tryCanonical`. *)
 let try_canonical (s: list ch) : Tot (option (list ch)) =
   match parts s with
   | None -> None
-  | Some p -> Some (render_parts p)
+  | Some p -> if within p then Some (render_parts p) else None
 
 (* F#: `DecimalText.isCanonical`. *)
 let is_canonical (s: list ch) : Tot bool = try_canonical s = Some s
@@ -626,6 +634,18 @@ let is_int64_text (s: list ch) : Tot bool =
         && magnitude_le rest int64_min_digits
       else is_digits s && no_leading_zero s && magnitude_le s int64_max_digits
 
+(* A run whose magnitude is at most `bound`'s is no longer than it, so an int64's nineteen digits are far
+   inside `max_digits`. *)
+let rec shorter_len (#t: Type) (a b: list t)
+  : Lemma (ensures shorter a b == (len a < len b)) (decreases a) =
+  match a, b with
+  | _ :: at, _ :: bt -> shorter_len at bt
+  | _ -> ()
+
+let magnitude_len (a bound: list ch)
+  : Lemma (requires magnitude_le a bound) (ensures len a <= len bound) =
+  shorter_len a bound; shorter_len bound a
+
 (* `trim_start` leaves a digit run that does not start with a zero as it is. *)
 [@@ noextract_to "FSharp"]
 let trim_start_keeps (s: list ch)
@@ -646,10 +666,14 @@ let int64_text_is_canonical (s: list ch)
       if c0 = CMinus then begin
         split_dot_digits rest;
         trim_start_keeps rest;
-        app_nil rest
+        app_nil rest;
+        magnitude_len rest int64_min_digits;
+        assert_norm (len int64_min_digits = 19)
       end
       else begin
         split_dot_digits s;
+        magnitude_len s int64_max_digits;
+        assert_norm (len int64_max_digits = 19);
         (match s with
          | [_] -> app_nil s
          | _ -> trim_start_keeps s; app_nil s)

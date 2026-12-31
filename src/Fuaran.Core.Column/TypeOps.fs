@@ -417,6 +417,14 @@ module internal TypeOps =
                     )
             ) }
 
+    /// The refusal of a decimal value: `form`, the canonical form it does not have, or the digit limit it is
+    /// past (Phase 827) — then the text is counted and not repeated, for it can be of any length.
+    let private notDecimal (form: string) (text: string) : string =
+        if DecimalText.isPastDigitLimit text then
+            "a decimal value holds at most " + string DecimalText.maxDigits + " digits"
+        else
+            form
+
     let private decimals: TypeOps<string> =
         { Store = OneVector((fun n -> Array.create n DecimalText.zero), (fun xs v -> Decimals(Vector.adopt xs, v)))
           OfCell =
@@ -437,7 +445,9 @@ module internal TypeOps =
                     | None ->
                         notCanonical
                             name
-                            "a decimal value must be decimal text — an optional '-', digits, and an optional '.' followed by digits, with no exponent, sign '+', separator or white space"
+                            (notDecimal
+                                "a decimal value must be decimal text — an optional '-', digits, and an optional '.' followed by digits, with no exponent, sign '+', separator or white space"
+                                s)
                 | _ -> mismatch name DecimalType v
           WriteJson = JStr
           AbsentSlot = JStr DecimalText.zero
@@ -445,10 +455,13 @@ module internal TypeOps =
           Uncarriable =
             Some(
                 DecimalText.isCanonical,
-                fun name _ _ ->
+                fun name _ text ->
                     MalformedShape(
                         name
-                        + ": a decimal cell must carry canonical decimal text — an optional '-', integer digits with no leading zero, and a '.' with fraction digits only where the fraction is non-zero, with no trailing zero (build the cell with Cell.decimal)"
+                        + ": "
+                        + notDecimal
+                            "a decimal cell must carry canonical decimal text — an optional '-', integer digits with no leading zero, and a '.' with fraction digits only where the fraction is non-zero, with no trailing zero (build the cell with Cell.decimal)"
+                            text
                     )
             ) }
 

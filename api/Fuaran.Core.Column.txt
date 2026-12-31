@@ -151,6 +151,7 @@ method Fuaran.Core.ColumnTypeModule.widens(Fuaran.Core.ColumnType, Fuaran.Core.C
 method Fuaran.Core.DecimalText.add(System.String, System.String) : Microsoft.FSharp.Core.FSharpOption`1<System.String>
 method Fuaran.Core.DecimalText.compare(System.String, System.String) : Microsoft.FSharp.Core.FSharpOption`1<System.Int32>
 method Fuaran.Core.DecimalText.isCanonical(System.String) : System.Boolean
+method Fuaran.Core.DecimalText.isPastDigitLimit(System.String) : System.Boolean
 method Fuaran.Core.DecimalText.tryCanonical(System.String) : Microsoft.FSharp.Core.FSharpOption`1<System.String>
 method Fuaran.Core.DecimalText.tryToFloat(System.String) : Microsoft.FSharp.Core.FSharpOption`1<System.Double>
 method Fuaran.Core.FieldChangeSeamCodec.decodeFieldChange(Fuaran.Core.JVal) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.FieldChange, Fuaran.Core.DecodeError>
@@ -237,6 +238,7 @@ property Fuaran.Core.ColumnData.Type : Fuaran.Core.ColumnType { get }
 property Fuaran.Core.ColumnData.Validity : Fuaran.Core.Validity { get }
 property Fuaran.Core.ColumnTypeModule.all : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.ColumnType> { get }
 property Fuaran.Core.ColumnTypeModule.allTags : Microsoft.FSharp.Collections.FSharpList`1<System.String> { get }
+property Fuaran.Core.DecimalText.maxDigits : System.Int32 { get }
 property Fuaran.Core.DecimalText.zero : System.String { get }
 property Fuaran.Core.Field.Description : Microsoft.FSharp.Core.FSharpOption`1<System.String> { get }
 property Fuaran.Core.Field.Ext : Microsoft.FSharp.Collections.FSharpMap`2<System.String, System.String> { get }

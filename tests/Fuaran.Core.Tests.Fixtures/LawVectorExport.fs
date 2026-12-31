@@ -2219,7 +2219,27 @@ module LawVectorExport =
             | Error(TypeMismatch(name, ty, got)) -> Error(CellOutsideType(name, ty, got))
             | Error e -> failwithf "decimal column c did not build: %A" e
 
+        /// Why `tryCanonical`, `compare` or `add` answered `None` over `texts`: one that is not decimal text
+        /// outranks the digit limit (Phase 827), which an operand is past or, where none is, the sum.
+        let refusalClass (texts: string list) : string =
+            let notDecimal (t: string) =
+                (DecimalText.tryCanonical t).IsNone && not (DecimalText.isPastDigitLimit t)
+
+            if List.exists notDecimal texts then
+                "notDecimal"
+            else
+                "pastDigitLimit"
+
         // ---- the authored inputs ----
+
+        /// `n` digits, no zero among them, so none is trimmed.
+        let private digits (n: int) : string =
+            String.init n (fun i -> string (i % 9 + 1))
+
+        /// `n` nines, which one more unit widens.
+        let private nines (n: int) : string = String.replicate n "9"
+
+        // Phase 827 — the digit limit (D328), its count written out: a limit that moved would move a vector.
 
         /// `tryCanonical`: K4's refused forms and K3's normalisations.
         let canonicalInputs: (string * string) list =
@@ -2249,7 +2269,11 @@ module LawVectorExport =
               "negative-zero-fraction", "-0.000"
               "negative-both-sides", "-012.340"
               "thirty-one-places", "0.0000000000000000000000000000001"
-              "forty-digits", "1234567890123456789012345678901234567890.50" ]
+              "forty-digits", "1234567890123456789012345678901234567890.50"
+              "at-digit-limit", digits 4096
+              "at-digit-limit-sign-point-and-trimmed-zeros-free", "-00" + digits 1999 + "." + digits 2097 + "00"
+              "refused-past-digit-limit", digits 4097
+              "refused-past-digit-limit-lone-zero-counts", "0." + digits 4096 ]
 
         /// `compare`: sign, place, equal spellings, values one float cannot tell apart, refusals.
         let compareInputs: (string * string * string) list =
@@ -2277,14 +2301,18 @@ module LawVectorExport =
               "both-negative", "-1.5", "-2.75"
               "scale-past-host-decimal", "0.0000000000000000000000000000001", "1"
               "magnitude-past-host-decimal", "99999999999999999999999999999999999999", "1"
-              "refused", "1", ".5" ]
+              "refused", "1", ".5"
+              "to-digit-limit", nines 4095, "1"
+              "refused-operand-past-digit-limit", digits 4097, "1"
+              "refused-sum-past-digit-limit", nines 4096, "1" ]
 
         /// `tryToFloat`: the one place the type rounds (K7), and where it refuses to.
         let toFloatInputs: (string * string) list =
             [ "tenth", "0.10"
               "past-2-53", "9007199254740993"
               "past-float-range", "1" + String.replicate 399 "0"
-              "refused", "1e3" ]
+              "refused", "1e3"
+              "refused-past-digit-limit", "0." + digits 4096 ]
 
         /// The codec's decode (K5): `values` arrays, raw JSON.
         let decodeInputs: (string * string list) list =
@@ -2297,7 +2325,8 @@ module LawVectorExport =
               "refuses-whole-float-past-2-53", [ "1e300" ]
               "refuses-exponent-text", [ "\"1e3\"" ]
               "refuses-plus-text", [ "\"+1\"" ]
-              "refuses-bool", [ "true" ] ]
+              "refuses-bool", [ "true" ]
+              "refuses-past-digit-limit", [ "\"" + digits 4097 + "\"" ] ]
 
         /// The codec's guarded encode: the canonical bytes, and the refusal of a non-canonical cell.
         let encodeInputs: (string * Cell list) list =
@@ -2324,7 +2353,10 @@ module LawVectorExport =
               "count-distinct", CountDistinct, aggregateColumn
               "sum-tenths-exact", Sum, List.replicate 10 (Decimal "0.1")
               "mean-past-float", Mean, [ Decimal("1" + String.replicate 399 "0"); Decimal "0.5" ]
-              "sum-not-decimal", Sum, [ Decimal "1"; Decimal "1e3" ] ]
+              "sum-not-decimal", Sum, [ Decimal "1"; Decimal "1e3" ]
+              "sum-past-digit-limit", Sum, [ Decimal(nines 4096); Decimal "1" ]
+              "sum-running-total-past-digit-limit", Sum, [ Decimal(nines 4096); Decimal "1"; Decimal "-2" ]
+              "count-cell-past-digit-limit", Count, [ Decimal "1"; Decimal(digits 4097) ] ]
 
         /// A codec outcome as these vectors record it: the canonical bytes, or the refusal's class
         /// (`NotJson` for a parse refusal, whichever parse fault it was).
@@ -2355,13 +2387,13 @@ module LawVectorExport =
                       VectorOracle.DecimalModel.answer (
                           match VectorOracle.DecimalModel.tryCanonical text with
                           | Some c -> accept [ "canonical", jstr c ]
-                          | None -> reject "notDecimal"
+                          | None -> reject (VectorOracle.DecimalModel.refusalClass [ text ])
                       )
                     Input = [ "text", jstr text ]
                     Expected =
                       match DecimalText.tryCanonical text with
                       | Some c -> accept [ "canonical", jstr c ]
-                      | None -> reject "notDecimal" }
+                      | None -> reject (refusalClass [ text ]) }
               for name, a, b in compareInputs ->
                   { Id = "compare-" + name
                     Case = "compare"
@@ -2369,13 +2401,13 @@ module LawVectorExport =
                       VectorOracle.DecimalModel.answer (
                           match VectorOracle.DecimalModel.compare a b with
                           | Some c -> accept [ "order", jint c ]
-                          | None -> reject "notDecimal"
+                          | None -> reject (VectorOracle.DecimalModel.refusalClass [ a; b ])
                       )
                     Input = [ "a", jstr a; "b", jstr b ]
                     Expected =
                       match DecimalText.compare a b with
                       | Some c -> accept [ "order", jint c ]
-                      | None -> reject "notDecimal" }
+                      | None -> reject (refusalClass [ a; b ]) }
               for name, a, b in addInputs ->
                   { Id = "add-" + name
                     Case = "add"
@@ -2383,13 +2415,13 @@ module LawVectorExport =
                       VectorOracle.DecimalModel.answer (
                           match VectorOracle.DecimalModel.add a b with
                           | Some s -> accept [ "sum", jstr s ]
-                          | None -> reject "notDecimal"
+                          | None -> reject (VectorOracle.DecimalModel.refusalClass [ a; b ])
                       )
                     Input = [ "a", jstr a; "b", jstr b ]
                     Expected =
                       match DecimalText.add a b with
                       | Some s -> accept [ "sum", jstr s ]
-                      | None -> reject "notDecimal" }
+                      | None -> reject (refusalClass [ a; b ]) }
               for name, text in toFloatInputs ->
                   { Id = "to-float-" + name
                     Case = "toFloat"
@@ -2399,7 +2431,7 @@ module LawVectorExport =
                       match DecimalText.tryToFloat text, DecimalText.tryCanonical text with
                       | Some f, _ -> accept [ "float", jstr (FloatLayout.canonical f) ]
                       | None, Some _ -> reject "pastFloatRange"
-                      | None, None -> reject "notDecimal" }
+                      | None, None -> reject (refusalClass [ text ]) }
               for name, values in decodeInputs ->
                   let doc = document values
 
@@ -2454,7 +2486,11 @@ module LawVectorExport =
             + "canonical. `aggregate` folds `fn` over the same column and expects the result cell's token (`m:` a "
             + "decimal, `i:` an int, `f:` a float): Sum is exact, Min and Max return the winning cell as it stands, "
             + "Mean, Median and StdDev (the population form) read each value at its nearest double, and a value past "
-            + "the float range is refused for them."
+            + "the float range is refused for them. A decimal holds at most 4096 digits (D328), counted over its "
+            + "canonical text, so the sign, the point and every trimmed zero are free and a lone integer 0 is a "
+            + "digit. A text past the limit, and an `add` whose sum is, reject as `pastDigitLimit`, which text that "
+            + "is not decimal outranks; the codec and the aggregates refuse such a cell as they refuse text that is "
+            + "not decimal; and a Sum is held to the limit once, as its answer, never as a running total."
 
         /// Rendered with an explicit `kitVersion`, as `Capabilities.renderAt` is.
         let renderAt (stamp: string) : string =
