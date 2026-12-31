@@ -305,14 +305,15 @@ let private opGen: OpGen<RNode, string> =
 let footprintLawTests =
     testList
         "Conformance.footprintLaws"
-        [ testCase "the reference witness certifies footprint soundness + monotonicity + determinism green"
+        [ testCase
+              "the reference witness certifies footprint soundness + monotonicity + determinism green, under every configuration"
           <| fun _ ->
               let results = Conformance.footprintLaws nodew idw opGen encNode 4242 300
 
               Expect.equal
                   (List.length results)
-                  4
-                  "soundness + monotonicity + determinism laws + the Phase 121 independence adequacy guard reported"
+                  5
+                  "soundness + monotonicity + determinism + every configuration (Phase 676) + the Phase 121 adequacy guard reported"
 
               if results |> List.exists (fun r -> not r.Passed) then
                   let fails =

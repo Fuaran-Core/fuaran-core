@@ -3,6 +3,82 @@ namespace Fuaran.Core
 /// The concurrency families (Phase 297 split): footprints, merge conflicts, reconciliation, interleavings and arbitration.
 module internal ConcurrencyLaws =
 
+    /// The names of `configurations`, in its order: a counterexample and the guard's demand use one spelling.
+    let private configurationNames =
+        [ "the plain engine"; "a grammar"; "references"; "a keyed scope" ]
+
+    /// The four configurations the base-aware footprint keeps its promise under (Phase 676, D327), built
+    /// from the domain's own witnesses over one drawn tree, so the law needs no witness a domain has not
+    /// given: the plain engine; a grammar that lets each kind hold the kinds the tree shows under it;
+    /// references whose names are ids of OTHER nodes (each node declares the id of the next; a drawn
+    /// node refers to one name, and every node a script brings in refers to another), so a name is not
+    /// its declarer's own address; and a keyed scope holding a drawn set of non-root nodes in keyed
+    /// positions, ahead of their structural siblings.
+    let private configurations
+        (nodew: NodeWitness<'Node, 'Id>)
+        (idw: IdWitness<'Id>)
+        (canHold: 'Node -> bool)
+        (tree: 'Node)
+        (rng: LawKit.Draws)
+        : (string * Policy<'Node, 'Id> * OpScope<'Node, 'Id>) list =
+        let nodes = Tree.preorder nodew tree
+        let ids = nodes |> List.map nodew.Id
+        let key (n: 'Node) = idw.ToString(nodew.Id n)
+        let plain = OpScope.contained canHold nodew idw
+
+        let shown =
+            nodes
+            |> List.collect (fun p -> nodew.Children p |> List.map (fun c -> nodew.KindTag p, nodew.KindTag c))
+            |> List.groupBy fst
+            |> List.map (fun (parent, pairs) -> parent, pairs |> List.map snd |> List.distinct)
+            |> Map.ofList
+
+        let declared =
+            List.zip (nodes |> List.map key) (List.tail ids @ [ List.head ids ])
+            |> Map.ofList
+
+        let referrer = idw.ToString(rng.Choose ids)
+        let referred = rng.Choose ids
+        let incoming = rng.Choose ids
+
+        let refw: RefWitness<'Node, 'Id> =
+            { RefsOf =
+                fun n ->
+                    if key n = referrer then [ referred ]
+                    elif declared.ContainsKey(key n) then []
+                    else [ incoming ]
+              DeclsOf = fun n -> declared |> Map.tryFind (key n) |> Option.toList }
+
+        let held =
+            List.tail ids
+            |> List.filter (fun _ -> rng.IntBelow 2 = 0)
+            |> List.map idw.ToString
+            |> Set.ofList
+
+        let inKeyed (n: 'Node) = held.Contains(key n)
+        let keyedOf (n: 'Node) = nodew.Children n |> List.filter inKeyed
+
+        let structuralOf (n: 'Node) =
+            nodew.Children n |> List.filter (inKeyed >> not)
+
+        let keyw: KeyedWitness<'Node, 'Id> =
+            { Surface = "a drawn set of keyed positions"
+              KeyedChildren = keyedOf
+              ReplaceKeyedChildren = fun n ks -> nodew.ReplaceChildren n (ks @ structuralOf n)
+              PlaceKeyedChild = fun _ _ -> None
+              IdsUnique = Tree.isWellFormed nodew idw }
+
+        let structural =
+            { nodew with
+                Children = structuralOf
+                ReplaceChildren = fun n cs -> nodew.ReplaceChildren n (keyedOf n @ cs) }
+
+        [ Policy.none, plain
+          Policy.grammar (fun k -> Map.tryFind k shown), plain
+          Policy.referenced refw, plain
+          Policy.none, OpScope.keyed keyw canHold structural idw ]
+        |> List.map2 (fun name (policy, scope) -> name, policy, scope) configurationNames
+
     /// The op-script footprint / independence laws (Phase 78) — the teeth on `Ops.footprint` /
     /// `Ops.independent` and the "the edge is computed from the script" claim. Over a seed-replayable
     /// sample it builds two applyable scripts `a`, `b` on a shared tree (each threaded from random
@@ -16,7 +92,13 @@ module internal ConcurrencyLaws =
     ///  - **monotonicity** — a sub-script's footprint ⊆ its script's, across all four address sets
     ///    (footprint is a union-fold, so a peephole or reorder that broke it would surface here);
     ///  - **determinism** — `footprint` is a pure function of the script (recomputing it agrees), the
-    ///    precondition for seed-replay and for a host to cache a computed lease.
+    ///    precondition for seed-replay and for a host to cache a computed lease;
+    ///  - **base-aware soundness under every configuration** (Phase 676, D327) — under the plain engine, a
+    ///    grammar, references and a keyed scope (`configurations`, built from the drawn tree), two
+    ///    scripts that each apply to the tree and that `footprintIn` calls independent at it both apply
+    ///    in either order and reach one tree. A drawn rewrite keeps its node's own content and, under
+    ///    the keyed scope, empties its keyed positions; a domain whose rewrites change a kind or a
+    ///    declaration certifies those through `footprintInLawsAt`, over its own ops and its own policy.
     ///
     /// `'Node` needs equality (it compares result trees). `encode` is the per-node canonical content
     /// encoder for the content-hash equality (the same one a domain feeds `Tree.encodeHash` /
@@ -42,6 +124,16 @@ module internal ConcurrencyLaws =
 
         let determinism =
             LawKit.LawCell "footprint determinism (a pure function of the script)"
+
+        let everyConfiguration =
+            LawKit.LawCell(
+                "base-aware footprint soundness under every configuration (a pair footprintIn calls independent under a grammar, references or a keyed scope commutes from the base)",
+                Some "script-pair independence and op kind"
+            )
+
+        // Phase 676 — the independent pairs met per configuration, demanded by name below.
+        let mutable configured: Map<string, int> = Map.empty
+
         // Phase 121 — the soundness law only runs on an INDEPENDENT pair, so a generator that never
         // produced one would certify it green having never applied it once.
         let mutable independentPairs = 0
@@ -123,11 +215,68 @@ module internal ConcurrencyLaws =
                         )
                 ))
 
-        LawKit.results [ soundness; monotonicity; determinism ]
+        // Phase 676 — a stream of its own, so every draw above replays unchanged.
+        LawKit.run (runner.Fork 676) iterations (fun rng _ at ->
+            let tree = rng.Draw gen.Tree
+
+            for name, policy, scope in configurations nodew idw (LawKit.canHoldOf gen) tree rng do
+                let step (t, ops) _ =
+                    // a rewrite's payload is the drawn node's shell: its structural children are not
+                    // read, and under the keyed scope it leaves the keyed subtrees behind
+                    let op =
+                        match rng.Draw(LawKit.genOp (OpScope.locate scope) idw gen t) with
+                        | UpdateNode n -> UpdateNode(Ops.shellOf nodew n)
+                        | drawn -> drawn
+
+                    match Ops.apply policy scope op t with
+                    | Ok next -> next, op :: ops
+                    | Error _ -> t, ops
+
+                let script () =
+                    let reached, ops = List.fold step (tree, []) [ 1..2 ]
+                    reached, List.rev ops
+
+                for _ in 1..8 do
+                    let ta, a = script ()
+                    let tb, b = script ()
+
+                    if
+                        not (List.isEmpty a)
+                        && not (List.isEmpty b)
+                        && Ops.independent (Ops.footprintIn policy scope tree a) (Ops.footprintIn policy scope tree b)
+                    then
+                        configured <- configured |> Map.change name (fun n -> Some(1 + Option.defaultValue 0 n))
+                        let ab = Ops.applyAll policy scope b ta |> Result.map hashOf
+                        let ba = Ops.applyAll policy scope a tb |> Result.map hashOf
+
+                        everyConfiguration.Check(
+                            (match ab, ba with
+                             | Ok ha, Ok hb -> ha = hb
+                             | _ -> false),
+                            fun () ->
+                                at (
+                                    sprintf
+                                        "under %s a pair footprintIn calls INDEPENDENT did not commute (a=%A b=%A ab=%A ba=%A)"
+                                        name
+                                        a
+                                        b
+                                        ab
+                                        ba
+                                )
+                        ))
+
+        let configurationDemands =
+            configurationNames
+            |> List.map (fun name ->
+                "independent pair under " + name, configured |> Map.tryFind name |> Option.defaultValue 0)
+
+        LawKit.results [ soundness; monotonicity; determinism; everyConfiguration ]
         @ [ LawKit.guard
                 runner
                 "script-pair independence and op kind"
-                ([ "independent pair", independentPairs; spread.Demand ] @ kinds.Demands) ]
+                ([ "independent pair", independentPairs; spread.Demand ]
+                 @ configurationDemands
+                 @ kinds.Demands) ]
 
     /// The child-list overlap of one op pair (Phase 625): the nodes one footprint accesses through a
     /// slot that the other structure-writes, either way round — the pairs Phase 625 compares at the
