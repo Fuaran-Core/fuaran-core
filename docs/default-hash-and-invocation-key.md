@@ -372,7 +372,8 @@ because no attestation or seal writer found runs under the default and K2 moves 
    successor): minting an attestation or a sealed descriptor under `fnv1a-32` refused by name; a legacy verb
    that reads an `fnv1a-32` or unnamed record and says so in its name; 765's vectors gain both;
    `STABILITY.md`'s "Hash-chain integrity posture" says which paths require a cryptographic digest and quotes the
-   cases measured here. Breaking, on 765's slot.
+   cases measured here. Breaking, on 765's slot. Built as D326 (fuaran-core#765): the names are a record around the
+   attestation, and a named verification recomputes the signed tip under them.
 2. **A cycle is a DAG break**: `DagBreakReason` gains the case, `Dag.firstBreak` names the earliest undrained
    node, `fromJsonlVerified` refuses a cyclic store, `dagBreakReasonLaws` and the roster follow, the Rust spine's
    `dag.rs` twin follows in the same phase (as fuaran-core#779 carried its), and `proofs/Chain.fst`'s sentence that

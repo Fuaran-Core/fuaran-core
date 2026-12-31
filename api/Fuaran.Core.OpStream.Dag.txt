@@ -8,6 +8,7 @@ attribute Fuaran.Core.Dag+CheckpointBreak RequireQualifiedAccess
 attribute Fuaran.Core.Dag+CheckpointFault`1 RequireQualifiedAccess
 attribute Fuaran.Core.Dag+DagAppendIfRejection`1 RequireQualifiedAccess
 attribute Fuaran.Core.Dag+DagAttestFault RequireQualifiedAccess
+attribute Fuaran.Core.Dag+DagNamedAttestationFault RequireQualifiedAccess
 attribute Fuaran.Core.Dag+IndexedAppend`1 NoComparison
 attribute Fuaran.Core.Dag+IndexedAppend`1 NoEquality
 attribute Fuaran.Core.Dag+PruneFault RequireQualifiedAccess
@@ -57,6 +58,10 @@ field Fuaran.Core.Dag+CheckpointFault`1+Tags.Unreached : System.Int32 (literal)
 field Fuaran.Core.Dag+DagAppendIfRejection`1+Tags.Domain : System.Int32 (literal)
 field Fuaran.Core.Dag+DagAppendIfRejection`1+Tags.Fault : System.Int32 (literal)
 field Fuaran.Core.Dag+DagAppendIfRejection`1+Tags.StaleHeads : System.Int32 (literal)
+field Fuaran.Core.Dag+DagAttestFault+Tags.Refused : System.Int32 (literal)
+field Fuaran.Core.Dag+DagAttestFault+Tags.UnknownNode : System.Int32 (literal)
+field Fuaran.Core.Dag+DagNamedAttestationFault+Tags.Attestation : System.Int32 (literal)
+field Fuaran.Core.Dag+DagNamedAttestationFault+Tags.UnknownNode : System.Int32 (literal)
 field Fuaran.Core.Dag+RehashFault+Tags.Collision : System.Int32 (literal)
 field Fuaran.Core.Dag+RehashFault+Tags.Unverified : System.Int32 (literal)
 field Fuaran.Core.Dag+ReplayAllFault`1+Tags.Cyclic : System.Int32 (literal)
@@ -102,7 +107,7 @@ method Fuaran.Core.Dag.appendOn`3(Fuaran.Core.Stream`3<!!0, !!1, !!2>, Fuaran.Co
 method Fuaran.Core.Dag.appendVerifiedWith`3(Microsoft.FSharp.Core.FSharpFunc`2<!!0, Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.Boolean>>, Fuaran.Core.Stream`3<!!1, !!0, !!2>, !!0, Fuaran.Core.Actor, !!1, !!0, System.String, Fuaran.Core.Dag+T`1<!!1>) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Dag+CheckedAppend`2<!!0, !!1>, Fuaran.Core.Dag+VerifiedAppendRejection`2<!!0, !!2>>
 method Fuaran.Core.Dag.appendVerified`3(Fuaran.Core.Stream`3<!!0, !!1, !!2>, !!1, Fuaran.Core.Actor, !!0, !!1, System.String, Fuaran.Core.Dag+T`1<!!0>) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Dag+CheckedAppend`2<!!1, !!0>, Fuaran.Core.Dag+VerifiedAppendRejection`2<!!1, !!2>>
 method Fuaran.Core.Dag.append`3(Fuaran.Core.Stream`3<!!0, !!1, !!2>, Fuaran.Core.Actor, !!0, System.String, Fuaran.Core.Dag+T`1<!!0>) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Dag+Written`1<!!0>, Fuaran.Core.DagAppendFault>
-method Fuaran.Core.Dag.attestHead`1(Fuaran.Core.IAttestationSink, Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpFunc`2<System.String, System.String>>, Fuaran.Core.Actor, Fuaran.Core.Dag+T`1<!!0>, System.String) : Microsoft.FSharp.Core.FSharpResult`2<Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.Attestation>, Fuaran.Core.Dag+DagAttestFault>
+method Fuaran.Core.Dag.attestHead`1(Fuaran.Core.IAttestationSink, Fuaran.Core.EncodingProfile, Fuaran.Core.ChainHash, Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.String>, Fuaran.Core.Actor, Fuaran.Core.Dag+T`1<!!0>, System.String) : Microsoft.FSharp.Core.FSharpResult`2<Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.NamedAttestation>, Fuaran.Core.Dag+DagAttestFault>
 method Fuaran.Core.Dag.betweenOps`1(Fuaran.Core.Dag+T`1<!!0>, System.String, System.String) : Microsoft.FSharp.Collections.FSharpList`1<!!0>
 method Fuaran.Core.Dag.between`1(Fuaran.Core.Dag+T`1<!!0>, System.String, System.String) : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.DagNode`1<!!0>>
 method Fuaran.Core.Dag.checkpointAt`3(Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpFunc`2<System.String, System.String>>, Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.String>, Fuaran.Core.StreamWitness`3<!!1, !!0, !!2>, !!0, Fuaran.Core.Dag+T`1<!!1>, System.String) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Dag+Checkpoint`1<!!0>, Fuaran.Core.Dag+CheckpointFault`1<!!2>>
@@ -170,6 +175,8 @@ method Fuaran.Core.Dag.verifyCheckpoint`3(Microsoft.FSharp.Core.FSharpFunc`2<Sys
 method Fuaran.Core.Dag.verifyDagFrom`3(Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpFunc`2<System.String, System.String>>, Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.String>, Fuaran.Core.StreamWitness`3<!!1, !!0, !!2>, Fuaran.Core.Dag+Checkpoint`1<!!0>, Fuaran.Core.Dag+T`1<!!1>) : System.Boolean
 method Fuaran.Core.Dag.verifyDag`3(Fuaran.Core.Stream`3<!!0, !!1, !!2>, Fuaran.Core.Dag+T`1<!!0>) : System.Boolean
 method Fuaran.Core.Dag.verifyLanes`3(Fuaran.Core.Stream`3<!!0, !!1, !!2>, Fuaran.Core.Dag+Loaded`1<!!0>) : Microsoft.FSharp.Core.FSharpResult`2<Microsoft.FSharp.Core.Unit, Fuaran.Core.Dag+LaneBreak>
+method Fuaran.Core.Dag.verifyNamedAcceptingLegacyHash`1(Fuaran.Core.IAttestationSink, Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.String>, Fuaran.Core.Actor, Fuaran.Core.NamedAttestation, Fuaran.Core.Dag+T`1<!!0>, System.String) : Microsoft.FSharp.Core.FSharpResult`2<Microsoft.FSharp.Core.Unit, Fuaran.Core.Dag+DagNamedAttestationFault>
+method Fuaran.Core.Dag.verifyNamed`1(Fuaran.Core.IAttestationSink, Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.String>, Fuaran.Core.Actor, Fuaran.Core.NamedAttestation, Fuaran.Core.Dag+T`1<!!0>, System.String) : Microsoft.FSharp.Core.FSharpResult`2<Microsoft.FSharp.Core.Unit, Fuaran.Core.Dag+DagNamedAttestationFault>
 method Fuaran.Core.DagAppendFaultModule.toString(Fuaran.Core.DagAppendFault) : System.String
 method Fuaran.Core.DagBreakReasonModule.ofString(System.String) : Fuaran.Core.DagBreakReason
 method Fuaran.Core.DagBreakReasonModule.toString(Fuaran.Core.DagBreakReason) : System.String
@@ -254,6 +261,13 @@ type Fuaran.Core.Dag+DagAppendIfRejection`1+Fault (type)
 type Fuaran.Core.Dag+DagAppendIfRejection`1+StaleHeads (type)
 type Fuaran.Core.Dag+DagAppendIfRejection`1+Tags (type)
 type Fuaran.Core.Dag+DagAttestFault (union)
+type Fuaran.Core.Dag+DagAttestFault+Refused (type)
+type Fuaran.Core.Dag+DagAttestFault+Tags (type)
+type Fuaran.Core.Dag+DagAttestFault+UnknownNode (type)
+type Fuaran.Core.Dag+DagNamedAttestationFault (union)
+type Fuaran.Core.Dag+DagNamedAttestationFault+Attestation (type)
+type Fuaran.Core.Dag+DagNamedAttestationFault+Tags (type)
+type Fuaran.Core.Dag+DagNamedAttestationFault+UnknownNode (type)
 type Fuaran.Core.Dag+DisjointRoot (record)
 type Fuaran.Core.Dag+IndexedAppend`1 (record)
 type Fuaran.Core.Dag+KeyMismatch (record)
@@ -327,7 +341,10 @@ union-case Fuaran.Core.Dag+CheckpointFault`1.NewUnreached #2(headId: System.Stri
 union-case Fuaran.Core.Dag+DagAppendIfRejection`1.NewDomain #2(Item: !0)
 union-case Fuaran.Core.Dag+DagAppendIfRejection`1.NewFault #1(Item: Fuaran.Core.DagAppendFault)
 union-case Fuaran.Core.Dag+DagAppendIfRejection`1.NewStaleHeads #0(expected: Microsoft.FSharp.Collections.FSharpList`1<System.String>, actual: Microsoft.FSharp.Collections.FSharpList`1<System.String>)
+union-case Fuaran.Core.Dag+DagAttestFault.NewRefused #1(Item: Fuaran.Core.AttestRefusal)
 union-case Fuaran.Core.Dag+DagAttestFault.NewUnknownNode #0(nodeId: System.String)
+union-case Fuaran.Core.Dag+DagNamedAttestationFault.NewAttestation #1(Item: Fuaran.Core.NamedAttestationFault)
+union-case Fuaran.Core.Dag+DagNamedAttestationFault.NewUnknownNode #0(nodeId: System.String)
 union-case Fuaran.Core.Dag+PruneFault.NewUnknownRoot #0(root: System.String)
 union-case Fuaran.Core.Dag+RehashFault.NewCollision #1(nodeId: System.String)
 union-case Fuaran.Core.Dag+RehashFault.NewUnverified #0(Item: Fuaran.Core.DagBreak)

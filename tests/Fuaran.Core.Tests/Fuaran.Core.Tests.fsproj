@@ -211,6 +211,8 @@
     <Compile Include="CapabilityGateVectorTests.fs" />
     <Compile Include="QueryGrantVectorTests.fs" />
     <Compile Include="KeyedCaptureVectorTests.fs" />
+    <Compile Include="NamedAttestationTests.fs" />
+    <Compile Include="NamedAttestationVectorTests.fs" />
     <Compile Include="QueryDeclarationVectorTests.fs" />
     <!-- Phase 139 — the checks that keep the `apply/` family an oracle: a decode-and-recompute
          pass over every rendered vector, three go-reds proving the pass can fail, the sample's

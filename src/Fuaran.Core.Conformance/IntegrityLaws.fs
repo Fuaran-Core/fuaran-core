@@ -399,14 +399,18 @@ module internal IntegrityLaws =
     ///  - **falsification** — an op-tamper AND an actor-re-attribution, each *rehashed under the same
     ///    `HashFn` so `verifyChain` re-accepts the forged chain* (the plain hash-chain defence defeated),
     ///    are still caught by `verifyAttestation`: the forgery moved the head, and the signature covers
-    ///    only the original one. This is exactly what attestation adds over a bare hash chain — and it
-    ///    holds under a *cryptographic* `HashFn` too (run the kit with the keyed / wide stand-in), since
-    ///    a re-hashed forgery cannot be re-signed without the host key;
+    ///    only the original one. This is exactly what attestation adds over a bare hash chain: a
+    ///    re-hashed forgery cannot be re-signed without the host key;
     ///  - **the attestation descriptor** (Phase 491) — a claim sealed at the anchor of a drawn segment
     ///    describes that segment, re-seals identically from its claim and changes its seal with its
     ///    claim, and its attestation verifies (`verifyDescriptor`); it is refused over a segment the
     ///    walker refuses, a rehashed forgery (the head moved), a shortened segment (the range), a
     ///    relabelled claim (the seal), and an attestation of another party's descriptor.
+    ///
+    /// `hashFn` is SHA-256 (`OpStream.sha256Hash`, or a host's function equal to it): nothing is attested under
+    /// another hash (Phase 765), so a run handed one fails its round trip with the mint's refusal as the reason.
+    /// Each signed head and descriptor is verified twice, by the verb that is handed the chain's hash and by the
+    /// one that reads the names the attestation carries.
     ///
     /// Under the `noAttestation` default every branch is **vacuous** (`Sign ⇒ None ⇒` nothing to verify
     /// or falsify), and since Phase 196 the family's signing-outcome guard reports that run RED rather
@@ -477,17 +481,37 @@ module internal IntegrityLaws =
         // segment holds a record and the drawn replacement op encodes differently.
         let mutable segmentTampered = 0
 
+        // Phase 765 — a mint takes its chain hash by name, and `sha256` is the one name it admits. A chain whose
+        // hash is not SHA-256's own answers `Error` here, which is a failure of the round trip and not a sink
+        // that signed nothing: there is no attestation over such a chain to certify.
+        let mint (at: string -> string) (records: OpRecord<'Op> list) : NamedAttestation option =
+            match Attestation.attestHead sink EncodingProfile.V2 ChainHash.Sha256 sw.Encode records with
+            | Ok signed -> signed
+            | Error refusal ->
+                roundTrip.Check(false, (fun () -> at (sprintf "the head was refused an attestation: %A" refusal)))
+                None
+
+        // The two ways a head's attestation is verified: by a reader that knows the chain, and by the names.
+        let verdicts (named: NamedAttestation) (records: OpRecord<'Op> list) : bool * bool =
+            Attestation.verifyAttestation sink StreamConfig.canonical named.Attestation records,
+            Attestation.verifyNamed sink sw.Encode named records = Ok()
+
+        let sealUnder (anchor: Anchor) (claim: AttestationClaim) : AttestationDescriptor =
+            match AttestationDescriptor.seal EncodingProfile.V2 ChainHash.Sha256 anchor claim with
+            | Ok d -> d
+            | Error refusal -> failwithf "a seal under sha256 was refused: %A" refusal
+
         LawKit.run runner iterations (fun rng _ at ->
             let state, recs, _ = LawKit.buildChain hashFn sw gen rng
 
             // checkpoint round-trip: a signed head verifies against its own chain (vacuous under noAttestation).
-            (match Attestation.attestHead sink StreamConfig.canonical recs with
+            (match mint at recs with
              | Some att ->
                  signed <- signed + 1
 
                  roundTrip.Check(
-                     Attestation.verifyAttestation sink StreamConfig.canonical att recs,
-                     fun () -> at "a signed head failed verifyAttestation"
+                     verdicts att recs = (true, true),
+                     fun () -> at "a signed head failed verifyAttestation or verifyNamed"
                  )
              | None -> ())
 
@@ -497,10 +521,10 @@ module internal IntegrityLaws =
             let n = rng.IntBelow(len + 1)
             let pfx = recs |> List.truncate n
 
-            (match Attestation.attestHead sink StreamConfig.canonical pfx with
+            (match mint at pfx with
              | Some attN ->
                  prefix.Check(
-                     Attestation.verifyAttestation sink StreamConfig.canonical attN pfx,
+                     verdicts attN pfx = (true, true),
                      fun () -> at "a prefix head failed to verify against its own prefix"
                  )
 
@@ -515,7 +539,7 @@ module internal IntegrityLaws =
                      prefixMoved <- prefixMoved + 1
 
                      prefix.Check(
-                         not (Attestation.verifyAttestation sink StreamConfig.canonical attN pfx2),
+                         verdicts attN pfx2 = (false, false),
                          fun () -> at "a prefix signature covered a different-length prefix"
                      )
              | None -> ())
@@ -552,7 +576,7 @@ module internal IntegrityLaws =
                   KeyId = "key-" + string (rng.IntBelow 2)
                   Evidence = List.init (rng.IntBelow 3) (fun i -> "claim-" + string i, rng.Choose [ "pass"; "fail" ]) }
 
-            let d = AttestationDescriptor.seal stream anchor claim
+            let d = sealUnder anchor claim
 
             descriptorSeal.Check(
                 AttestationDescriptor.firstFault stream d segment = None,
@@ -560,7 +584,7 @@ module internal IntegrityLaws =
             )
 
             descriptorSeal.Check(
-                AttestationDescriptor.seal stream d.Anchor d.State = d,
+                sealUnder d.Anchor d.State = d,
                 fun () -> at "re-sealing a descriptor's claim at its anchor minted another descriptor"
             )
 
@@ -570,7 +594,7 @@ module internal IntegrityLaws =
 
             descriptorSeal.Check(
                 AttestationDescriptor.encode changed <> AttestationDescriptor.encode claim
-                && (AttestationDescriptor.seal stream anchor changed).Seal <> d.Seal,
+                && (sealUnder anchor changed).Seal <> d.Seal,
                 fun () -> at "a changed claim kept its encoding or its seal"
             )
 
@@ -633,35 +657,50 @@ module internal IntegrityLaws =
 
             // signing: the claim names the key the sink signs with, so the descriptor is re-sealed
             // under the key the sink reports before it is signed.
-            (match Attestation.ofDescriptor sink d with
+            let sign (d: AttestationDescriptor) : NamedAttestation option =
+                match Attestation.ofDescriptor sink EncodingProfile.V2 ChainHash.Sha256 d with
+                | Ok signed -> signed
+                | Error refusal ->
+                    descriptorSeal.Check(false, (fun () -> at (sprintf "a descriptor was refused: %A" refusal)))
+                    None
+
+            (match sign d with
              | None -> ()
              | Some probe ->
-                 let dk = AttestationDescriptor.seal stream anchor { claim with KeyId = probe.KeyId }
+                 let dk =
+                     sealUnder
+                         anchor
+                         { claim with
+                             KeyId = probe.Attestation.KeyId }
 
-                 match Attestation.ofDescriptor sink dk with
+                 match sign dk with
                  | None -> ()
                  | Some att ->
                      descriptorSeal.Check(
-                         Attestation.verifyDescriptor sink stream att dk segment = Ok(),
-                         fun () -> at "a signed descriptor failed verifyDescriptor over its own segment"
+                         Attestation.verifyDescriptor sink stream att.Attestation dk segment = Ok()
+                         && Attestation.verifyNamedDescriptor sink sw.Encode att dk segment = Ok(),
+                         fun () -> at "a signed descriptor failed verifyDescriptor or verifyNamedDescriptor"
                      )
 
                      let other =
-                         AttestationDescriptor.seal
-                             stream
+                         sealUnder
                              anchor
                              { dk.State with
                                  Party = Human(Actor.id dk.State.Party + "'") }
 
                      descriptorRefused.Check(
-                         (match Attestation.verifyDescriptor sink stream att other segment with
-                          | Error(AttestationFault.NotThisSeal _) -> true
+                         (match
+                             Attestation.verifyDescriptor sink stream att.Attestation other segment,
+                             Attestation.verifyNamedDescriptor sink sw.Encode att other segment
+                          with
+                          | Error(AttestationFault.NotThisSeal _),
+                            Error(NamedAttestationFault.Descriptor(AttestationFault.NotThisSeal _)) -> true
                           | _ -> false),
                          fun () -> at "an attestation of one party's descriptor verified as another's"
                      ))
 
             // falsification — only when the sink actually signs (vacuous under noAttestation).
-            match recs, Attestation.attestHead sink StreamConfig.canonical recs with
+            match recs, mint at recs with
             | [], _
             | _, None -> ()
             | _, Some att ->
@@ -684,9 +723,9 @@ module internal IntegrityLaws =
                     opTamper.Check(
                         not (
                             OpStream.verifyChain (OpStream.canonical hashFn sw) forged
-                            && Attestation.verifyAttestation sink StreamConfig.canonical att forged
+                            && verdicts att forged <> (false, false)
                         ),
-                        fun () -> at "a rehashed op-forgery passed verifyAttestation"
+                        fun () -> at "a rehashed op-forgery passed verifyAttestation or verifyNamed"
                     )
 
                 // actor-tamper + full rehash: re-attribution moves the head (the actor is in the hash since 320).
@@ -707,9 +746,9 @@ module internal IntegrityLaws =
                 actorTamper.Check(
                     not (
                         OpStream.verifyChain (OpStream.canonical hashFn sw) forgedA
-                        && Attestation.verifyAttestation sink StreamConfig.canonical att forgedA
+                        && verdicts att forgedA <> (false, false)
                     ),
-                    fun () -> at "a rehashed actor-re-attribution passed verifyAttestation"
+                    fun () -> at "a rehashed actor-re-attribution passed verifyAttestation or verifyNamed"
                 ))
 
         LawKit.results
@@ -759,8 +798,16 @@ module internal IntegrityLaws =
         LawKit.run runner iterations (fun rng _ at ->
             let _, recs, _ = LawKit.buildChain hashFn sw gen rng
 
+            // The default sink issues nothing over a chain under any hash; a chain that is not SHA-256's own is
+            // refused before the sink is asked (Phase 765), and nothing is issued there either.
+            let attest () =
+                Attestation.attestHead Attestation.noAttestation EncodingProfile.V2 ChainHash.Sha256 sw.Encode recs
+
             noSign.Check(
-                Attestation.attestHead Attestation.noAttestation StreamConfig.canonical recs = None,
+                (match attest () with
+                 | Ok None
+                 | Error _ -> Attestation.noAttestation.Sign(OpStream.head StreamConfig.canonical recs) = None
+                 | Ok(Some _) -> false),
                 fun () -> at "noAttestation issued an attestation"
             )
 
@@ -778,8 +825,7 @@ module internal IntegrityLaws =
             // attesting is read-only: the head is stable and the chain still verifies across an attest call.
             let before = OpStream.head StreamConfig.canonical recs
 
-            Attestation.attestHead Attestation.noAttestation StreamConfig.canonical recs
-            |> ignore
+            attest () |> ignore
 
             unchanged.Check(
                 OpStream.head StreamConfig.canonical recs = before

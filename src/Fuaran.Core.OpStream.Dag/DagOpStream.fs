@@ -3142,26 +3142,65 @@ module Dag =
     type DagAttestFault =
         /// The DAG holds no node with this id.
         | UnknownNode of nodeId: string
+        /// The names do not admit an attestation of this node (Phase 765): the chain hash is `fnv1a-32`, or the
+        /// node's id does not recompute under them.
+        | Refused of AttestRefusal
 
-    /// Attest a node of the DAG — usually a head — as `party` (Phase 311): the sink signs
-    /// `Attestation.attestationSubject hashFn party headId`, and since the node id is a hash over its whole
-    /// ancestor closure one signature covers that history. `Ok None` from the no-op sink; `Error
-    /// UnknownNode` for an id the DAG does not hold. Integrity is a separate act, as for the linear
-    /// stream: verify the DAG (`verifyDag`, `verifyLanes`) before attesting it.
+    /// Why a named attestation of a node was refused (Phase 765).
+    [<RequireQualifiedAccess>]
+    type DagNamedAttestationFault =
+        /// The DAG holds no node with this id.
+        | UnknownNode of nodeId: string
+        /// The attestation does not verify for this node.
+        | Attestation of NamedAttestationFault
+
+    /// Is `n`'s id the one the encoding and the chain hash named give it?
+    let private idHolds (encoding: EncodingProfile) (chainHash: ChainHash) (encode: 'Op -> string) (n: DagNode<'Op>) =
+        nodeHashAs
+            (StreamConfig.spellActor (StreamConfig.ofProfile encoding))
+            (ChainHash.hashFn chainHash)
+            encode
+            n.Parents
+            n.Actor
+            n.Op = n.Id
+
+    /// Attest a node of the DAG — usually a head — as `party` (Phase 311), under the encoding and the chain hash
+    /// the DAG was written under, by name (Phase 765): the sink signs `Attestation.attestationSubjectIn` of the
+    /// two, the party and `headId`, and since the node id is a hash over its whole ancestor closure one
+    /// signature covers that history. `Ok None` from the no-op sink; `Error UnknownNode` for an id the DAG does
+    /// not hold; `Error (Refused _)` under `fnv1a-32`, or for a node whose id does not recompute under the names.
+    /// The integrity of the rest of the history is a separate act, as for the linear stream: verify the DAG
+    /// (`verifyDag`, `verifyLanes`) before attesting it.
     let attestHead
         (sink: IAttestationSink)
-        (hashFn: HashFn)
+        (encoding: EncodingProfile)
+        (chainHash: ChainHash)
+        (encode: 'Op -> string)
         (party: Actor)
         (dag: T<'Op>)
         (headId: string)
-        : Result<Attestation option, DagAttestFault> =
-        if not (dag.Nodes.ContainsKey headId) then
-            Error(DagAttestFault.UnknownNode headId)
-        else
-            Ok(sink.Sign(Attestation.attestationSubject hashFn party headId))
+        : Result<NamedAttestation option, DagAttestFault> =
+        match Map.tryFind headId dag.Nodes, chainHash with
+        | None, _ -> Error(DagAttestFault.UnknownNode headId)
+        | Some _, ChainHash.Fnv1a32 ->
+            Error(DagAttestFault.Refused(AttestRefusal.LegacyChainHash(ChainHash.name chainHash)))
+        | Some node, ChainHash.Sha256 when not (idHolds encoding chainHash encode node) ->
+            Error(
+                DagAttestFault.Refused(
+                    AttestRefusal.NotUnderNames(EncodingProfile.name encoding, ChainHash.name chainHash)
+                )
+            )
+        | Some _, ChainHash.Sha256 ->
+            Attestation.attestationSubjectIn (StreamConfig.ofProfile encoding) (ChainHash.hashFn chainHash) party headId
+            |> sink.Sign
+            |> Option.map (fun signed ->
+                { Attestation = signed
+                  Encoding = Some(EncodingProfile.name encoding)
+                  ChainHash = Some(ChainHash.name chainHash) })
+            |> Ok
 
     /// Re-verify a party's attestation of a node (Phase 311): `true` only when the DAG holds `headId`, the
-    /// attestation names the subject `attestHead` would sign for this party and node, and the sink accepts
+    /// attestation signs `Attestation.attestationSubject hashFn party headId`, and the sink accepts
     /// it there — an attestation by another party, or of another node, is refused before the sink is asked.
     let verifyAttestation
         (sink: IAttestationSink)
@@ -3176,3 +3215,59 @@ module Dag =
         dag.Nodes.ContainsKey headId
         && attestation.Head = subject
         && sink.Verify attestation subject
+
+    let private verifyNamedBy
+        (names: NamedAttestation -> Result<EncodingProfile * ChainHash, NamedAttestationFault>)
+        (sink: IAttestationSink)
+        (encode: 'Op -> string)
+        (party: Actor)
+        (named: NamedAttestation)
+        (dag: T<'Op>)
+        (headId: string)
+        : Result<unit, DagNamedAttestationFault> =
+        match Map.tryFind headId dag.Nodes with
+        | None -> Error(DagNamedAttestationFault.UnknownNode headId)
+        | Some node ->
+            names named
+            |> Result.bind (fun (encoding, chainHash) ->
+                let subject =
+                    Attestation.attestationSubjectIn
+                        (StreamConfig.ofProfile encoding)
+                        (ChainHash.hashFn chainHash)
+                        party
+                        headId
+
+                if not (idHolds encoding chainHash encode node) then
+                    Error(NamedAttestationFault.NotUnderNames(EncodingProfile.name encoding, ChainHash.name chainHash))
+                elif named.Attestation.Head <> subject then
+                    Error(NamedAttestationFault.NotThisSubject(named.Attestation.Head, subject))
+                elif not (sink.Verify named.Attestation subject) then
+                    Error NamedAttestationFault.SignatureRefused
+                else
+                    Ok())
+            |> Result.mapError DagNamedAttestationFault.Attestation
+
+    /// Verify a named attestation of a node (Phase 765), as `Attestation.verifyNamedAs` verifies one of a
+    /// chain's head: the DAG holds the node; both names are known and the hash is not `fnv1a-32`; the node's id
+    /// recomputes under them; the attestation signs this party's subject over it; the sink accepts it.
+    let verifyNamed
+        (sink: IAttestationSink)
+        (encode: 'Op -> string)
+        (party: Actor)
+        (named: NamedAttestation)
+        (dag: T<'Op>)
+        (headId: string)
+        : Result<unit, DagNamedAttestationFault> =
+        verifyNamedBy Attestation.namesOf sink encode party named dag headId
+
+    /// `verifyNamed` for a reader that accepts a node id hashed under `fnv1a-32`, named or, in a record made
+    /// before `0.50.0`, unnamed: `Attestation.verifyNamedAcceptingLegacyHash` says what such a record is worth.
+    let verifyNamedAcceptingLegacyHash
+        (sink: IAttestationSink)
+        (encode: 'Op -> string)
+        (party: Actor)
+        (named: NamedAttestation)
+        (dag: T<'Op>)
+        (headId: string)
+        : Result<unit, DagNamedAttestationFault> =
+        verifyNamedBy Attestation.namesOfAcceptingLegacyHash sink encode party named dag headId

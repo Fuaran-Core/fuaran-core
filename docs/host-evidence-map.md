@@ -192,5 +192,6 @@ Certified against the reference implementation alone, so a host passing one offe
 | `canonicalFormLaws` | [`conformance/laws/canonical-form-laws.json`](../conformance/laws/canonical-form-laws.json) | 42 |
 | `capabilityArgumentLaws` | [`conformance/laws/capability-argument-laws.json`](../conformance/laws/capability-argument-laws.json) | 22 |
 | `keyedCaptureLaws` | [`conformance/laws/keyed-capture-laws.json`](../conformance/laws/keyed-capture-laws.json) | 18 |
+| `namedAttestation` | [`conformance/laws/named-attestation-laws.json`](../conformance/laws/named-attestation-laws.json) | 43 |
 | `premiseFloatDigits` | [`conformance/premises/float-digits.json`](../conformance/premises/float-digits.json) | 163 |
 | `premiseSha256` | [`conformance/premises/sha256.json`](../conformance/premises/sha256.json) | 17 |

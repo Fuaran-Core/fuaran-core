@@ -511,6 +511,7 @@
     {"family":"canonicalFormLaws","file":"conformance/laws/canonical-form-laws.json","cases":42},
     {"family":"capabilityArgumentLaws","file":"conformance/laws/capability-argument-laws.json","cases":22},
     {"family":"keyedCaptureLaws","file":"conformance/laws/keyed-capture-laws.json","cases":18},
+    {"family":"namedAttestation","file":"conformance/laws/named-attestation-laws.json","cases":43},
     {"family":"premiseFloatDigits","file":"conformance/premises/float-digits.json","cases":163},
     {"family":"premiseSha256","file":"conformance/premises/sha256.json","cases":17}
   ]

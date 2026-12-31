@@ -407,8 +407,8 @@ families credit are credited over nested batches as well as flat ones.
 | `Fuaran.Core.Idl.Cli` | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
 | `Fuaran.Core.Idl.Codegen` | 56 | 9 | 0 | 0 | 0 | 0 | 0 | 47 |
 | `Fuaran.Core.Observer` | 12 | 0 | 7 | 1 | 0 | 0 | 0 | 4 |
-| `Fuaran.Core.OpStream` | 138 | 38 | 37 | 3 | 2 | 0 | 2 | 56 |
-| `Fuaran.Core.OpStream.Dag` | 88 | 38 | 26 | 0 | 0 | 0 | 0 | 24 |
+| `Fuaran.Core.OpStream` | 149 | 38 | 39 | 3 | 2 | 0 | 2 | 65 |
+| `Fuaran.Core.OpStream.Dag` | 90 | 38 | 26 | 0 | 0 | 0 | 0 | 26 |
 | `Fuaran.Core.Ops` | 63 | 21 | 12 | 14 | 0 | 0 | 0 | 16 |
 | `Fuaran.Core.Projection` | 13 | 0 | 8 | 0 | 0 | 0 | 0 | 5 |
 | `Fuaran.Core.Propagation` | 27 | 8 | 5 | 0 | 0 | 0 | 0 | 14 |
@@ -419,7 +419,7 @@ families credit are credited over nested batches as well as flat ones.
 | `Fuaran.Core.Unit` | 9 | 8 | 0 | 1 | 0 | 0 | 0 | 0 |
 | `Fuaran.Core.Validator` | 65 | 0 | 25 | 3 | 0 | 0 | 0 | 37 |
 | `Fuaran.Core.Wire` | 193 | 116 | 11 | 3 | 4 | 0 | 0 | 59 |
-| **Total** | 1474 | 407 | 438 | 38 | 15 | 0 | 3 | 573 |
+| **Total** | 1487 | 407 | 440 | 38 | 15 | 0 | 3 | 584 |
 <!-- operation-coverage:end -->
 
 ## Exit criteria, with evidence
@@ -1908,7 +1908,7 @@ prev-link, and the record's own recomputed hash.
 
   The extracted model agrees with OpStream.head, attestHead, verifyAttestation and the verifyChain-and-verifyAttestation composition over generated chains from two witnesses, generated KEYRINGS, and every replace / insert / drop splice of each chain followed by a full re-mint — beside the `IAttestationSink` SEAM driven by a test-local keyring sink. The sink's `Verify` deliberately does not compare the attestation's recorded head, so binding is spent on the keyed digest rather than satisfied by construction. Each splice is spelled twice and independently, as the model's `splice` and as a plain list edit of production's steps, and the two must mint the same records; `splice_changes` must agree with whether production's steps moved. Beside the model-against-production comparison, PRODUCTION is held to `signed_head_rejects_splice` on its own verdict: every re-minted splice must pass verifyChain (or it is not the rewrite the theorem is about) and must be refused under the original attestation. Vacuity guards require a signed chain, a multi-key ring, a verifier lacking the key, a re-labelled attestation, a refused splice of each of the three kinds, an accepted no-op splice, and every in-place tamper refused. Three further cases: a model handed a different hash must disagree; under a sink that verifies EVERYTHING the re-minted splice is ACCEPTED, by production and by the model alike, so `signature_binds` is observed load-bearing; and the empty-chain sentinel measured on production. The differential was also reddened by hand before it was trusted, by two perturbations of the extracted oracle — a head read from the first record rather than the last, and a drop that drops nothing — each of which failed the generated cases.
 
-  _Boundary:_ Agreement is over those pools, never over all inputs. Core ships no production signer, so the seam is exercised only through a test-local keyring sink and the differential claims no production signer it cannot reach.
+  _Boundary:_ Agreement is over those pools, never over all inputs. Core ships no production signer, so the seam is exercised only through a test-local keyring sink and the differential claims no production signer it cannot reach. Since fuaran-core#765 production's mint takes an encoding and a chain hash by name and refuses `fnv1a-32` and a chain the names do not describe; the model's takes neither, so the agreement is over SHA-256 chains minted under their own names, and the refusals are the named-attestation tests' to hold.
 
 - <a id="row-compacted-stream-differential"></a>**`compacted-stream-differential`** — `Proofs.Oracle`, 4 cases · fuaran-core#301
 

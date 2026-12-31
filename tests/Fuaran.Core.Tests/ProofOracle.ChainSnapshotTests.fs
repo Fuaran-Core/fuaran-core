@@ -481,6 +481,17 @@ let private spliceCases (otherOp: 'Op -> 'Op) (steps: (Actor * 'Op) list) : Spli
 /// `Splices` compared; those the WALKER accepted (`WalkerBlind` — all of them, or the re-mint is not
 /// one); those the signature `Refused`, by class (`ReplacedRefused`, `InsertedRefused`,
 /// `DroppedRefused`); and the no-op ones that stayed accepted (`NoOpAccepted`). `InPlace` tampers —
+/// Production's attestation of a SHA-256 chain's head. The mint takes its names and refuses a chain they do not
+/// describe (Phase 765); the model's takes neither, so the comparison is over chains the names do describe.
+let private signHead
+    (sink: IAttestationSink)
+    (w: StreamWitness<'Op, 'State, 'Rej>)
+    (records: OpRecord<'Op> list)
+    : Attestation option =
+    match Attestation.attestHead sink EncodingProfile.V2 ChainHash.Sha256 w.Encode records with
+    | Ok signed -> signed |> Option.map _.Attestation
+    | Error refusal -> failtestf "the head was refused an attestation: %A" refusal
+
 /// no re-mint — which the walker finds before the signature is asked (`InPlaceRefused`).
 let private signedTally =
     Tally.empty
@@ -549,7 +560,7 @@ let private signedHeadDifferential
         let mBuilt = Chain.build_chain modelHash showPos w.Encode "" Chain.PZero cs
 
         // `attestHead` against `attest_head`.
-        let pAtt = Attestation.attestHead sink StreamConfig.canonical intact
+        let pAtt = signHead sink w intact
         let mAtt = Chain.attest_head (modelSign sink) (toChainRecords intact)
 
         let attested =
@@ -1089,8 +1100,8 @@ let tests =
           <| fun _ ->
               signedHeadDifferential
                   "work-plan signed heads"
-                  OpStream.defaultHash
-                  OpStream.defaultHash
+                  OpStream.sha256Hash
+                  OpStream.sha256Hash
                   keyringSink
                   planW
                   tamperedPlanOp
@@ -1104,8 +1115,8 @@ let tests =
           <| fun _ ->
               signedHeadDifferential
                   "reference signed heads"
-                  OpStream.defaultHash
-                  OpStream.defaultHash
+                  OpStream.sha256Hash
+                  OpStream.sha256Hash
                   keyringSink
                   treeW
                   (fun _ -> RemoveNode "tampered-node")
@@ -1121,7 +1132,7 @@ let tests =
               let t =
                   signedHeadDifferential
                       "perturbed signed heads"
-                      OpStream.defaultHash
+                      OpStream.sha256Hash
                       swappedHash
                       keyringSink
                       planW
@@ -1141,8 +1152,8 @@ let tests =
               let t =
                   signedHeadDifferential
                       "promiscuous signed heads"
-                      OpStream.defaultHash
-                      OpStream.defaultHash
+                      OpStream.sha256Hash
+                      OpStream.sha256Hash
                       (fun _ -> promiscuousSink)
                       planW
                       tamperedPlanOp
@@ -1161,22 +1172,22 @@ let tests =
               let steps =
                   [ Human "writer", AddItem("s1", "one"); Human "writer", AddItem("s2", "two") ]
 
-              let signed = remint OpStream.defaultHash planW.Encode steps
+              let signed = remint OpStream.sha256Hash planW.Encode steps
 
               let forged =
-                  remint OpStream.defaultHash planW.Encode [ List.head steps; Human "writer", AddItem("s2", "TWO") ]
+                  remint OpStream.sha256Hash planW.Encode [ List.head steps; Human "writer", AddItem("s2", "TWO") ]
 
-              match Attestation.attestHead promiscuousSink StreamConfig.canonical signed with
+              match signHead promiscuousSink planW signed with
               | None -> failtest "the promiscuous sink signs"
               | Some att ->
                   Expect.isTrue
-                      (OpStream.verifyChain (OpStream.canonical OpStream.defaultHash planW) forged
+                      (OpStream.verifyChain (OpStream.canonical OpStream.sha256Hash planW) forged
                        && Attestation.verifyAttestation promiscuousSink StreamConfig.canonical att forged)
                       "production accepts the forgery under a sink that does not bind"
 
                   Expect.isTrue
                       (Chain.accepts_signed
-                          OpStream.defaultHash
+                          OpStream.sha256Hash
                           showPos
                           planW.Encode
                           ""
@@ -1188,17 +1199,17 @@ let tests =
                   // Under the keyring sink the same forgery is refused by both.
                   let sink = keyringSink { Keys = [ "k", "s" ]; Active = "k" }
 
-                  match Attestation.attestHead sink StreamConfig.canonical signed with
+                  match signHead sink planW signed with
                   | None -> failtest "the keyring sink signs"
                   | Some bound ->
                       Expect.isFalse
-                          (OpStream.verifyChain (OpStream.canonical OpStream.defaultHash planW) forged
+                          (OpStream.verifyChain (OpStream.canonical OpStream.sha256Hash planW) forged
                            && Attestation.verifyAttestation sink StreamConfig.canonical bound forged)
                           "production refuses it under a sink that binds"
 
                       Expect.isFalse
                           (Chain.accepts_signed
-                              OpStream.defaultHash
+                              OpStream.sha256Hash
                               showPos
                               planW.Encode
                               ""
@@ -1224,18 +1235,15 @@ let tests =
               Expect.equal (Chain.chain_head (toChainRecords empty)) "" "and so is the model's"
 
               let one =
-                  remint OpStream.defaultHash planW.Encode [ Human "writer", AddItem("s1", "one") ]
+                  remint OpStream.sha256Hash planW.Encode [ Human "writer", AddItem("s1", "one") ]
 
-              match
-                  Attestation.attestHead sink StreamConfig.canonical empty,
-                  Attestation.attestHead sink StreamConfig.canonical one
-              with
+              match signHead sink planW empty, signHead sink planW one with
               | Some overNothing, Some overOne ->
                   let accepts (att: Attestation) (rs: OpRecord<PlanOp> list) =
-                      (OpStream.verifyChain (OpStream.canonical OpStream.defaultHash planW) rs
+                      (OpStream.verifyChain (OpStream.canonical OpStream.sha256Hash planW) rs
                        && Attestation.verifyAttestation sink StreamConfig.canonical att rs),
                       Chain.accepts_signed
-                          OpStream.defaultHash
+                          OpStream.sha256Hash
                           showPos
                           planW.Encode
                           ""

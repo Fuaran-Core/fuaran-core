@@ -383,7 +383,7 @@ module Families =
           ("Conformance.attestationLawsAt", stream @ [ Takes.IAttestationSink ], capability, []),
           Guarded [ "signing outcome and op tamper" ],
           built "op and actor forgeries are built each iteration; its guard is on the signing outcome",
-          "Attestation.attestHead Attestation.verifyAttestation"
+          "Attestation.attestHead Attestation.verifyAttestation Attestation.verifyNamed Attestation.verifyNamedDescriptor"
           ("Conformance.compositionLawsAt", [ Takes.ArtifactWitness ], capability, []),
           Unconditional "each iteration composes a drawn pair and compares against the nested application",
           none "a compose Error only fails a law or is compared opaquely",

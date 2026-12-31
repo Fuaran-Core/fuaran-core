@@ -671,12 +671,33 @@ module EncodingProfileVectors =
                   text
                   (AttestationDescriptor.encodeIn (StreamConfig.ofProfile wp) claim)
 
+              // The seal's pre-image, read off the verifier: over a revealing hash it names the seal it
+              // recomputed. The seal itself is SHA-256's over that text (Phase 765: `seal` takes its hash by name).
+              let anchor = { Seq = 1; PrevHash = "p" }
+              let preimage = "{\"attestation\":1,\"seq\":1,\"claim\":" + text + "}"
+
+              let recomputed =
+                  AttestationDescriptor.firstFault
+                      (bareStream (StreamConfig.ofProfile wp))
+                      { Anchor = anchor
+                        State = claim
+                        Mode = SnapshotMode.Strict
+                        Seal = "" }
+                      []
+
               expect
-                  (tag + " / AttestationDescriptor.seal pre-image")
+                  (tag + " / AttestationDescriptor.firstFault pre-image")
+                  "AttestationDescriptor.firstFault"
+                  (sprintf "%A" (Some(DescriptorFault.Broken(SnapshotBreak.SnapshotHash("p#" + preimage, "")))))
+                  (sprintf "%A" recomputed)
+
+              expect
+                  (tag + " / AttestationDescriptor.seal")
                   "AttestationDescriptor.seal"
-                  ("p#{\"attestation\":1,\"seq\":1,\"claim\":" + text + "}")
-                  (AttestationDescriptor.seal (bareStream (StreamConfig.ofProfile wp)) { Seq = 1; PrevHash = "p" } claim)
-                      .Seal
+                  (Hash.sha256Hex ("p|" + preimage))
+                  (match AttestationDescriptor.seal wp ChainHash.Sha256 anchor claim with
+                   | Ok d -> d.Seal
+                   | Error refusal -> sprintf "%A" refusal)
 
           expect
               "attestation claim with LF in a verdict / AttestationDescriptor.encode is V2"

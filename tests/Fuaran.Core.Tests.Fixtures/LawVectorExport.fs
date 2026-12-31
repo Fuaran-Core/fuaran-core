@@ -3126,6 +3126,294 @@ module LawVectorExport =
         let render () : string = renderAt (kitVersion ())
 
     // -----------------------------------------------------------------------
+    //  the named attestation (Phase 765)
+    // -----------------------------------------------------------------------
+    //  Phase 765 made a minted attestation carry the names of the encoding and of the chain hash its
+    //  subject was computed under (DECISIONS.md D326). A port that reads one certifies the hash each name
+    //  means, what a mint signs and refuses, and which records it accepts, against these vectors. Every
+    //  `expected` is computed by CALLING the kit. No model answers these: the chain model takes its hash as
+    //  a parameter and knows no name. No seed: nothing is drawn.
+
+    module NamedAttestations =
+
+        let fileName = "named-attestation-laws.json"
+
+        /// An op is a string and its encoding is that string's JSON.
+        let private witness: StreamWitness<string, unit, unit> =
+            { Apply = fun _ st -> Ok st
+              Encode = JsonString.quote
+              Decode = fun _ -> Error "no vector decodes an op" }
+
+        /// The vectors' signature scheme, which is no signature: `signed:` and the text signed.
+        let private sink: IAttestationSink =
+            { new IAttestationSink with
+                member _.Sign head =
+                    Some
+                        { Head = head
+                          KeyId = "k"
+                          Signature = "signed:" + head }
+
+                member _.Verify attestation head =
+                    attestation.Signature = "signed:" + head }
+
+        /// The party whose id the two encodings spell differently, and one they spell alike.
+        let private fed = Human "a\nb"
+
+        let private plain = Human "alice"
+
+        let private chainUnder (encoding: EncodingProfile) (hashFn: HashFn) (last: string) : OpRecord<string> list =
+            ([], [ fed, "one"; plain, "two"; fed, last ])
+            ||> List.fold (fun records (actor, op) ->
+                match
+                    OpStream.append
+                        (OpStream.ofConfig (StreamConfig.ofProfile encoding) hashFn witness)
+                        actor
+                        op
+                        ()
+                        records
+                with
+                | Ok(_, next) -> next
+                | Error e -> failwithf "the vector's chain was refused: %A" e)
+
+        let private sha encoding =
+            chainUnder encoding OpStream.sha256Hash "three"
+
+        let private fnv encoding =
+            chainUnder encoding OpStream.defaultHash "three"
+
+        /// A digest that is SHA-256's over another join: a host's own `HashFn`, which has no name.
+        let private hostsOwn: HashFn = fun prev payload -> Hash.sha256Hex (prev + payload)
+
+        let private recordsCell (records: OpRecord<string> list) : string * CorpusCell =
+            "records",
+            (match records with
+             | [] -> jarr []
+             | _ -> jarr ((Jsonl.write witness records).Split '\n' |> Array.map jstr |> List.ofArray))
+
+        let private partyCell (party: Actor option) : (string * CorpusCell) list =
+            match party with
+            | None -> []
+            | Some p -> [ "party", jstr (Actor.encode p) ]
+
+        let private digest (id: string) (name: string) (prev: string) (payload: string) : Vector =
+            { Id = id
+              Case = "chainHash"
+              Model = None
+              Input = [ "name", jstr name; "prev", jstr prev; "payload", jstr payload ]
+              Expected =
+                match ChainHash.tryParse name with
+                | Some hash -> [ "digest", jstr (ChainHash.hashFn hash prev payload) ]
+                | None -> [ "fault", jstr "unknownChainHash" ] }
+
+        let private mint
+            (id: string)
+            (encoding: EncodingProfile)
+            (chainHash: ChainHash)
+            (party: Actor option)
+            (records: OpRecord<string> list)
+            : Vector =
+            let answer =
+                match party with
+                | None -> Attestation.attestHead sink encoding chainHash witness.Encode records
+                | Some p -> Attestation.attestHeadAs sink encoding chainHash witness.Encode p records
+
+            { Id = id
+              Case = "mint"
+              Model = None
+              Input =
+                [ "encoding", jstr (EncodingProfile.name encoding)
+                  "chainHash", jstr (ChainHash.name chainHash) ]
+                @ partyCell party
+                @ [ recordsCell records ]
+              Expected =
+                match answer with
+                | Ok(Some { Attestation = signed
+                            Encoding = Some e
+                            ChainHash = Some h }) ->
+                    [ "signs", jstr signed.Head; "encoding", jstr e; "chainHash", jstr h ]
+                | Ok other -> failwithf "%s minted %A" id other
+                | Error(AttestRefusal.LegacyChainHash h) -> [ "refusal", jstr "legacyChainHash"; "chainHash", jstr h ]
+                | Error(AttestRefusal.NotUnderNames(e, h)) ->
+                    [ "refusal", jstr "notUnderNames"; "encoding", jstr e; "chainHash", jstr h ] }
+
+        /// Which named verb a vector asks.
+        type private Reader =
+            | Plain
+            | AcceptingLegacyHash
+
+        let private faultCells (fault: NamedAttestationFault) : (string * CorpusCell) list =
+            match fault with
+            | NamedAttestationFault.UnknownEncoding n -> [ "fault", jstr "unknownEncoding"; "name", jstr n ]
+            | NamedAttestationFault.UnknownChainHash n -> [ "fault", jstr "unknownChainHash"; "name", jstr n ]
+            | NamedAttestationFault.LegacyChainHash n -> [ "fault", jstr "legacyChainHash"; "name", jstr n ]
+            | NamedAttestationFault.NotUnderNames(e, h) ->
+                [ "fault", jstr "notUnderNames"; "encoding", jstr e; "chainHash", jstr h ]
+            | NamedAttestationFault.NotThisSubject(signed, subject) ->
+                [ "fault", jstr "notThisSubject"
+                  "signed", jstr signed
+                  "subject", jstr subject ]
+            | NamedAttestationFault.SignatureRefused -> [ "fault", jstr "signatureRefused" ]
+            | NamedAttestationFault.Descriptor _ -> failwithf "no vector seals a descriptor: %A" fault
+
+        let private verify
+            (id: string)
+            (reader: Reader)
+            (names: string option * string option)
+            (party: Actor option)
+            (signed: string)
+            (signature: string)
+            (records: OpRecord<string> list)
+            : Vector =
+            let encoding, chainHash = names
+
+            let named =
+                { Attestation =
+                    { Head = signed
+                      KeyId = "k"
+                      Signature = signature }
+                  Encoding = encoding
+                  ChainHash = chainHash }
+
+            let answer =
+                match reader, party with
+                | Plain, None -> Attestation.verifyNamed sink witness.Encode named records
+                | Plain, Some p -> Attestation.verifyNamedAs sink witness.Encode p named records
+                | AcceptingLegacyHash, None ->
+                    Attestation.verifyNamedAcceptingLegacyHash sink witness.Encode named records
+                | AcceptingLegacyHash, Some p ->
+                    Attestation.verifyNamedAsAcceptingLegacyHash sink witness.Encode p named records
+
+            { Id = id
+              Case = "verify"
+              Model = None
+              Input =
+                [ "acceptsLegacyHash", CorpusCell.Value(JBool((reader = AcceptingLegacyHash))) ]
+                @ (encoding |> Option.map (fun e -> "encoding", jstr e) |> Option.toList)
+                @ (chainHash |> Option.map (fun h -> "chainHash", jstr h) |> Option.toList)
+                @ partyCell party
+                @ [ "signed", jstr signed; "signature", jstr signature; recordsCell records ]
+              Expected =
+                match answer with
+                | Ok() -> [ "answer", jstr "verified" ]
+                | Error fault -> faultCells fault }
+
+        let internal allVectors () : Vector list =
+            let v1, v2 = EncodingProfile.V1, EncodingProfile.V2
+            let head = OpStream.head StreamConfig.canonical
+
+            /// A head attested as `signed:` it, under the names given.
+            let over id reader names records =
+                verify id reader names None (head records) ("signed:" + head records) records
+
+            /// A party's attestation, its subject spelled as `encoding` spells it.
+            let by id reader names encoding hashFn party records =
+                let subject =
+                    Attestation.attestationSubjectIn (StreamConfig.ofProfile encoding) hashFn party (head records)
+
+                verify id reader names (Some party) subject ("signed:" + subject) records
+
+            let bothV2 = Some "v2", Some "sha256"
+            let unnamed: string option * string option = None, None
+
+            [ digest "named-hash-fnv1a-32" "fnv1a-32" "" "payload"
+              digest "named-hash-fnv1a-32-joined" "fnv1a-32" "prev" "caf\u00e9"
+              digest "named-hash-sha256" "sha256" "" "payload"
+              digest "named-hash-sha256-joined" "sha256" "prev" "caf\u00e9"
+              digest "named-hash-is-case-sensitive" "SHA256" "" "payload"
+              digest "named-hash-is-not-a-digest-algorithm" "sha-256" "" "payload"
+
+              mint "named-mint-v2" v2 ChainHash.Sha256 None (sha v2)
+              mint "named-mint-v1" v1 ChainHash.Sha256 None (sha v1)
+              mint "named-mint-the-empty-chain" v2 ChainHash.Sha256 None []
+              mint "named-mint-a-party-v2" v2 ChainHash.Sha256 (Some fed) (sha v2)
+              mint "named-mint-a-party-v1" v1 ChainHash.Sha256 (Some fed) (sha v1)
+              mint "named-mint-the-legacy-hash" v2 ChainHash.Fnv1a32 None (fnv v2)
+              mint "named-mint-the-legacy-hash-by-a-party" v2 ChainHash.Fnv1a32 (Some plain) (fnv v2)
+              mint "named-mint-the-legacy-hash-is-judged-first" v2 ChainHash.Fnv1a32 None (sha v1)
+              mint "named-mint-the-other-hash" v2 ChainHash.Sha256 None (fnv v2)
+              mint "named-mint-the-other-encoding" v2 ChainHash.Sha256 None (sha v1)
+              mint "named-mint-a-hosts-own-hash" v2 ChainHash.Sha256 None (chainUnder v2 hostsOwn "three")
+
+              over "named-verify-v2" Plain bothV2 (sha v2)
+              over "named-verify-v1" Plain (Some "v1", Some "sha256") (sha v1)
+              over "named-verify-v1-over-the-v2-chain" Plain (Some "v1", Some "sha256") (sha v2)
+              over "named-verify-v2-over-the-v1-chain" Plain bothV2 (sha v1)
+              over "named-verify-sha256-over-the-fnv1a-32-chain" Plain bothV2 (fnv v2)
+              over "named-verify-no-encoding-reads-v2" Plain (None, Some "sha256") (sha v2)
+              over "named-verify-no-encoding-is-not-v1" Plain (None, Some "sha256") (sha v1)
+              over "named-verify-the-legacy-hash" Plain (Some "v2", Some "fnv1a-32") (fnv v2)
+              over "named-verify-the-legacy-hash-accepted" AcceptingLegacyHash (Some "v2", Some "fnv1a-32") (fnv v2)
+              over "named-verify-unnamed" Plain unnamed (fnv v2)
+              over "named-verify-unnamed-accepted" AcceptingLegacyHash unnamed (fnv v2)
+              over "named-verify-unnamed-is-not-sha256" AcceptingLegacyHash unnamed (sha v2)
+              over "named-verify-sha256-by-the-legacy-reader" AcceptingLegacyHash bothV2 (sha v2)
+              over "named-verify-an-unknown-encoding" Plain (Some "v3", Some "sha256") (sha v2)
+              over
+                  "named-verify-an-unknown-encoding-by-the-legacy-reader"
+                  AcceptingLegacyHash
+                  (Some "v3", None)
+                  (fnv v2)
+              over "named-verify-an-unknown-hash" Plain (Some "v2", Some "blake3") (sha v2)
+              over
+                  "named-verify-an-unknown-hash-by-the-legacy-reader"
+                  AcceptingLegacyHash
+                  (None, Some "blake3")
+                  (fnv v2)
+              over "named-verify-the-encoding-is-judged-first" Plain (Some "v3", Some "blake3") (sha v2)
+              over "named-verify-the-empty-chain" Plain bothV2 []
+              verify
+                  "named-verify-another-head"
+                  Plain
+                  bothV2
+                  None
+                  (head (sha v2))
+                  ("signed:" + head (sha v2))
+                  (chainUnder v2 OpStream.sha256Hash "four")
+              verify "named-verify-a-bad-signature" Plain bothV2 None (head (sha v2)) "unsigned" (sha v2)
+
+              by "named-verify-a-party-v2" Plain bothV2 v2 OpStream.sha256Hash fed (sha v2)
+              by "named-verify-a-party-v1" Plain (Some "v1", Some "sha256") v1 OpStream.sha256Hash fed (sha v1)
+              by
+                  "named-verify-a-party-spelled-as-v2-under-v1"
+                  Plain
+                  (Some "v1", Some "sha256")
+                  v2
+                  OpStream.sha256Hash
+                  fed
+                  (sha v1)
+              by "named-verify-a-party-the-legacy-hash" Plain unnamed v2 OpStream.defaultHash fed (fnv v2)
+              by
+                  "named-verify-a-party-the-legacy-hash-accepted"
+                  AcceptingLegacyHash
+                  unnamed
+                  v2
+                  OpStream.defaultHash
+                  fed
+                  (fnv v2) ]
+
+        let private description =
+            "An attestation names the encoding and the chain hash it was made under (Phase 765, DECISIONS.md D326). Authored inputs, each `expected` computed by calling the pinned kit; no seed. "
+            + "Encodings are `v1` and `v2`; chain hashes are `fnv1a-32` and `sha256`, spelled exactly so. A chain hash digests `prev`, `|` and the payload, joined: `sha256` over the text's UTF-8 bytes, as 64 lowercase hex digits; `fnv1a-32` over its UTF-16 code units, each folded whole into the 32-bit value, as 8. "
+            + "`chainHash` vectors expect that `digest` for a `name`, or the fault. In the others an op is a string, encoded as its JSON, and `records` are the chain's lines in order. A record's payload is `{\"seq\":…,\"actor\":…,\"op\":…}`, "
+            + "where the encoding spells the actor's strings: every control character as `\\u00xx` under `v2`, and line feed, carriage return and tab as `\\n`, `\\r` and `\\t` under `v1`. A chain is under two names when its last record's `hash` is the named hash of its `prevHash` and that payload; an empty chain is under any. "
+            + "The head is the last record's `hash`, or the empty string. What is signed is the head, or, for a `party` (an actor's JSON as `v2` spells it), the named hash with the head as `prev` and `attest|` and the actor as the encoding spells it as payload. "
+            + "`mint` vectors expect what it `signs` and the two names it records, or the `refusal`: `legacyChainHash` for `fnv1a-32`, asked first, then `notUnderNames`. "
+            + "`verify` vectors hand the names a record carries (either may be absent), what it says was `signed`, and a `signature`, valid when it is `signed:` and the text signed; `acceptsLegacyHash` says which of the two readers is asked. "
+            + "An absent encoding reads `v2` and an absent chain hash `fnv1a-32`, for good. In order: `unknownEncoding`; `unknownChainHash`; `legacyChainHash`, from the reader that does not accept it, whether named or absent; `notUnderNames`; `notThisSubject`; `signatureRefused`; else `verified`."
+
+        /// Rendered with an explicit `kitVersion`, as every law file is (Phase 560).
+        let renderAt (stamp: string) : string =
+            CorpusFile.render
+                { Head =
+                    [ "family", jstr "namedAttestation"
+                      "kitVersion", jstr stamp
+                      "description", jstr description ]
+                  Items = "vectors"
+                  Rows = allVectors () |> List.map renderVector }
+
+        let render () : string = renderAt (kitVersion ())
+
+    // -----------------------------------------------------------------------
     //  writing
     // -----------------------------------------------------------------------
 
@@ -3170,6 +3458,9 @@ module LawVectorExport =
     let keyedCapturePath (corpusDir: string) : string =
         Path.Combine(familyDir corpusDir, KeyedCaptures.fileName)
 
+    let namedAttestationPath (corpusDir: string) : string =
+        Path.Combine(familyDir corpusDir, NamedAttestations.fileName)
+
     /// Every law file under `corpusDir`, rendered with `stamp` as its `kitVersion` (Phase 560): opening
     /// a version slot stamps the version it opens, which is not yet the version this kit was built at.
     let emittedAt (stamp: string) (corpusDir: string) : (string * string) list =
@@ -3185,7 +3476,8 @@ module LawVectorExport =
           queryDeclarationPath corpusDir, QueryDeclarations.renderAt stamp
           // Phase 893 — appended, so every earlier file keeps its place.
           int64Path corpusDir, Int64s.renderAt stamp
-          keyedCapturePath corpusDir, KeyedCaptures.renderAt stamp ]
+          keyedCapturePath corpusDir, KeyedCaptures.renderAt stamp
+          namedAttestationPath corpusDir, NamedAttestations.renderAt stamp ]
 
     /// Every law file under `corpusDir`, stamped with this kit's own version.
     let emitted (corpusDir: string) : (string * string) list = emittedAt (kitVersion ()) corpusDir
