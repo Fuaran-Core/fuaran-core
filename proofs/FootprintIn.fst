@@ -1,16 +1,19 @@
 (*
    FootprintIn — the two theorems about Fuaran.Core's base-aware footprint (fuaran-core Phase
    500): `footprint_in_sound` and `footprint_in_refines`, over the model `TreeOps.fst` section 24
-   gives of `Ops.footprintIn`.
+   gives of `Ops.footprintIn` — and, in section 12 (Phase 676), the same two at every policy, a
+   grammar and references, over the policy engine modelled there.
 
    WHAT IS PROVED, AND WHAT IS NOT. The ladder states both, once: the rows of `../proofs.json`
    whose `evidence.model` is this file, each with its `statement` and its `boundary`. `README.md`
    renders them in this model's section.
 
-   HOW TO READ IT. Everything is over `TreeOps`'s definitions, opened; `Preservation` is cited
-   qualified for the id-uniqueness invariant at intermediate states, as `Arbitrate.fst` cites it.
+   HOW TO READ IT. Everything is over `TreeOps`'s definitions, opened, and section 12's own;
+   `Preservation` is cited qualified, for the id-uniqueness invariant at intermediate states, as
+   `Arbitrate.fst` cites it, and for the per-node view section 12 reads.
    Proof-only: nothing here is extracted, and the differential against production is the section
-   24 model's, in `ProofOracle.TreeOpsTests`.
+   24 model's, in `ProofOracle.TreeOpsTests`. Section 12's engine has no oracle: production is held
+   to it by the configured sweeps and laws of `FootprintInTests` and `Conformance.footprintLaws`.
 
    Apache-2.0, like everything beside it.
 *)
@@ -83,6 +86,21 @@ let independent_empty_right (f:footprint)
 let independent_empty_left (f:footprint)
   : Lemma (ensures independent empty_fp f)
   = independent_empty_right f; independent_sym f empty_fp
+
+(* The clauses of `independent` the pair facts below read, each contradicted by one shared id. A
+   fact that goes through these two needs no unfolding of `independent`, whose slot clauses are the
+   cost of a query that carries it, so the facts drop its definition from their context. *)
+let clash_structure (f g:footprint) (x:string)
+  : Lemma (requires mem x f.structure_writes /\ mem x g.structure_writes) (ensures not (independent f g))
+  = inter_nil_iff f.structure_writes g.structure_writes
+
+let clash_content (f g:footprint) (x:string)
+  : Lemma (requires (mem x f.content_writes /\ (mem x g.reads \/ mem x g.content_writes))
+                    \/ (mem x g.content_writes /\ mem x f.reads))
+          (ensures not (independent f g))
+  = inter_nil_iff f.content_writes g.reads;
+    inter_nil_iff f.content_writes g.content_writes;
+    inter_nil_iff g.content_writes f.reads
 
 (* ======================================================================================
    2. REFINEMENT — a pair the pure footprint frees, the base-aware footprint frees.
@@ -950,16 +968,30 @@ let remove_fp_in (t:tree) (x:string)
 
 (* ---- CASE R/R ---- *)
 
+#push-options "--using_facts_from '* -DagFold.independent'"
+let remove_remove_facts (x1:string) (t s1:tree) (p1:string) (x2:string) (s2:tree) (p2:string)
+  : Lemma (requires find_in x1 t == Some s1 /\ parent_of x1 t == Some p1
+                    /\ find_in x2 t == Some s2 /\ parent_of x2 t == Some p2
+                    /\ independent (op_fp_in t (RemoveNode x1)) (op_fp_in t (RemoveNode x2)))
+          (ensures p1 <> p2 /\ (forall (y:string). not (mem y (ids s1) && mem y (ids s2)))
+                   /\ not (mem x2 (ids s1)) /\ not (mem p2 (ids s1))
+                   /\ not (mem x1 (ids s2)) /\ not (mem p1 (ids s2)))
+  = let fa = op_fp_in t (RemoveNode x1) in
+    let fb = op_fp_in t (RemoveNode x2) in
+    remove_fp_in t x1;
+    remove_fp_in t x2;
+    let clash = FStar.Classical.move_requires (clash_content fa fb) in
+    FStar.Classical.move_requires (clash_structure fa fb) p1;
+    FStar.Classical.forall_intro clash
+
 let remove_remove_in (x1 x2:string) (t:tree)
   : Lemma (requires wf t /\ independent (op_fp_in t (RemoveNode x1)) (op_fp_in t (RemoveNode x2)))
           (ensures wstep_in (RemoveNode x1) (RemoveNode x2) t)
   = if Ok? (apply (RemoveNode x1) t) && Ok? (apply (RemoveNode x2) t) then begin
+      find_in_some_iff x1 t; find_in_some_iff x2 t;
       match find_in x1 t, parent_of x1 t, find_in x2 t, parent_of x2 t with
       | Some s1, Some p1, Some s2, Some p2 ->
-        inter_nil_iff (ids s1) (ids s2);
-        inter_nil_iff (ids s1) [x2; p2];
-        inter_nil_iff (ids s2) [x1; p1];
-        inter_nil_iff [p1] [p2];
+        remove_remove_facts x1 t s1 p1 x2 s2 p2;
         find_in_id x1 t s1; find_in_id x2 t s2;
         tid_in_ids s1; tid_in_ids s2;
         rem_keeps_id x2 p1 x1 t s1;
@@ -976,6 +1008,7 @@ let remove_remove_in (x1 x2:string) (t:tree)
       | _ -> ()
     end
     else ()
+#pop-options
 
 (* ---- CASE I/R ---- *)
 
@@ -1670,6 +1703,7 @@ let move_update_in (x np:string) (n:tree) (t:tree)
 
 (* ---- CASE M/I ---- *)
 
+#push-options "--using_facts_from '* -DagFold.independent'"
 let move_insert_facts (x np:string) (t sub:tree) (p:string) (q:string) (g:tree)
   : Lemma (requires find_in x t == Some sub /\ parent_of x t == Some p /\ has_id np t
                     /\ independent (op_fp_in t (MoveNode x np)) (op_fp_in t (InsertChild q g)))
@@ -1678,9 +1712,10 @@ let move_insert_facts (x np:string) (t sub:tree) (p:string) (q:string) (g:tree)
   = let fa = op_fp_in t (MoveNode x np) in
     let fb = op_fp_in t (InsertChild q g) in
     move_fp_in t x np;
-    inter_nil_iff fa.structure_writes fb.structure_writes;
-    inter_nil_iff fb.content_writes fa.reads;
-    inter_nil_iff fa.content_writes fb.reads
+    FStar.Classical.move_requires (clash_structure fa fb) q;
+    let clash = FStar.Classical.move_requires (clash_content fa fb) in
+    clash x; clash np; clash p
+#pop-options
 
 let move_after_insert (x np:string) (t sub:tree) (p:string) (q:string) (g:tree)
   : Lemma (requires moves x np t sub p /\ Ok? (apply (InsertChild q g) t)
@@ -1796,6 +1831,7 @@ let move_reorder_in (x np:string) (q:string) (o:list string) (t:tree)
 
 (* ---- CASE M/R ---- *)
 
+#push-options "--using_facts_from '* -DagFold.independent'"
 let move_remove_facts (x np:string) (t sub:tree) (p:string) (y:string) (suby:tree) (py:string)
   : Lemma (requires find_in x t == Some sub /\ parent_of x t == Some p /\ has_id np t
                     /\ find_in y t == Some suby /\ parent_of y t == Some py
@@ -1806,9 +1842,10 @@ let move_remove_facts (x np:string) (t sub:tree) (p:string) (y:string) (suby:tre
     let fb = op_fp_in t (RemoveNode y) in
     move_fp_in t x np;
     remove_fp_in t y;
-    inter_nil_iff fa.structure_writes fb.structure_writes;
-    inter_nil_iff fa.content_writes fb.reads;
-    inter_nil_iff fb.content_writes fa.reads
+    FStar.Classical.move_requires (clash_structure fa fb) py;
+    let clash = FStar.Classical.move_requires (clash_content fa fb) in
+    clash x; clash np; clash p
+#pop-options
 
 let move_after_remove (x np:string) (t sub:tree) (p:string) (y:string) (suby:tree) (py:string)
   : Lemma (requires moves x np t sub p /\ tid_of t <> y /\ find_in y t == Some suby /\ parent_of y t == Some py
@@ -1869,6 +1906,7 @@ let move_remove_in (x np:string) (y:string) (t:tree)
 
 (* Neither destination is inside the other's subtree, because the move READS its destination's
    ancestors and the other move content-writes its target. *)
+#push-options "--using_facts_from '* -DagFold.independent'"
 let move_move_facts (x1 np1:string) (t sub1:tree) (p1:string) (x2 np2:string) (sub2:tree) (p2:string)
   : Lemma (requires wf t /\ find_in x1 t == Some sub1 /\ parent_of x1 t == Some p1 /\ has_id np1 t
                     /\ find_in x2 t == Some sub2 /\ parent_of x2 t == Some p2 /\ has_id np2 t
@@ -1879,11 +1917,12 @@ let move_move_facts (x1 np1:string) (t sub1:tree) (p1:string) (x2 np2:string) (s
     let fb = op_fp_in t (MoveNode x2 np2) in
     move_fp_in t x1 np1;
     move_fp_in t x2 np2;
-    inter_nil_iff fa.structure_writes fb.structure_writes;
-    inter_nil_iff fa.content_writes fb.reads;
-    inter_nil_iff fb.content_writes fa.reads;
+    let clash = FStar.Classical.move_requires (clash_structure fa fb) in
+    let clash' = FStar.Classical.move_requires (clash_content fa fb) in
+    clash p1; clash np1; clash' x1; clash' x2;
     (if mem np2 (ids sub1) then anc_of_through x1 np2 t sub1 else ());
     (if mem np1 (ids sub2) then anc_of_through x2 np1 t sub2 else ())
+#pop-options
 
 (* The first move at the second's result: it applies, to its subtree with the second move
    applied inside it, and its footprint stands. *)
@@ -2059,3 +2098,1050 @@ let footprint_in_stable (a b:op) (t:tree) (ta:tree)
                     /\ apply a t == Ok ta /\ Ok? (apply b t))
           (ensures op_fp_in ta b == op_fp_in t b)
   = any_vs_any_all a b t
+
+(* ======================================================================================
+   12. THE SAME PROMISE UNDER A POLICY (Phase 676) — a grammar, and references.
+
+       `Ops.apply` under a policy refuses more than the plain engine does, and what it refuses
+       reads more than the arms above name: whether a rewritten node is legal under its parent
+       reads the parent, and whether a dropped declaration still has a referrer reads every
+       reference in the tree. `Ops.footprintIn` names each of those (`beyond`), and this section
+       models the policy, the engine under it and the footprint, and proves over all of them what
+       sections 2 and 11 prove of the plain engine: refinement, soundness and stability, at every
+       policy.
+
+       WHAT THE MODEL ASSUMES. A policy is a grammar over kinds and two readings of a node, what it
+       refers to and what it declares; both readings are functions of the node's id and kind, so
+       they are blind to its children, as `Ops.footprintIn` asks of a domain's witnesses. The
+       policy itself is a parameter, and nothing is assumed of it. A keyed scope is NOT modelled.
+   ====================================================================================== *)
+
+(* F#: `Policy<'Node, 'Id>`. *)
+noeq type policy = {
+  grammar : option (string -> option (list string));
+  refs    : option ((string -> string -> list string) & (string -> string -> list string)) }
+
+let no_policy : policy = { grammar = None; refs = None }
+
+let refs_of (p:policy) (i k:string) : Tot (list string) =
+  match p.refs with | Some (r, _) -> r i k | None -> []
+
+let decls_of (p:policy) (i k:string) : Tot (list string) =
+  match p.refs with | Some (_, d) -> d i k | None -> []
+
+(* What every node of a tree declares, or refers to: `Tree.preorder |> List.collect`. *)
+let rec lab (f:string -> string -> list string) (t:tree) : Tot (list string) (decreases t) =
+  match t with
+  | TNode i k cs -> app (f i k) (lab_all f cs)
+and lab_all (f:string -> string -> list string) (ts:list tree) : Tot (list string) (decreases ts) =
+  match ts with
+  | [] -> []
+  | t :: r -> app (lab f t) (lab_all f r)
+
+(* F#: `Ops.isLegalChild` under an optional grammar. *)
+let legal (p:policy) (pk ck:string) : Tot bool =
+  match p.grammar with
+  | None -> true
+  | Some g -> Preservation.legal_child g pk ck
+
+let rec legal_kids (p:policy) (pk:string) (cs:list tree) : Tot bool (decreases cs) =
+  match cs with
+  | [] -> true
+  | c :: r -> legal p pk (kind_of c) && legal_kids p pk r
+
+(* The pairs a graft brings in with it. *)
+let grafts_legal (p:policy) (n:tree) : Tot bool =
+  match p.grammar with
+  | None -> true
+  | Some g -> Preservation.grammatical g n
+
+(* F#: `grammarRefusal`, over the pairs `createdPairs` lists for the step. *)
+let step_legal (p:policy) (o:op) (t:tree) : Tot bool =
+  match o with
+  | InsertChild q n ->
+    (match find_in q t with
+     | Some h -> legal p (kind_of h) (kind_of n) && grafts_legal p n
+     | None -> true)
+  | MoveNode x np ->
+    (match find_in np t, find_in x t with
+     | Some h, Some m -> legal p (kind_of h) (kind_of m)
+     | _, _ -> true)
+  | UpdateNode n ->
+    (match find_in (tid_of n) t with
+     | Some e ->
+       (match parent_of (tid_of n) t with
+        | Some q -> (match find_in q t with
+                     | Some h -> legal p (kind_of h) (kind_of n)
+                     | None -> true)
+        | None -> true)
+       && legal_kids p (kind_of n) (kids_of e)
+     | None -> true)
+  | _ -> true
+
+(* F#: `referenceRefusal` — a declaration the step drops from the whole tree, still referred to. *)
+let step_refs_ok (p:policy) (o:op) (t t':tree) : Tot bool =
+  match o with
+  | RemoveNode _ | UpdateNode _ ->
+    disjoint (diff (lab (decls_of p) t) (lab (decls_of p) t')) (lab (refs_of p) t')
+  | _ -> true
+
+let refused_by_policy : rejection = Rejected "policy" "a check beyond the engine's own"
+
+(* F#: `Ops.applyWithPolicy` — `stepOnce`, and a `Batch` threaded all-or-nothing. *)
+let rec papply (p:policy) (o:op) (t:tree) : Tot (outcome tree rejection) (decreases o) =
+  match o with
+  | Batch os -> papply_all p os t
+  | _ ->
+    (match apply o t with
+     | Error e -> Error e
+     | Ok t' -> if step_legal p o t && step_refs_ok p o t t' then Ok t' else Error refused_by_policy)
+and papply_all (p:policy) (os:list op) (t:tree) : Tot (outcome tree rejection) (decreases os) =
+  match os with
+  | [] -> Ok t
+  | o :: r -> (match papply p o t with
+               | Ok t' -> papply_all p r t'
+               | Error e -> Error e)
+
+(* What a clause adds: reads and content-writes, and no structure. *)
+let touch (r w:list string) : Tot footprint =
+  { reads = r; structure_writes = []; content_writes = w;
+    unknown_parent_writes = []; slot_reads = []; slot_writes = [] }
+
+(* F#: `referenceReads` — the references an op's payload carries in. *)
+let ref_reads (p:policy) (o:op) : Tot (list string) =
+  match o with
+  | InsertChild _ n -> lab (refs_of p) n
+  | UpdateNode n -> refs_of p (tid_of n) (kind_of n)
+  | _ -> []
+
+(* F#: `beyondPlain`, with the reference reads beside it. *)
+let beyond (p:policy) (t:tree) (o:op) : Tot footprint =
+  match o with
+  | UpdateNode n ->
+    let x = tid_of n in
+    (match find_in x t with
+     | None -> touch (ref_reads p o) []
+     | Some e ->
+       touch (app (match p.grammar, parent_of x t with | Some _, Some q -> [q] | _, _ -> [])
+                  (ref_reads p o))
+             (diff (decls_of p x (kind_of e)) (decls_of p x (kind_of n))))
+  | RemoveNode x ->
+    (match find_in x t with
+     | None -> touch [] []
+     | Some sub -> touch [] (lab (decls_of p) sub))
+  | _ -> touch (ref_reads p o) []
+
+(* F#: `Ops.footprint policy ops` is `pfp_all`; `Ops.footprintIn policy scope t ops` is
+   `pfp_in_all`, threaded through the plain engine as the F# threads its state. *)
+let rec pfp (p:policy) (o:op) : Tot footprint (decreases o) =
+  match o with
+  | Batch os -> pfp_all p os
+  | _ -> union_fp (op_fp o) (touch (ref_reads p o) [])
+and pfp_all (p:policy) (os:list op) : Tot footprint (decreases os) =
+  match os with
+  | [] -> empty_fp
+  | o :: r -> union_fp (pfp p o) (pfp_all p r)
+
+let rec pfp_in (p:policy) (t:tree) (o:op) : Tot footprint (decreases o) =
+  match o with
+  | Batch os -> pfp_in_all p t os
+  | _ -> union_fp (op_fp_in t o) (beyond p t o)
+and pfp_in_all (p:policy) (t:tree) (os:list op) : Tot footprint (decreases os) =
+  match os with
+  | [] -> empty_fp
+  | o :: r ->
+    (match apply o t with
+     | Ok t' -> union_fp (pfp_in p t o) (pfp_in_all p t' r)
+     | Error _ -> union_fp (pfp_in p t o) (pfp_all p r))
+
+(* ---- 12.1 with no policy it is the plain engine and the plain footprint ---- *)
+
+let rec lab_nil (f:string -> string -> list string) (t:tree)
+  : Lemma (requires forall i k. f i k == []) (ensures lab f t == []) (decreases t)
+  = match t with TNode _ _ cs -> lab_all_nil f cs
+and lab_all_nil (f:string -> string -> list string) (ts:list tree)
+  : Lemma (requires forall i k. f i k == []) (ensures lab_all f ts == []) (decreases ts)
+  = match ts with
+    | [] -> ()
+    | t :: r -> lab_nil f t; lab_all_nil f r
+
+let rec legal_kids_free (p:policy) (k:string) (cs:list tree)
+  : Lemma (requires None? p.grammar) (ensures legal_kids p k cs) (decreases cs)
+  = match cs with
+    | [] -> ()
+    | _ :: r -> legal_kids_free p k r
+
+let rec papply_none (o:op) (t:tree)
+  : Lemma (ensures papply no_policy o t == apply o t) (decreases o)
+  = match o with
+    | Batch os -> papply_none_all os t
+    | _ ->
+      (match apply o t with
+       | Error _ -> ()
+       | Ok t' ->
+         lab_nil (decls_of no_policy) t;
+         lab_nil (refs_of no_policy) t';
+         (match o with
+          | UpdateNode n -> (match find_in (tid_of n) t with
+                             | Some e -> legal_kids_free no_policy (kind_of n) (kids_of e)
+                             | None -> ())
+          | _ -> ()))
+and papply_none_all (os:list op) (t:tree)
+  : Lemma (ensures papply_all no_policy os t == apply_all os t) (decreases os)
+  = match os with
+    | [] -> ()
+    | o :: r ->
+      papply_none o t;
+      (match apply o t with Ok t' -> papply_none_all r t' | Error _ -> ())
+
+let union_nothing (f:footprint) : Lemma (ensures union_fp f (touch [] []) == f) = ()
+
+let beyond_none (t:tree) (o:op)
+  : Lemma (ensures beyond no_policy t o == touch [] [] /\ touch (ref_reads no_policy o) [] == touch [] [])
+  = (match o with
+     | InsertChild _ n -> lab_nil (refs_of no_policy) n
+     | RemoveNode x -> (match find_in x t with
+                        | Some sub -> lab_nil (decls_of no_policy) sub
+                        | None -> ())
+     | _ -> ())
+
+let rec pfp_none (o:op)
+  : Lemma (ensures pfp no_policy o == op_fp o) (decreases o)
+  = match o with
+    | Batch os -> pfp_none_all os
+    | _ -> beyond_none (TNode "" "" []) o; union_nothing (op_fp o)
+and pfp_none_all (os:list op)
+  : Lemma (ensures pfp_all no_policy os == fp_all os) (decreases os)
+  = match os with
+    | [] -> ()
+    | o :: r -> pfp_none o; pfp_none_all r
+
+let rec pfp_in_none (t:tree) (o:op)
+  : Lemma (ensures pfp_in no_policy t o == op_fp_in t o) (decreases o)
+  = match o with
+    | Batch os -> pfp_in_none_all t os
+    | _ -> beyond_none t o; union_nothing (op_fp_in t o)
+and pfp_in_none_all (t:tree) (os:list op)
+  : Lemma (ensures pfp_in_all no_policy t os == fp_in_all t os) (decreases os)
+  = match os with
+    | [] -> ()
+    | o :: r ->
+      pfp_in_none t o;
+      (match apply o t with
+       | Ok t' -> pfp_in_none_all t' r
+       | Error _ -> pfp_none_all r)
+
+(* ---- 12.2 the policy engine only refuses more ---- *)
+
+let rec papply_refines (p:policy) (o:op) (t:tree)
+  : Lemma (ensures (match papply p o t with Ok t' -> apply o t == Ok t' | Error _ -> True)) (decreases o)
+  = match o with
+    | Batch os -> papply_refines_all p os t
+    | _ -> ()
+and papply_refines_all (p:policy) (os:list op) (t:tree)
+  : Lemma (ensures (match papply_all p os t with Ok t' -> apply_all os t == Ok t' | Error _ -> True))
+          (decreases os)
+  = match os with
+    | [] -> ()
+    | o :: r ->
+      papply_refines p o t;
+      (match papply p o t with Ok t' -> papply_refines_all p r t' | Error _ -> ())
+
+(* ---- 12.3 REFINEMENT, at every policy ---- *)
+
+(* A footprint whose every address the other holds is independent of whatever the other is. *)
+let sub_fp (f g:footprint) : prop =
+  (forall (x:string). mem x f.reads ==> mem x g.reads) /\
+  (forall (x:string). mem x f.structure_writes ==> mem x g.structure_writes) /\
+  (forall (x:string). mem x f.content_writes ==> mem x g.content_writes) /\
+  (forall (x:string). mem x f.unknown_parent_writes ==> mem x g.unknown_parent_writes) /\
+  f.slot_reads == [] /\ f.slot_writes == []
+
+let rec op_fp_slotless (o:op)
+  : Lemma (ensures (op_fp o).slot_reads == [] /\ (op_fp o).slot_writes == []) (decreases o)
+  = match o with
+    | Batch os -> fp_all_slotless os
+    | _ -> ()
+and fp_all_slotless (os:list op)
+  : Lemma (ensures (fp_all os).slot_reads == [] /\ (fp_all os).slot_writes == []) (decreases os)
+  = match os with
+    | [] -> ()
+    | o :: r -> op_fp_slotless o; fp_all_slotless r
+
+(* `independent` over two footprints that name no slot, by membership. *)
+let independent_slotless (f g:footprint)
+  : Lemma (requires f.slot_reads == [] /\ f.slot_writes == [] /\ g.slot_reads == [] /\ g.slot_writes == [])
+          (ensures independent f g ==
+                   (disjoint f.content_writes g.content_writes && disjoint f.content_writes g.reads &&
+                    disjoint g.content_writes f.reads && disjoint f.structure_writes g.structure_writes &&
+                    not (not (is_empty f.unknown_parent_writes) && writes_structure g) &&
+                    not (not (is_empty g.unknown_parent_writes) && writes_structure f)))
+  = inter_nil_iff (child_slots f.structure_writes) (union g.slot_writes g.slot_reads);
+    inter_nil_iff (union f.slot_writes f.slot_reads) (child_slots g.structure_writes)
+
+let rec pfp_pure (p:policy) (o:op)
+  : Lemma (ensures (let f = op_fp o in let g = pfp p o in
+                    sub_fp f g /\ g.slot_reads == [] /\ g.slot_writes == [] /\
+                    g.structure_writes == f.structure_writes /\ g.content_writes == f.content_writes /\
+                    g.unknown_parent_writes == f.unknown_parent_writes)) (decreases o)
+  = match o with
+    | Batch os -> pfp_pure_all p os
+    | _ -> ()
+and pfp_pure_all (p:policy) (os:list op)
+  : Lemma (ensures (let f = fp_all os in let g = pfp_all p os in
+                    sub_fp f g /\ g.slot_reads == [] /\ g.slot_writes == [] /\
+                    g.structure_writes == f.structure_writes /\ g.content_writes == f.content_writes /\
+                    g.unknown_parent_writes == f.unknown_parent_writes)) (decreases os)
+  = match os with
+    | [] -> ()
+    | o :: r -> pfp_pure p o; pfp_pure_all p r
+
+let pure_independent (p:policy) (a b:op)
+  : Lemma (requires independent (pfp p a) (pfp p b)) (ensures independent (op_fp a) (op_fp b))
+  = pfp_pure p a; pfp_pure p b;
+    independent_slotless (pfp p a) (pfp p b);
+    independent_slotless (op_fp a) (op_fp b);
+    inter_nil_iff (op_fp a).content_writes (pfp p b).reads;
+    inter_nil_iff (op_fp a).content_writes (op_fp b).reads;
+    inter_nil_iff (op_fp b).content_writes (pfp p a).reads;
+    inter_nil_iff (op_fp b).content_writes (op_fp a).reads
+
+let rec no_reloc_pfp (p:policy) (t:tree) (o:op)
+  : Lemma (requires no_reloc o) (ensures pfp_in p t o == pfp p o) (decreases o)
+  = match o with
+    | Batch os -> no_reloc_pfp_all p t os
+    | _ -> ()
+and no_reloc_pfp_all (p:policy) (t:tree) (os:list op)
+  : Lemma (requires no_reloc_all os) (ensures pfp_in_all p t os == pfp_all p os) (decreases os)
+  = match os with
+    | [] -> ()
+    | o :: r ->
+      no_reloc_pfp p t o;
+      (match apply o t with Ok t' -> no_reloc_pfp_all p t' r | Error _ -> ())
+
+let rec inert_pfp (p:policy) (t:tree) (o:op)
+  : Lemma (requires inert o) (ensures pfp_in p t o == empty_fp) (decreases o)
+  = match o with
+    | Batch os -> inert_pfp_all p t os
+    | _ -> ()
+and inert_pfp_all (p:policy) (t:tree) (os:list op)
+  : Lemma (requires inert_all os) (ensures pfp_in_all p t os == empty_fp) (decreases os)
+  = match os with
+    | [] -> ()
+    | o :: r -> inert_pfp p t o; inert_is_identity o t; inert_pfp_all p t r
+
+(* Section 2's argument unchanged: the base-aware arms of an insert and a reorder are the pure ones
+   under every policy, and a relocating side is independent only of an inert one. *)
+let footprint_in_policy_refines (p:policy) (t:tree) (a b:op)
+  : Lemma (requires independent (pfp p a) (pfp p b))
+          (ensures independent (pfp_in p t a) (pfp_in p t b))
+  = pure_independent p a b;
+    if relocating a then begin
+      relocating_forces_inert a b;
+      inert_pfp p t b;
+      independent_empty_right (pfp_in p t a)
+    end
+    else if relocating b then begin
+      independent_sym (op_fp a) (op_fp b);
+      relocating_forces_inert b a;
+      inert_pfp p t a;
+      independent_empty_left (pfp_in p t b)
+    end
+    else begin
+      relocating_iff_not_no_reloc a;
+      relocating_iff_not_no_reloc b;
+      no_reloc_pfp p t a;
+      no_reloc_pfp p t b
+    end
+
+(* ---- 12.4 labels, read through the per-node view ---- *)
+
+(* The labels of the node `t` holds under an id, and of a list of them. *)
+let labs_at (f:string -> string -> list string) (t:tree) (i:string) : Tot (list string) =
+  match Preservation.kind_at i t with
+  | Some k -> f i k
+  | None -> []
+
+let rec labs (f:string -> string -> list string) (t:tree) (l:list string) : Tot (list string) =
+  match l with
+  | [] -> []
+  | i :: r -> app (labs_at f t i) (labs f t r)
+
+let rec labs_app (f:string -> string -> list string) (t:tree) (l m:list string)
+  : Lemma (ensures labs f t (app l m) == app (labs f t l) (labs f t m)) (decreases l)
+  = match l with
+    | [] -> ()
+    | _ :: r -> labs_app f t r m
+
+let rec labs_agree (f:string -> string -> list string) (s t:tree) (l:list string)
+  : Lemma (requires forall (i:string). mem i l ==> Preservation.kind_at i s == Preservation.kind_at i t)
+          (ensures labs f s l == labs f t l) (decreases l)
+  = match l with
+    | [] -> ()
+    | _ :: r -> labs_agree f s t r
+
+let rec labs_mem (f:string -> string -> list string) (t:tree) (l:list string) (d:string)
+  : Lemma (ensures mem d (labs f t l) <==> (exists (i:string). mem i l /\ mem d (labs_at f t i)))
+          (decreases l)
+  = match l with
+    | [] -> ()
+    | _ :: r -> labs_mem f t r d
+
+(* A tree all of whose nodes `t` finds as they stand has the labels `t` shows at its ids. *)
+let rec lab_is_labs (f:string -> string -> list string) (t s:tree)
+  : Lemma (requires wf s /\ (forall (i:string). mem i (ids s) ==>
+                              Preservation.kind_at i s == Preservation.kind_at i t))
+          (ensures lab f s == labs f t (ids s)) (decreases s)
+  = match s with
+    | TNode i k cs ->
+      let aux (j:string) : Lemma (requires mem j (ids_all cs))
+                                 (ensures find_in j s == find_all j cs /\ Some? (find_all j cs))
+        = find_all_some_iff j cs in
+      FStar.Classical.forall_intro (FStar.Classical.move_requires aux);
+      assert (Preservation.kind_at i s == Some k);
+      lab_all_is_labs f t cs
+and lab_all_is_labs (f:string -> string -> list string) (t:tree) (ts:list tree)
+  : Lemma (requires wf_all ts /\ (forall (i:string). mem i (ids_all ts) ==>
+                              (match find_all i ts with
+                               | Some n -> Preservation.kind_at i t == Some (kind_of n)
+                               | None -> False)))
+          (ensures lab_all f ts == labs f t (ids_all ts)) (decreases ts)
+  = match ts with
+    | [] -> ()
+    | s :: r ->
+      inter_nil_iff (ids s) (ids_all r);
+      let aux (j:string) : Lemma (requires mem j (ids s))
+                                 (ensures Preservation.kind_at j s == Preservation.kind_at j t)
+        = find_in_some_iff j s in
+      FStar.Classical.forall_intro (FStar.Classical.move_requires aux);
+      let aux2 (j:string) : Lemma (requires mem j (ids_all r)) (ensures find_all j (s :: r) == find_all j r)
+        = find_in_some_iff j s in
+      FStar.Classical.forall_intro (FStar.Classical.move_requires aux2);
+      lab_is_labs f t s;
+      lab_all_is_labs f t r;
+      labs_app f t (ids s) (ids_all r)
+
+(* A node of `t` declares (or refers to) `d`. *)
+let carries (f:string -> string -> list string) (t:tree) (d i:string) : Tot bool =
+  mem i (ids t) && mem d (labs_at f t i)
+
+let lab_mem (f:string -> string -> list string) (t:tree) (d:string)
+  : Lemma (requires wf t) (ensures mem d (lab f t) <==> (exists (i:string). carries f t d i))
+  = lab_is_labs f t t; labs_mem f t (ids t) d
+
+(* ---- 12.5 what one accepted leaf step leaves of the per-node view ---- *)
+
+let dropped_by (o:op) (t:tree) (i:string) : Tot bool =
+  match o with
+  | RemoveNode x -> (match find_in x t with Some sub -> mem i (ids sub) | None -> false)
+  | _ -> false
+
+let kind_after (o:op) (t:tree) (i:string) : Tot (option string) =
+  match o with
+  | UpdateNode n -> if i = tid_of n then Some (kind_of n) else Preservation.kind_at i t
+  | _ -> Preservation.kind_at i t
+
+let leaf_view_prop (o:op) (t t':tree) (i:string) : prop =
+  (mem i (ids t) ==>
+    (if dropped_by o t i then not (mem i (ids t'))
+     else mem i (ids t') /\ Preservation.kind_at i t' == kind_after o t i)) /\
+  (mem i (ids t') ==> not (mem i (ids t)) ==>
+    (match o with
+     | InsertChild _ n -> mem i (ids n) /\ Preservation.kind_at i t' == Preservation.kind_at i n
+     | _ -> False))
+
+(* The view of the tree a leaf step leaves: a node it does not destroy is there with its kind, or
+   the kind a rewrite gave it; a node it brings in is the payload's. *)
+let view_insert (q:string) (n:tree) (t t':tree) (i:string)
+  : Lemma (requires wf t /\ apply (InsertChild q n) t == Ok t')
+          (ensures leaf_view_prop (InsertChild q n) t t' i)
+  = first_dup_none_iff n t;
+    inter_nil_iff (ids n) (ids t);
+    ids_ins_mem i q n t;
+    if mem i (ids t) then Preservation.ins_view q n t i
+    else if mem i (ids n) then Preservation.ins_view_inside q n t i
+    else ()
+
+let view_remove (x:string) (t t':tree) (i:string)
+  : Lemma (requires wf t /\ apply (RemoveNode x) t == Ok t')
+          (ensures leaf_view_prop (RemoveNode x) t t' i)
+  = find_in_some_iff x t;
+    match find_in x t, parent_of x t with
+    | Some sub, Some pid ->
+      Preservation.rem_kills pid x t sub;
+      Preservation.ids_rem_sub i pid x t;
+      if mem i (ids t) && not (mem i (ids sub)) then Preservation.rem_view pid x t sub i else ()
+    | _, _ -> ()
+
+let view_move (x np:string) (t t':tree) (i:string)
+  : Lemma (requires wf t /\ apply (MoveNode x np) t == Ok t')
+          (ensures leaf_view_prop (MoveNode x np) t t' i)
+  = match find_in x t, parent_of x t with
+    | Some sub, Some pid ->
+      Preservation.move_ids x np t pid sub i;
+      if mem i (ids t) then Preservation.move_view x np t pid sub i else ()
+    | _, _ -> ()
+
+let view_reorder (q:string) (ord:list string) (t t':tree) (i:string)
+  : Lemma (requires wf t /\ apply (ReorderChildren q ord) t == Ok t')
+          (ensures leaf_view_prop (ReorderChildren q ord) t t' i)
+  = find_in_some_iff q t;
+    Preservation.reorder_view q ord t i
+
+let view_update (n:tree) (t t':tree) (i:string)
+  : Lemma (requires wf t /\ apply (UpdateNode n) t == Ok t')
+          (ensures leaf_view_prop (UpdateNode n) t t' i)
+  = Preservation.ids_upd (tid_of n) (kind_of n) t;
+    find_in_some_iff i t;
+    Preservation.upd_view (tid_of n) (kind_of n) t i
+
+let leaf_view (o:op) (t t':tree) (i:string)
+  : Lemma (requires wf t /\ is_leaf o /\ apply o t == Ok t') (ensures leaf_view_prop o t t' i)
+  = match o with
+    | InsertChild q n -> view_insert q n t t' i
+    | RemoveNode x -> view_remove x t t' i
+    | MoveNode x np -> view_move x np t t' i
+    | ReorderChildren q ord -> view_reorder q ord t t' i
+    | UpdateNode n -> view_update n t t' i
+
+(* A node the step does not content-write is still there, with its kind. *)
+let unwritten (o:op) (t t':tree) (i:string)
+  : Lemma (requires wf t /\ is_leaf o /\ apply o t == Ok t' /\ mem i (ids t) /\
+                    not (mem i (op_fp_in t o).content_writes))
+          (ensures mem i (ids t') /\ Preservation.kind_at i t' == Preservation.kind_at i t)
+  = leaf_view o t t' i;
+    match o with
+    | RemoveNode x -> find_in_some_iff x t
+    | _ -> ()
+
+let sub_labels (f:string -> string -> list string) (x:string) (t sub:tree)
+  : Lemma (requires wf t /\ find_in x t == Some sub)
+          (ensures lab f sub == labs f t (ids sub) /\ wf sub)
+  = Preservation.find_in_wf x t sub;
+    let aux (i:string) : Lemma (requires mem i (ids sub))
+                               (ensures Preservation.kind_at i sub == Preservation.kind_at i t)
+      = Preservation.find_in_trans x i t sub in
+    FStar.Classical.forall_intro (FStar.Classical.move_requires aux);
+    lab_is_labs f t sub
+
+(* ---- L: a declaration a step drops from the whole tree is one its footprint writes ---- *)
+
+let loss_at (p:policy) (o:op) (s s':tree) (d i:string)
+  : Lemma (requires wf s /\ wf s' /\ is_leaf o /\ apply o s == Ok s' /\
+                    carries (decls_of p) s d i /\ not (mem d (lab (decls_of p) s')))
+          (ensures mem d (beyond p s o).content_writes)
+  = leaf_view o s s' i;
+    lab_mem (decls_of p) s' d;
+    assert (not (carries (decls_of p) s' d i));
+    match o with
+    | RemoveNode x ->
+      (match find_in x s with
+       | Some sub -> sub_labels (decls_of p) x s sub; labs_mem (decls_of p) s (ids sub) d
+       | None -> ())
+    | _ -> ()
+
+let losses (p:policy) (o:op) (s s':tree) (d:string)
+  : Lemma (requires wf s /\ is_leaf o /\ apply o s == Ok s' /\
+                    mem d (lab (decls_of p) s) /\ not (mem d (lab (decls_of p) s')))
+          (ensures mem d (beyond p s o).content_writes)
+  = Preservation.apply_preserves_wf o s;
+    lab_mem (decls_of p) s d;
+    FStar.Classical.forall_intro (FStar.Classical.move_requires (loss_at p o s s' d))
+
+(* What `beyond` writes is declared in the tree it is read at. *)
+let written_was_declared (p:policy) (o:op) (s s':tree) (d:string)
+  : Lemma (requires wf s /\ is_leaf o /\ apply o s == Ok s' /\ mem d (beyond p s o).content_writes)
+          (ensures mem d (lab (decls_of p) s))
+  = lab_mem (decls_of p) s d;
+    match o with
+    | RemoveNode x ->
+      (match find_in x s with
+       | Some sub ->
+         sub_labels (decls_of p) x s sub;
+         labs_mem (decls_of p) s (ids sub) d;
+         let aux (i:string) : Lemma (requires mem i (ids sub)) (ensures mem i (ids s)) = find_in_sub x i s sub in
+         FStar.Classical.forall_intro (FStar.Classical.move_requires aux)
+       | None -> ())
+    | UpdateNode n ->
+      find_in_some_iff (tid_of n) s;
+      assert (carries (decls_of p) s d (tid_of n))
+    | _ -> ()
+
+(* ---- G: a reference a step brings into the tree is one its footprint reads ---- *)
+
+let gain_at (p:policy) (o:op) (s s':tree) (d i:string)
+  : Lemma (requires wf s /\ wf s' /\ is_leaf o /\ apply o s == Ok s' /\
+                    carries (refs_of p) s' d i /\ not (mem d (lab (refs_of p) s)))
+          (ensures mem d (beyond p s o).reads)
+  = leaf_view o s s' i;
+    lab_mem (refs_of p) s d;
+    assert (not (carries (refs_of p) s d i));
+    match o with
+    | InsertChild q n ->
+      first_dup_none_iff n s;
+      wf_iff_no_dups n;
+      lab_mem (refs_of p) n d
+    | UpdateNode n -> find_in_some_iff (tid_of n) s
+    | _ -> ()
+
+let gains (p:policy) (o:op) (s s':tree) (d:string)
+  : Lemma (requires wf s /\ is_leaf o /\ apply o s == Ok s' /\
+                    mem d (lab (refs_of p) s') /\ not (mem d (lab (refs_of p) s)))
+          (ensures mem d (beyond p s o).reads)
+  = Preservation.apply_preserves_wf o s;
+    lab_mem (refs_of p) s' d;
+    FStar.Classical.forall_intro (FStar.Classical.move_requires (gain_at p o s s' d))
+
+(* ---- 12.6 what a rewrite reads of its neighbourhood stays put beside an independent step ---- *)
+
+let root_unparented (t:tree)
+  : Lemma (requires wf t) (ensures parent_of (tid_of t) t == None)
+  = match t with
+    | TNode i _ cs ->
+      (if has_kid i cs then Preservation.has_kid_mem i cs else ());
+      (if mem i (kid_ids cs) then kid_ids_sub i cs else ());
+      Preservation.parent_all_absent i cs
+
+let kids_at_in (q c:string) (t:tree)
+  : Lemma (requires mem c (Preservation.kids_at q t)) (ensures mem c (ids t))
+  = match find_in q t with
+    | Some m -> kid_ids_sub c (kids_of m); find_in_sub q c t m
+    | None -> ()
+
+(* The children of a node `b` neither writes nor structure-writes, listed by id. *)
+let kids_still (x:string) (b:op) (t tb:tree)
+  : Lemma (requires wf t /\ is_leaf b /\ apply b t == Ok tb /\ mem x (ids t) /\
+                    not (mem x (op_fp_in t b).content_writes) /\ not (mem x (op_fp_in t b).reads))
+          (ensures Preservation.kids_at x tb == Preservation.kids_at x t)
+  = match b with
+    | InsertChild q n ->
+      first_dup_none_iff n t;
+      inter_nil_iff (ids n) (ids t);
+      Preservation.ins_view q n t x
+    | RemoveNode z ->
+      find_in_some_iff z t;
+      (match find_in z t, parent_of z t, find_in x t with
+       | Some sub, Some pid, Some m ->
+         Preservation.rem_view pid z t sub x;
+         (if mem z (Preservation.kids_at x t) then Preservation.parent_kids x z t m else ());
+         Preservation.drop_id_absent z (Preservation.kids_at x t)
+       | _, _, _ -> find_in_some_iff x t)
+    | MoveNode z np ->
+      (match find_in z t, parent_of z t, find_in x t with
+       | Some sub, Some pid, Some m ->
+         Preservation.move_view z np t pid sub x;
+         (if mem z (Preservation.kids_at x t) then Preservation.parent_kids x z t m else ());
+         Preservation.drop_id_absent z (Preservation.kids_at x t)
+       | _, _, _ -> find_in_some_iff x t)
+    | ReorderChildren q ord ->
+      find_in_some_iff q t;
+      Preservation.reorder_view q ord t x
+    | UpdateNode n -> Preservation.upd_view (tid_of n) (kind_of n) t x
+
+let parent_still (x:string) (b:op) (t tb:tree)
+  : Lemma (requires wf t /\ is_leaf b /\ apply b t == Ok tb /\ mem x (ids t) /\
+                    not (mem x (op_fp_in t b).content_writes))
+          (ensures parent_of x tb == parent_of x t)
+  = match b with
+    | InsertChild q n ->
+      first_dup_none_iff n t;
+      inter_nil_iff (ids n) (ids t);
+      parent_ins x q n t
+    | RemoveNode z ->
+      find_in_some_iff z t;
+      (match find_in z t, parent_of z t with
+       | Some sub, Some pid -> parent_rem x pid z t sub
+       | _, _ -> ())
+    | MoveNode z np ->
+      (match find_in z t, parent_of z t with
+       | Some sub, Some pid ->
+         move_ok z np t sub pid;
+         move_applies z np t sub pid;
+         if tid_of t = x then begin root_unparented t; root_unparented tb end
+         else move_parent z np t sub pid x
+       | _, _ -> ())
+    | ReorderChildren q ord ->
+      find_in_some_iff q t;
+      wf_reorder_ok q ord t;
+      parent_reorder x q ord t
+    | UpdateNode n -> Preservation.parent_upd x (tid_of n) (kind_of n) t
+
+(* ---- 12.7 a node's children are legal exactly when the per-node view says so ---- *)
+
+let kid_legal (p:policy) (k:string) (t:tree) (c:string) : Tot bool =
+  match Preservation.kind_at c t with
+  | Some kc -> legal p k kc
+  | None -> false
+
+let rec legal_kids_list (p:policy) (k:string) (t:tree) (cs:list tree)
+  : Lemma (requires forall (c:tree). mem c cs ==> find_in (tid_of c) t == Some c)
+          (ensures legal_kids p k cs <==> (forall (c:string). mem c (kid_ids cs) ==> kid_legal p k t c))
+          (decreases cs)
+  = match cs with
+    | [] -> ()
+    | c :: r ->
+      assert (mem c cs);
+      legal_kids_list p k t r
+
+let legal_kids_view (p:policy) (k x:string) (t e:tree)
+  : Lemma (requires wf t /\ find_in x t == Some e)
+          (ensures legal_kids p k (kids_of e) <==>
+                   (forall (c:string). mem c (Preservation.kids_at x t) ==> kid_legal p k t c))
+  = Preservation.find_in_wf x t e;
+    find_in_id x t e;
+    let aux (c:tree) : Lemma (requires mem c (kids_of e)) (ensures find_in (tid_of c) t == Some c)
+      = (match e with
+         | TNode _ _ cs ->
+           Preservation.find_all_kid cs c;
+           kid_ids_of_mem c cs;
+           kid_ids_sub (tid_of c) cs);
+        Preservation.find_in_trans x (tid_of c) t e in
+    FStar.Classical.forall_intro (FStar.Classical.move_requires aux);
+    legal_kids_list p k t (kids_of e)
+
+(* ---- 12.8 the pair, clause by clause ---- *)
+
+let split_fp (p:policy) (a b:op) (t:tree)
+  : Lemma (requires is_leaf a /\ is_leaf b /\ independent (pfp_in p t a) (pfp_in p t b))
+          (ensures independent (op_fp_in t a) (op_fp_in t b) /\ independent (beyond p t a) (op_fp_in t b) /\
+                   independent (op_fp_in t a) (beyond p t b) /\ independent (beyond p t a) (beyond p t b))
+  = independent_union_left (op_fp_in t a) (beyond p t a) (pfp_in p t b);
+    independent_union_right (op_fp_in t a) (op_fp_in t b) (beyond p t b);
+    independent_union_right (beyond p t a) (op_fp_in t b) (beyond p t b)
+
+(* `beyond` is what it was, beside an independent step. *)
+#push-options "--using_facts_from '* -DagFold.independent'"
+let beyond_still (p:policy) (a b:op) (t ta tb:tree)
+  : Lemma (requires wf t /\ is_leaf a /\ is_leaf b /\ apply a t == Ok ta /\ apply b t == Ok tb /\
+                    independent (pfp_in p t a) (pfp_in p t b))
+          (ensures beyond p tb a == beyond p t a)
+  = split_fp p a b t;
+    all_leaf_in a b t;
+    Preservation.apply_preserves_wf b t;
+    FStar.Classical.forall_intro (FStar.Classical.move_requires (clash_content (op_fp_in t a) (op_fp_in t b)));
+    match a with
+    | UpdateNode n ->
+      let x = tid_of n in
+      find_in_some_iff x t;
+      unwritten b t tb x;
+      find_in_some_iff x tb;
+      parent_still x b t tb
+    | RemoveNode x ->
+      find_in_some_iff x t;
+      unwritten b t tb x;
+      find_in_some_iff x tb;
+      (match find_in x t, find_in x tb with
+       | Some sub, Some sub' ->
+         assert (ids sub' == ids sub);
+         sub_labels (decls_of p) x t sub;
+         sub_labels (decls_of p) x tb sub';
+         let aux (i:string) : Lemma (requires mem i (ids sub))
+                                    (ensures Preservation.kind_at i tb == Preservation.kind_at i t)
+           = find_in_sub x i t sub; unwritten b t tb i in
+         FStar.Classical.forall_intro (FStar.Classical.move_requires aux);
+         labs_agree (decls_of p) tb t (ids sub)
+       | _, _ -> ())
+    | _ -> ()
+#pop-options
+
+(* A child of `x` keeps its kind beside a step that neither writes nor reads `x`: under a grammar a
+   rewrite of the child would read `x`, its parent. *)
+let kid_still (p:policy) (x c:string) (b:op) (t tb:tree)
+  : Lemma (requires wf t /\ is_leaf b /\ Some? p.grammar /\ apply b t == Ok tb /\ mem x (ids t) /\
+                    not (mem x (op_fp_in t b).content_writes) /\ not (mem x (op_fp_in t b).reads) /\
+                    not (mem x (beyond p t b).reads) /\ mem c (Preservation.kids_at x t))
+          (ensures mem c (Preservation.kids_at x tb) /\
+                   Preservation.kind_at c tb == Preservation.kind_at c t)
+  = kids_still x b t tb;
+    kids_at_in x c t;
+    kids_at_in x c tb;
+    leaf_view b t tb c;
+    match b with
+    | UpdateNode m ->
+      (match find_in x t with
+       | Some e -> Preservation.parent_kids x c t e
+       | None -> ());
+      find_in_some_iff c t
+    | _ -> ()
+
+(* So the kinds beneath a rewritten node, which the rewrite must hold, are as they were. *)
+let kids_legal_still (p:policy) (k x:string) (b:op) (t tb e e':tree)
+  : Lemma (requires wf t /\ wf tb /\ is_leaf b /\ Some? p.grammar /\ apply b t == Ok tb /\
+                    find_in x t == Some e /\ find_in x tb == Some e' /\ mem x (ids t) /\
+                    not (mem x (op_fp_in t b).content_writes) /\ not (mem x (op_fp_in t b).reads) /\
+                    not (mem x (beyond p t b).reads) /\ legal_kids p k (kids_of e))
+          (ensures legal_kids p k (kids_of e'))
+  = legal_kids_view p k x t e;
+    legal_kids_view p k x tb e';
+    kids_still x b t tb;
+    let aux (c:string) : Lemma (requires mem c (Preservation.kids_at x tb)) (ensures kid_legal p k tb c)
+      = kid_still p x c b t tb in
+    FStar.Classical.forall_intro (FStar.Classical.move_requires aux)
+
+(* The parent's side of a rewrite's check. *)
+let parent_legal (p:policy) (n t:tree) : Tot bool =
+  match parent_of (tid_of n) t with
+  | Some q -> (match find_in q t with
+               | Some h -> legal p (kind_of h) (kind_of n)
+               | None -> true)
+  | None -> true
+
+let parent_legal_still (p:policy) (n:tree) (b:op) (t tb:tree)
+  : Lemma (requires wf t /\ is_leaf b /\ apply b t == Ok tb /\ mem (tid_of n) (ids t) /\
+                    not (mem (tid_of n) (op_fp_in t b).content_writes) /\
+                    (match parent_of (tid_of n) t with
+                     | Some q -> not (mem q (op_fp_in t b).content_writes)
+                     | None -> True) /\ parent_legal p n t)
+          (ensures parent_legal p n tb)
+  = parent_still (tid_of n) b t tb;
+    match parent_of (tid_of n) t with
+    | Some q ->
+      Preservation.parent_of_mem (tid_of n) t q;
+      find_in_some_iff q t;
+      unwritten b t tb q
+    | None -> ()
+
+let update_legal (p:policy) (n t e:tree)
+  : Lemma (requires find_in (tid_of n) t == Some e)
+          (ensures step_legal p (UpdateNode n) t == (parent_legal p n t && legal_kids p (kind_of n) (kids_of e)))
+  = ()
+
+#push-options "--using_facts_from '* -DagFold.independent'"
+let legal_still_update (p:policy) (n:tree) (b:op) (t ta tb:tree)
+  : Lemma (requires wf t /\ wf tb /\ is_leaf b /\ apply (UpdateNode n) t == Ok ta /\ apply b t == Ok tb /\
+                    independent (pfp_in p t (UpdateNode n)) (pfp_in p t b) /\ step_legal p (UpdateNode n) t)
+          (ensures step_legal p (UpdateNode n) tb)
+  = let a = UpdateNode n in
+    let x = tid_of n in
+    split_fp p a b t;
+    FStar.Classical.forall_intro (FStar.Classical.move_requires (clash_content (op_fp_in t a) (op_fp_in t b)));
+    FStar.Classical.forall_intro (FStar.Classical.move_requires (clash_content (beyond p t a) (op_fp_in t b)));
+    FStar.Classical.forall_intro (FStar.Classical.move_requires (clash_content (op_fp_in t a) (beyond p t b)));
+    find_in_some_iff x t;
+    unwritten b t tb x;
+    find_in_some_iff x tb;
+    match find_in x t, find_in x tb with
+    | Some e, Some e' ->
+      update_legal p n t e;
+      update_legal p n tb e';
+      if None? p.grammar then legal_kids_free p (kind_of n) (kids_of e')
+      else begin
+        parent_legal_still p n b t tb;
+        kids_legal_still p (kind_of n) x b t tb e e'
+      end
+    | _, _ -> ()
+#pop-options
+
+let legal_still_insert (p:policy) (q:string) (n:tree) (b:op) (t tb:tree)
+  : Lemma (requires wf t /\ is_leaf b /\ apply b t == Ok tb /\ mem q (ids t) /\
+                    not (mem q (op_fp_in t b).content_writes) /\ step_legal p (InsertChild q n) t)
+          (ensures step_legal p (InsertChild q n) tb)
+  = find_in_some_iff q t; unwritten b t tb q
+
+let legal_still_move (p:policy) (x np:string) (b:op) (t tb:tree)
+  : Lemma (requires wf t /\ is_leaf b /\ apply b t == Ok tb /\ mem x (ids t) /\ mem np (ids t) /\
+                    not (mem x (op_fp_in t b).content_writes) /\ not (mem np (op_fp_in t b).content_writes) /\
+                    step_legal p (MoveNode x np) t)
+          (ensures step_legal p (MoveNode x np) tb)
+  = find_in_some_iff x t; find_in_some_iff np t;
+    unwritten b t tb x; unwritten b t tb np
+
+(* A step the policy finds legal at `t` is legal after an independent one. *)
+#push-options "--using_facts_from '* -DagFold.independent'"
+let legal_still (p:policy) (a b:op) (t ta tb:tree)
+  : Lemma (requires wf t /\ is_leaf a /\ is_leaf b /\ apply a t == Ok ta /\ apply b t == Ok tb /\
+                    independent (pfp_in p t a) (pfp_in p t b) /\ step_legal p a t)
+          (ensures step_legal p a tb)
+  = Preservation.apply_preserves_wf b t;
+    split_fp p a b t;
+    FStar.Classical.forall_intro (FStar.Classical.move_requires (clash_content (op_fp_in t a) (op_fp_in t b)));
+    match a with
+    | InsertChild q n -> legal_still_insert p q n b t tb
+    | MoveNode x np -> move_fp_in t x np; legal_still_move p x np b t tb
+    | UpdateNode n -> legal_still_update p n b t ta tb
+    | _ -> ()
+#pop-options
+
+(* And a step that leaves no reference hanging at `t` leaves none after an independent one: a
+   declaration it drops there is one its footprint writes, so the other neither drops it too nor
+   brings in a reference to it. *)
+let refs_still (p:policy) (a b:op) (t ta tb tab:tree)
+  : Lemma (requires wf t /\ is_leaf a /\ is_leaf b /\ apply a t == Ok ta /\ apply b t == Ok tb /\
+                    apply a tb == Ok tab /\ apply b ta == Ok tab /\
+                    independent (pfp_in p t a) (pfp_in p t b) /\ step_refs_ok p a t ta)
+          (ensures step_refs_ok p a tb tab)
+  = let df = decls_of p in
+    let rf = refs_of p in
+    split_fp p a b t;
+    independent_sym (pfp_in p t a) (pfp_in p t b);
+    beyond_still p a b t ta tb;
+    beyond_still p b a t tb ta;
+    Preservation.apply_preserves_wf a t;
+    Preservation.apply_preserves_wf b t;
+    inter_nil_iff (beyond p t a).content_writes (beyond p t b).content_writes;
+    inter_nil_iff (beyond p t a).content_writes (beyond p t b).reads;
+    inter_nil_iff (diff (lab df t) (lab df ta)) (lab rf ta);
+    inter_nil_iff (diff (lab df tb) (lab df tab)) (lab rf tab);
+    match a with
+    | RemoveNode _ | UpdateNode _ ->
+      let aux (d:string) : Lemma (requires mem d (lab df tb) /\ not (mem d (lab df tab)) /\ mem d (lab rf tab))
+                                 (ensures False)
+        = losses p a tb tab d;
+          (if mem d (lab df ta) then losses p b ta tab d else ());
+          (if mem d (lab rf ta) then () else gains p b ta tab d);
+          written_was_declared p a t ta d in
+      FStar.Classical.forall_intro (FStar.Classical.move_requires aux)
+    | _ -> ()
+
+(* ---- 12.9 the leaf pair, and section 11's lift over the policy engine ---- *)
+
+let pstep_in (p:policy) (a b:op) (t:tree) : prop =
+  match papply p a t, papply p b t with
+  | Ok ta, Ok tb ->
+    Ok? (papply p b ta) /\ papply p b ta == papply p a tb /\
+    pfp_in p ta b == pfp_in p t b /\ pfp_in p tb a == pfp_in p t a
+  | _, _ -> True
+
+let leaf_pair (p:policy) (a b:op) (t:tree)
+  : Lemma (requires wf t /\ is_leaf a /\ is_leaf b /\ independent (pfp_in p t a) (pfp_in p t b))
+          (ensures pstep_in p a b t)
+  = match papply p a t, papply p b t with
+    | Ok ta, Ok tb ->
+      split_fp p a b t;
+      all_leaf_in a b t;
+      independent_sym (pfp_in p t a) (pfp_in p t b);
+      beyond_still p a b t ta tb;
+      beyond_still p b a t tb ta;
+      legal_still p a b t ta tb;
+      legal_still p b a t tb ta;
+      (match apply a tb with
+       | Ok tab ->
+         refs_still p a b t ta tb tab;
+         refs_still p b a t tb ta tab
+       | Error _ -> ())
+    | _, _ -> ()
+
+let pfp_cons (p:policy) (t:tree) (o:op) (r:list op) (t1:tree)
+  : Lemma (requires papply p o t == Ok t1)
+          (ensures pfp_in p t (Batch (o :: r)) == union_fp (pfp_in p t o) (pfp_in p t1 (Batch r)))
+  = papply_refines p o t
+
+let papply_wf (p:policy) (o:op) (t:tree)
+  : Lemma (requires wf t) (ensures (match papply p o t with Ok t' -> wf t' | Error _ -> True))
+  = papply_refines p o t; Preservation.apply_preserves_wf o t
+
+let rec leaf_vs_any_pol (p:policy) (a b:op) (t:tree)
+  : Lemma (requires wf t /\ is_leaf a /\ independent (pfp_in p t a) (pfp_in p t b))
+          (ensures pstep_in p a b t) (decreases b)
+  = match b with
+    | Batch os -> leaf_vs_script_pol p a os t
+    | _ -> leaf_pair p a b t
+and leaf_vs_script_pol (p:policy) (a:op) (os:list op) (t:tree)
+  : Lemma (requires wf t /\ is_leaf a /\ independent (pfp_in p t a) (pfp_in p t (Batch os)))
+          (ensures pstep_in p a (Batch os) t) (decreases os)
+  = match os with
+    | [] -> ()
+    | b1 :: bs ->
+      (match papply p b1 t with
+       | Error _ -> ()
+       | Ok t1 ->
+         pfp_cons p t b1 bs t1;
+         independent_union_right (pfp_in p t a) (pfp_in p t b1) (pfp_in p t1 (Batch bs));
+         leaf_vs_any_pol p a b1 t;
+         papply_wf p b1 t;
+         (match papply p a t with
+          | Error _ -> ()
+          | Ok ta ->
+            leaf_vs_script_pol p a bs t1;
+            (match papply p (Batch bs) t1 with
+             | Error _ -> ()
+             | Ok tb ->
+               (match papply p b1 ta with
+                | Ok ta1 -> pfp_cons p ta b1 bs ta1
+                | Error _ -> ()))))
+
+let pbatch_step (p:policy) (o:op) (r:list op) (b:op) (t to tb ta tb1:tree)
+  : Lemma (requires papply p o t == Ok to /\ papply p b t == Ok tb
+                    /\ papply p (Batch r) to == Ok ta /\ papply p o tb == Ok tb1
+                    /\ pstep_in p o b t /\ pstep_in p (Batch r) b to)
+          (ensures pstep_in p (Batch (o :: r)) b t)
+  = pfp_cons p t o r to;
+    pfp_cons p tb o r tb1
+
+let pbatch_refused (p:policy) (o:op) (r:list op) (b:op) (t to:tree)
+  : Lemma (requires papply p o t == Ok to /\ Error? (papply p (Batch r) to))
+          (ensures pstep_in p (Batch (o :: r)) b t)
+  = ()
+
+#push-options "--z3rlimit 100"
+let rec any_vs_any_pol (p:policy) (a b:op) (t:tree)
+  : Lemma (requires wf t /\ independent (pfp_in p t a) (pfp_in p t b))
+          (ensures pstep_in p a b t) (decreases a)
+  = match a with
+    | Batch os -> script_vs_any_pol p os b t
+    | _ -> leaf_vs_any_pol p a b t
+and script_vs_any_pol (p:policy) (os:list op) (b:op) (t:tree)
+  : Lemma (requires wf t /\ independent (pfp_in p t (Batch os)) (pfp_in p t b))
+          (ensures pstep_in p (Batch os) b t) (decreases os)
+  = match os with
+    | [] -> ()
+    | o :: r ->
+      (match papply p o t with
+       | Error _ -> ()
+       | Ok to ->
+         pfp_cons p t o r to;
+         independent_union_left (pfp_in p t o) (pfp_in p to (Batch r)) (pfp_in p t b);
+         any_vs_any_pol p o b t;
+         papply_wf p o t;
+         (match papply p b t with
+          | Error _ -> ()
+          | Ok tb ->
+            script_vs_any_pol p r b to;
+            (match papply p (Batch r) to with
+             | Error _ -> pbatch_refused p o r b t to
+             | Ok ta ->
+               (match papply p o tb with
+                | Ok tb1 -> pbatch_step p o r b t to tb ta tb1
+                | Error _ -> ()))))
+#pop-options
+
+(* THE THEOREM. Two operations each accepted from `t` under `p`, and independent there, are both
+   accepted in either order and reach the same tree. It says nothing of an operation refused alone. *)
+let pstep (p:policy) (a b:op) (t:tree) : prop =
+  Ok? (papply p a t) ==> Ok? (papply p b t) ==>
+  (Ok? (bind (papply p a t) (papply p b)) /\
+   bind (papply p a t) (papply p b) == bind (papply p b t) (papply p a))
+
+let footprint_in_policy_sound (p:policy) (a b:op) (t:tree)
+  : Lemma (requires wf t /\ independent (pfp_in p t a) (pfp_in p t b)) (ensures pstep p a b t)
+  = any_vs_any_pol p a b t
+
+let footprint_in_policy_sound_scripts (p:policy) (a b:list op) (t:tree)
+  : Lemma (requires wf t /\ independent (pfp_in_all p t a) (pfp_in_all p t b))
+          (ensures pstep p (Batch a) (Batch b) t)
+  = footprint_in_policy_sound p (Batch a) (Batch b) t
+
+let footprint_in_policy_stable (p:policy) (a b:op) (t ta:tree)
+  : Lemma (requires wf t /\ independent (pfp_in p t a) (pfp_in p t b)
+                    /\ papply p a t == Ok ta /\ Ok? (papply p b t))
+          (ensures pfp_in p ta b == pfp_in p t b)
+  = any_vs_any_pol p a b t
+
+(* ---- 12.10 the pairs the plain arms freed ---- *)
+
+(* D262.3's first pair: under a grammar, a rewrite of a node and one of its parent. *)
+let grammar_parent_child_dependent (p:policy) (n m:tree) (t:tree)
+  : Lemma (requires Some? p.grammar /\ has_id (tid_of m) t /\ has_id (tid_of n) t /\
+                    parent_of (tid_of n) t == Some (tid_of m))
+          (ensures not (independent (pfp_in p t (UpdateNode n)) (pfp_in p t (UpdateNode m))))
+  = find_in_some_iff (tid_of n) t; find_in_some_iff (tid_of m) t;
+    inter_nil_iff (pfp_in p t (UpdateNode m)).content_writes (pfp_in p t (UpdateNode n)).reads
+
+(* The other two it names, and the one it does not: an operation that drops a declaration beside
+   one that refers to it, and beside one that drops the same name. *)
+let dropper_dependent (p:policy) (a b:op) (t:tree) (d:string)
+  : Lemma (requires is_leaf a /\ is_leaf b /\ mem d (beyond p t a).content_writes /\
+                    (mem d (beyond p t b).reads \/ mem d (beyond p t b).content_writes))
+          (ensures not (independent (pfp_in p t a) (pfp_in p t b)))
+  = inter_nil_iff (pfp_in p t a).content_writes (pfp_in p t b).reads;
+    inter_nil_iff (pfp_in p t a).content_writes (pfp_in p t b).content_writes

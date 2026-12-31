@@ -14,7 +14,7 @@ For every row of the claims ladder ([`proofs.json`](../proofs.json)), the eviden
 
 ## Summary
 
-455 rows: 265 offered, 1 a host's own proof, 189 uncovered (proved 117, tested 31, assumed 39, policy 2).
+458 rows: 265 offered, 1 a host's own proof, 192 uncovered (proved 119, tested 32, assumed 39, policy 2).
 
 ## Offers, by model
 
@@ -79,7 +79,7 @@ Grouped by model. Each group is a candidate vector family or oracle function.
 
 - `DocVocabularyProofs` (1): `doc-vocabulary-round-trip`
 
-- `FootprintIn` (2): `footprint-in-refines`, `footprint-in-sound`
+- `FootprintIn` (4): `footprint-in-refines`, `footprint-in-sound`, `footprint-in-policy-refines`, `footprint-in-policy-sound`
 
 - `JsonDocument` (3): `lossless-reader-rebuilds-the-parse`, `document-decodes-soundly-through-the-layer`, `document-decoder-refusals-resolve`
 
@@ -141,7 +141,7 @@ A row naming no model (an `assumed` or `policy` row, or a law row) is answered b
 
 ### tested
 
-- no model (8): `footprint-in-laws`, `container-laws`, `dag-checkpoint-replay-sampled`, `dag-checkpoint-truncation-sampled`, `lane-store-laws`, `declared-record-identity`, `column-temporal-dotnet-edge`, `column-field-metadata`
+- no model (9): `footprint-in-laws`, `footprint-in-configurations`, `container-laws`, `dag-checkpoint-replay-sampled`, `dag-checkpoint-truncation-sampled`, `lane-store-laws`, `declared-record-identity`, `column-temporal-dotnet-edge`, `column-field-metadata`
 
 - `Arbitrate` (1): `arbitration-differential`
 

@@ -9,7 +9,7 @@ written by `render proofs-readme` and held by the `Proofs.Ladder` family (Phase 
 by hand either: the line below is generated from the ladder.
 
 <!-- ladder-summary:begin — rendered from ../proofs.json by `render proofs-readme`; held by the Proofs.Ladder family -->
-**The ladder, counted:** 455 claims — 340 proved (339 across 52 models, 1 a host's own proof), 69 tested, 44 assumed (8 `domain-obligation`, 25 `model-bridge`, 6 `premise`, 5 `host-premise`, 0 `witness-obligation`), 2 policy.
+**The ladder, counted:** 458 claims — 342 proved (341 across 52 models, 1 a host's own proof), 70 tested, 44 assumed (8 `domain-obligation`, 25 `model-bridge`, 6 `premise`, 5 `host-premise`, 0 `witness-obligation`), 2 policy.
 <!-- ladder-summary:end -->
 
 **No schedule is kept for the `model-bridge` rows (Phase 400; Phase 537).** A bridge is `permanent` or
@@ -400,7 +400,7 @@ families credit are credited over nested batches as well as flat ones.
 | `Fuaran.Core.AiSurface` | 33 | 0 | 19 | 1 | 0 | 0 | 0 | 13 |
 | `Fuaran.Core.Column` | 133 | 50 | 53 | 3 | 0 | 0 | 0 | 27 |
 | `Fuaran.Core.Column.Arrow` | 13 | 0 | 0 | 0 | 0 | 0 | 0 | 13 |
-| `Fuaran.Core.Conformance` | 166 | 2 | 108 | 2 | 6 | 0 | 0 | 48 |
+| `Fuaran.Core.Conformance` | 166 | 3 | 107 | 2 | 6 | 0 | 0 | 48 |
 | `Fuaran.Core.ContentAddress` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `Fuaran.Core.Function` | 209 | 54 | 92 | 5 | 0 | 0 | 0 | 58 |
 | `Fuaran.Core.Idl` | 92 | 0 | 6 | 1 | 1 | 0 | 0 | 84 |
@@ -419,7 +419,7 @@ families credit are credited over nested batches as well as flat ones.
 | `Fuaran.Core.Unit` | 9 | 8 | 0 | 1 | 0 | 0 | 0 | 0 |
 | `Fuaran.Core.Validator` | 65 | 0 | 25 | 3 | 0 | 0 | 0 | 37 |
 | `Fuaran.Core.Wire` | 193 | 116 | 11 | 3 | 4 | 0 | 0 | 59 |
-| **Total** | 1472 | 407 | 436 | 38 | 15 | 0 | 3 | 573 |
+| **Total** | 1472 | 408 | 435 | 38 | 15 | 0 | 3 | 573 |
 <!-- operation-coverage:end -->
 
 ## Exit criteria, with evidence
@@ -1607,7 +1607,7 @@ kept, which is everything the shipped op can do that the algebra can see.
 
   The extracted base-aware footprint (`TreeOps.fp_in_all`, section 24) is production's `Ops.footprintIn` over the generated pool, script by script and at every state a prefix of the pool reaches: the same six address sets, with scripts the base resolved (no unknown-parent write left) and scripts that fell back to the pure arm both reached. The measurement can fail: the same comparison against the model's PURE footprint disagrees on a removal whose subtree the base resolved, so the differential compares production with the model and never with itself. The extracted model also keeps the in-place diamond its theorem proves and the refinement, sampled over the pool.
 
-  _Boundary:_ Sampled over the generated pool only, never over all scripts; `Ops.footprintIn` under a keyed `OpScope` is held to the unkeyed scope on a domain with no keyed position by the suite and is not modelled.
+  _Boundary:_ Sampled over the generated pool only, never over all scripts, and under `Policy.none`: the policy arms have no extracted model and are held by `footprint-in-configurations`; `Ops.footprintIn` under a keyed `OpScope` is held to the unkeyed scope on a domain with no keyed position by the suite and is not modelled.
 
 - <a id="row-tree-differential"></a>**`tree-differential`** — `Proofs.Oracle`, 4 cases · fuaran-core#133
 
@@ -2244,9 +2244,10 @@ Phase 137 shipped) is imported rather than remodelled, and this module adds `Ops
 
 > FootprintIn — the two theorems about Fuaran.Core's base-aware footprint (fuaran-core Phase
 > 500): `footprint_in_sound` and `footprint_in_refines`, over the model `TreeOps.fst` section 24
-> gives of `Ops.footprintIn`.
+> gives of `Ops.footprintIn` — and, in section 12 (Phase 676), the same two at every policy, a
+> grammar and references, over the policy engine modelled there.
 
-**Proved** (2)
+**Proved** (4)
 
 - <a id="row-footprint-in-refines"></a>**`footprint-in-refines`** — `footprint_in_refines` · fuaran-core#500
 
@@ -2254,7 +2255,7 @@ Phase 137 shipped) is imported rather than remodelled, and this module adds `Ops
 
   _With:_ `footprint_in_refines_scripts`, `inert_fp_in`, `no_reloc_fp_in`.
 
-  _Boundary:_ Refinement of the VERDICT only: the base-aware footprint is not a subset of the pure one address for address (it names a source parent and a destroyed subtree the pure one cannot), and no claim is made about `Ops.interference`'s clause list beyond its emptiness. Within the model; the correspondence to production is the differential's and the extractor's (premise `extractor-and-compiler-trusted`).
+  _Boundary:_ The plain engine's; `footprint-in-policy-refines` is the same under a grammar and references. Refinement of the VERDICT only: the base-aware footprint is not a subset of the pure one address for address (it names a source parent and a destroyed subtree the pure one cannot), and no claim is made about `Ops.interference`'s clause list beyond its emptiness. Within the model; the correspondence to production is the differential's and the extractor's (premise `extractor-and-compiler-trusted`).
 
 - <a id="row-footprint-in-sound"></a>**`footprint-in-sound`** — `footprint_in_sound` · fuaran-core#500
 
@@ -2262,7 +2263,23 @@ Phase 137 shipped) is imported rather than remodelled, and this module adds `Ops
 
   _With:_ `footprint_in_sound_scripts`, `footprint_in_stable`, `footprint_in_sound_no_move`, `footprint_in_sound_in_place`, `two_updates_independent`, `update_under_removal_refused`, `all_leaf_in`, `move_move_in`, `move_insert_in`, `move_reorder_in`, `move_update_in`, `move_remove_in`, `move_find`, `move_parent`, `move_path`, `anc_of_through`, `no_move`, `in_place`, `wstep_in`.
 
-  _Boundary:_ Holds only for footprints declared disjoint, both operations applicable, and an id-unique tree (`tree-algebra-well-formed-states`). Within the model; the correspondence to production is the differential's and the extractor's (premise `extractor-and-compiler-trusted`).
+  _Boundary:_ The plain engine's; `footprint-in-policy-sound` is the same under a grammar and references. Holds only for footprints declared disjoint, both operations applicable, and an id-unique tree (`tree-algebra-well-formed-states`). Within the model; the correspondence to production is the differential's and the extractor's (premise `extractor-and-compiler-trusted`).
+
+- <a id="row-footprint-in-policy-refines"></a>**`footprint-in-policy-refines`** — `footprint_in_policy_refines` · fuaran-core#676
+
+  Under every policy, every pair of operations the pure footprint (`Ops.footprint`, reference reads included) calls independent, the base-aware footprint (`Ops.footprintIn`) calls independent, at every tree. The argument is the plain one: the base-aware arms of an insert and a reorder are the pure ones under any policy, and an operation that removes, moves or rewrites is purely independent only of one that does nothing. With no policy the footprint and the engine are the plain ones (`pfp_in_none`, `papply_none`), so no pair the plain engine frees is lost there.
+
+  _With:_ `pfp_in_none`, `papply_none`, `pure_independent`, `no_reloc_pfp`, `inert_pfp`.
+
+  _Boundary:_ The policy is a grammar over kinds and a reference reading of a node's id and kind; a keyed scope is not modelled (`footprint-in-configurations` samples it). Refinement of the VERDICT only. The policy arms are proof-only: no extraction is run beside production.
+
+- <a id="row-footprint-in-policy-sound"></a>**`footprint-in-policy-sound`** — `footprint_in_policy_sound` · fuaran-core#676
+
+  Under every policy, a grammar, references, both or neither, two operations built from every skeleton op and `Batch` that are each accepted at an id-unique tree, and whose base-aware footprints there are declared disjoint, are both accepted in either order and reach the same tree; and each one's footprint at the tree the other leaves is its footprint at the base (`footprint_in_policy_stable`). Three facts carry it beyond the plain theorem: the kinds a step's legality reads, its parent's and its kept children's, are what they were after an independent step (`legal_still`); a declaration a step takes out of the whole tree is one its footprint writes (`losses`); and a reference a step brings into the tree is one its footprint reads (`gains`), so neither of two independent steps leaves the other a hanging reference (`refs_still`). The pairs the plain arms freed are stated outright as dependent: a rewrite beside a rewrite of its parent under a grammar (`grammar_parent_child_dependent`), and an operation that drops a declaration beside one that refers to it or drops the same name (`dropper_dependent`).
+
+  _With:_ `footprint_in_policy_sound_scripts`, `footprint_in_policy_stable`, `legal_still`, `beyond_still`, `losses`, `gains`, `refs_still`, `leaf_pair`, `grammar_parent_child_dependent`, `dropper_dependent`.
+
+  _Boundary:_ Both operations accepted on their own from the base, and an id-unique tree (`tree-algebra-well-formed-states`): it says nothing of which refusal an operation refused alone meets after another. The policy is a parameter and nothing is assumed of it but its shape: a node's references and declarations are functions of its id and kind, never of its children. A keyed scope is NOT modelled, nor is the container capability. The policy arms are proof-only: production is held to them by the sweeps and laws of `footprint-in-configurations`, not by an extracted differential.
 
 **Rests on, or is bounded by:** [`extractor-and-compiler-trusted`](#row-extractor-and-compiler-trusted) (assumed).
 
@@ -5309,13 +5326,19 @@ The rows no model section carries. An `assumed` row is classed in the contract t
 
   _Boundary:_ A posture, not a theorem: argued for nowhere in this directory, no theorem addresses it, no ranking or quality judgement is modelled, and `arbitration-maximal-is-not-maximum` is the measured cost of it.
 
-**Tested beyond a model** (8)
+**Tested beyond a model** (9)
 
 - <a id="row-footprint-in-laws"></a>**`footprint-in-laws`** — `Conformance.footprintInLawsAt`, 3 cases · fuaran-core#500
 
   `Conformance.footprintInLawsAt` certifies the base-aware footprint at a domain's own ops, state and generator: soundness (a pair `Dag.conflictsIn` reports clean from a state commutes under the domain's `Apply` from it), refinement (a pair the pure projection calls independent, the base-aware one calls independent) and determinism, guarded on a pair only the base-aware footprint frees — without which the sample has not exercised the precision the projection exists for. The reference tree domain certifies green; a footprint that forgets the removed subtree is red on soundness, and one coarser than the pure footprint is red on refinement.
 
   _Boundary:_ Sampled over the domain's generator only, never over all scripts; what `footprint_in_sound` proves of the model, this certifies of the domain's own engine and ops.
+
+- <a id="row-footprint-in-configurations"></a>**`footprint-in-configurations`** — `Conformance.footprintLaws`, 1 case · fuaran-core#676
+
+  `Ops.footprintIn` keeps its promise in every configuration of the engine: under no policy, a grammar, references and both, each over a plain and a keyed scope, two generated scripts that each apply from the base and that it calls independent both apply in either order and reach one tree, and a pair the pure footprint calls independent it calls independent. `Conformance.footprintLaws` certifies the first half at a domain's own tree, over a grammar, references and a keyed scope it builds from the drawn tree, and demands an independent pair of each.
+
+  _Boundary:_ Sampled over generated script pairs, never over all scripts. The rewrites `footprintLaws` draws keep a node's own content, so a domain whose rewrites change a kind or a declaration certifies those through `Conformance.footprintInLawsAt` over its own ops and policy. This is the only evidence for the keyed scope, which no model states.
 
 - <a id="row-container-laws"></a>**`container-laws`** — `Conformance.containerLaws`, 5 cases · fuaran-core#161
 
