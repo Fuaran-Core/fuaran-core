@@ -667,7 +667,7 @@ module Families =
           Unconditional
               "a fixed vector corpus: every run evaluates every value, actor and capture vector under both profiles and the rendered table, so there is no sample that could miss one",
           none "every vector is an accepted rendering; no refused outcome is read",
-          "Json.renderWith Json.escapeWith EncodingProfile.name EncodingProfile.tryParse StreamConfig.spellActor Dag.nodeId EncodingProfileVectors.lines Canonical.write Canonical.tryWrite Canonical.isCanonical"
+          "Json.renderWith Json.escapeWith EncodingProfile.name EncodingProfile.tryParse Rendering.name Rendering.tryParse StreamConfig.ofProfile StreamConfig.spellActor Dag.nodeId EncodingProfileVectors.lines Canonical.write Canonical.tryWrite Canonical.isCanonical"
           ("EncodingProfileVectors.storedCodecLawsAt", [ Takes.Codec ], capability, []),
           Unconditional
               "the consumer's own stored texts, walked whole: every text is read, re-rendered under the declared profile and under every other, so there is no sample that could miss one",
