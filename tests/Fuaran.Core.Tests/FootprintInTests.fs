@@ -485,6 +485,11 @@ let lawTests =
 // and refuses each pair only because an update carries the unknown-parent write. A pure footprint
 // that named the rewritten node alone (fuaran-core#669's proposal) would free all three; these
 // cases go red if it does. The plain-engine control shows the pair is not refused by the engine.
+//
+// Phase 676 / D327 — the BASE-AWARE footprint names each of those addresses, because the base holds
+// them, so it refuses each pair too (it freed all of them until then), with the fourth pair D262.3
+// recorded (a removal of the declaring node) and the two the repair turned up beside it: two ops
+// that each drop one of two declarations of a name, and a reference carried in by a keyed payload.
 
 /// Both orders, as the refusal or the tree each reaches.
 let private bothOrders (policy: Policy<RNode, string>) (scope: OpScope<RNode, string>) (t: RNode) (a: Op) (b: Op) =
@@ -495,6 +500,53 @@ let private bothOrders (policy: Policy<RNode, string>) (scope: OpScope<RNode, st
 
     run [ a ], run [ b ], run [ a; b ], run [ b; a ]
 
+/// Both footprints refuse the pair, the pure one and the one read at the base.
+let private bothRefuse (policy: Policy<RNode, string>) (scope: OpScope<RNode, string>) (t: RNode) (a: Op) (b: Op) =
+    Expect.isFalse
+        (Ops.independent (Ops.footprint policy scope [ a ]) (Ops.footprint policy scope [ b ]))
+        "the pure footprint refuses the pair"
+
+    Expect.isFalse
+        (Ops.independent (Ops.footprintIn policy scope t [ a ]) (Ops.footprintIn policy scope t [ b ]))
+        "the base-aware footprint refuses the pair"
+
+/// A containment grammar that lets a section hold what a list may not.
+let private sections (kind: string) =
+    match kind with
+    | "doc" -> Some [ "section"; "list" ]
+    | "section" -> Some [ "para"; "note" ]
+    | "list" -> Some [ "para" ]
+    | _ -> None
+
+/// References by NAME: a `ref` refers to its value, a `def` declares its value.
+let private names: RefWitness<RNode, string> =
+    { RefsOf = fun n -> if n.Kind = "ref" then [ n.Value ] else []
+      DeclsOf = fun n -> if n.Kind = "def" then [ n.Value ] else [] }
+
+/// A keyed scope over the reference tree: the children whose id starts with `k` are keyed.
+let private keyedByK: OpScope<RNode, string> =
+    let isKeyed (n: RNode) = n.Id.StartsWith "k"
+
+    let w: NodeWitness<RNode, string> =
+        { nodew with
+            Children = fun n -> n.Children |> List.filter (isKeyed >> not)
+            ReplaceChildren =
+                fun n cs ->
+                    { n with
+                        Children = (n.Children |> List.filter isKeyed) @ cs } }
+
+    let keyw: KeyedWitness<RNode, string> =
+        { Surface = "the children whose id starts with k"
+          KeyedChildren = fun n -> n.Children |> List.filter isKeyed
+          ReplaceKeyedChildren =
+            fun n ks ->
+                { n with
+                    Children = ks @ (n.Children |> List.filter (isKeyed >> not)) }
+          PlaceKeyedChild = fun _ _ -> None
+          IdsUnique = fun _ -> true }
+
+    OpScope.keyed keyw (fun _ -> true) w idw
+
 let private updateLoadBearing =
     let plain = OpScope.plain nodew idw
 
@@ -502,14 +554,7 @@ let private updateLoadBearing =
         "D262 - the pure UpdateNode unknown-parent write is load-bearing beyond the plain engine"
         [ testCase "under a grammar: a rewrite of a parent and of its child each apply and do not commute"
           <| fun _ ->
-              let allowed k =
-                  match k with
-                  | "doc" -> Some [ "section"; "list" ]
-                  | "section" -> Some [ "para"; "note" ]
-                  | "list" -> Some [ "para" ]
-                  | _ -> None
-
-              let policy = Policy.grammar allowed
+              let policy = Policy.grammar sections
 
               let t =
                   RNode.node "r" "doc" [ RNode.node "s" "section" [ RNode.leaf "a" "para" "1" ] ]
@@ -522,20 +567,14 @@ let private updateLoadBearing =
               Expect.isError ab "the child's rewrite is refused after the parent's"
               Expect.isError ba "the parent's rewrite is refused after the child's"
 
-              Expect.isFalse
-                  (Ops.independent (Ops.footprint policy plain [ toList ]) (Ops.footprint policy plain [ toNote ]))
-                  "the pure footprint refuses the pair"
+              bothRefuse policy plain t toList toNote
 
               let _, _, ab0, ba0 = bothOrders Policy.none plain t toList toNote
               Expect.isTrue (Result.isOk ab0 && ab0 = ba0) "control: without the grammar the pair commutes"
 
           testCase "under references: a rewrite that drops a declaration and one that refers to it do not commute"
           <| fun _ ->
-              let refw: RefWitness<RNode, string> =
-                  { RefsOf = fun n -> if n.Kind = "ref" then [ n.Value ] else []
-                    DeclsOf = fun n -> if n.Kind = "def" then [ n.Value ] else [] }
-
-              let policy = Policy.referenced refw
+              let policy = Policy.referenced names
 
               let t =
                   RNode.node "r" "doc" [ RNode.leaf "d" "def" "name"; RNode.leaf "z" "para" "" ]
@@ -548,47 +587,279 @@ let private updateLoadBearing =
               Expect.isOk ab "the reference lands after the rename (it dangled before its own step)"
               Expect.isError ba "the rename is refused after the reference (StillReferenced)"
 
-              Expect.isFalse
-                  (Ops.independent (Ops.footprint policy plain [ rename ]) (Ops.footprint policy plain [ refer ]))
-                  "the pure footprint refuses the pair"
+              bothRefuse policy plain t rename refer
+
+          testCase "under references: the removal of a declaring node and a rewrite that refers to it do not commute"
+          <| fun _ ->
+              let policy = Policy.referenced names
+
+              let t =
+                  RNode.node
+                      "r"
+                      "doc"
+                      [ RNode.node "s" "section" [ RNode.leaf "d" "def" "name" ]
+                        RNode.leaf "z" "para" "" ]
+
+              let refer: Op = UpdateNode(RNode.leaf "z" "ref" "name")
+
+              // the declaring node itself, and a subtree that carries it
+              for remove in [ RemoveNode "d"; RemoveNode "s" ] do
+                  let alone1, alone2, ab, ba = bothOrders policy plain t remove refer
+                  Expect.isOk alone1 "the removal applies alone"
+                  Expect.isOk alone2 "the reference applies alone"
+                  Expect.isOk ab "the reference lands after the removal"
+                  Expect.isError ba "the removal is refused after the reference (StillReferenced)"
+                  bothRefuse policy plain t remove refer
+
+          testCase "under references: two ops that each drop one of two declarations of a name do not commute"
+          <| fun _ ->
+              let policy = Policy.referenced names
+
+              let t =
+                  RNode.node
+                      "r"
+                      "doc"
+                      [ RNode.leaf "d" "def" "name"
+                        RNode.leaf "e" "def" "name"
+                        RNode.leaf "z" "ref" "name" ]
+
+              let remove: Op = RemoveNode "d"
+              let rename: Op = UpdateNode(RNode.leaf "e" "def" "other")
+              let alone1, alone2, ab, ba = bothOrders policy plain t remove rename
+              Expect.isOk alone1 "the removal applies alone: the other node still declares the name"
+              Expect.isOk alone2 "and so does the rename"
+              Expect.isError ab "the second of the two leaves the reference dangling"
+              Expect.isError ba "in either order"
+              bothRefuse policy plain t remove rename
 
           testCase "under a keyed scope: a rewrite of a holder replaces the keyed node a rewrite of that node names"
           <| fun _ ->
-              let isKeyed (n: RNode) = n.Kind = "k"
+              let t =
+                  RNode.node "r" "doc" [ RNode.node "y" "box" [ RNode.leaf "k" "para" "old" ] ]
 
-              let w: NodeWitness<RNode, string> =
-                  { nodew with
-                      Children = fun n -> n.Children |> List.filter (isKeyed >> not)
-                      ReplaceChildren =
-                          fun n cs ->
-                              { n with
-                                  Children = (n.Children |> List.filter isKeyed) @ cs } }
-
-              let keyw: KeyedWitness<RNode, string> =
-                  { Surface = "the D262 keyed probe"
-                    KeyedChildren = fun n -> n.Children |> List.filter isKeyed
-                    ReplaceKeyedChildren =
-                      fun n ks ->
-                          { n with
-                              Children = (n.Children |> List.filter (isKeyed >> not)) @ ks }
-                    PlaceKeyedChild = fun _ _ -> None
-                    IdsUnique = fun _ -> true }
-
-              let scope = OpScope.keyed keyw (fun _ -> true) w idw
-              let t = RNode.node "r" "doc" [ RNode.node "y" "box" [ RNode.leaf "x" "k" "old" ] ]
               let holder: Op = UpdateNode(RNode.node "y" "box" [])
-              let held: Op = UpdateNode(RNode.leaf "x" "k" "new")
-              let alone1, alone2, ab, ba = bothOrders Policy.none scope t holder held
+              let held: Op = UpdateNode(RNode.leaf "k" "para" "new")
+              let alone1, alone2, ab, ba = bothOrders Policy.none keyedByK t holder held
               Expect.isOk alone1 "the holder's rewrite applies alone"
               Expect.isOk alone2 "the held node's rewrite applies alone"
               Expect.isError ab "the held node is gone after the holder's rewrite"
               Expect.isOk ba "the holder's rewrite lands after the held node's"
 
-              Expect.isFalse
-                  (Ops.independent
-                      (Ops.footprint Policy.none scope [ holder ])
-                      (Ops.footprint Policy.none scope [ held ]))
-                  "the pure footprint refuses the pair" ]
+              bothRefuse Policy.none keyedByK t holder held
+
+          testCase
+              "under a keyed scope and references: a reference a keyed payload carries in, against the removal of what it names"
+          <| fun _ ->
+              let policy = Policy.referenced names
+
+              let t =
+                  RNode.node "r" "doc" [ RNode.leaf "d" "def" "name"; RNode.leaf "y" "box" "" ]
+
+              let carry: Op = UpdateNode(RNode.node "y" "box" [ RNode.leaf "k" "ref" "name" ])
+
+              let remove: Op = UpdateNode(RNode.leaf "d" "para" "")
+              let alone1, alone2, ab, ba = bothOrders policy keyedByK t carry remove
+              Expect.isOk alone1 "the carrying rewrite applies alone"
+              Expect.isOk alone2 "the dropping rewrite applies alone"
+              Expect.isError ab "the name is still referenced after the keyed payload lands"
+              Expect.isOk ba "the other order lands"
+              bothRefuse policy keyedByK t carry remove
+
+          testCase "a grammar moves only the rewrite's arm, by the parent it reads"
+          <| fun _ ->
+              let t = sample ()
+              let governed = Policy.grammar (fun _ -> None)
+
+              for op in OpsTests.everyOp t do
+                  let plainly = Ops.footprintIn Policy.none plain t [ op ]
+
+                  let expected =
+                      match op with
+                      | UpdateNode n ->
+                          let parent = Tree.parentOf nodew idw n.Id t
+
+                          { plainly with
+                              Reads =
+                                  parent
+                                  |> Option.map (fun p -> Set.add p.Id plainly.Reads)
+                                  |> Option.defaultValue plainly.Reads }
+                      | _ -> plainly
+
+                  Expect.equal
+                      (Ops.footprintIn governed plain t [ op ])
+                      expected
+                      "the plain footprint, and the parent read" ]
+
+// ---- Phase 676 / D327 — the promise, swept over every configuration ----
+
+/// A tree with something for each configuration to go wrong on: a section whose kind decides its
+/// children, a name declared twice and referred to, one declared once and unreferenced, a holder of a
+/// keyed subtree that declares and refers inside it, and a second holder.
+let private governed: RNode =
+    RNode.node
+        "r"
+        "doc"
+        [ RNode.node "s" "section" [ RNode.leaf "a" "para" "1"; RNode.leaf "b" "note" "" ]
+          RNode.leaf "d" "def" "name"
+          RNode.leaf "e" "def" "name"
+          RNode.leaf "z" "ref" "name"
+          RNode.leaf "f" "def" "free"
+          RNode.node
+              "y"
+              "box"
+              [ { RNode.leaf "k1" "def" "held" with
+                    Children = [ RNode.node "c" "section" [ RNode.leaf "g" "def" "deep" ] ] }
+                RNode.leaf "h" "para" "" ]
+          RNode.node "x" "box" [ RNode.node "k2" "para" [] ] ]
+
+let private configurations: (string * Policy<RNode, string> * OpScope<RNode, string>) list =
+    // the governed tree's root holds more kinds than `sections` names, so its row is widened
+    let grammar kind =
+        if kind = "doc" then None else sections kind
+
+    [ for policyName, policy in
+          [ "Policy.none", Policy.none
+            "Policy.grammar", Policy.grammar grammar
+            "Policy.referenced", Policy.referenced names
+            "a grammar and references",
+            { Grammar = Some grammar
+              Refs = Some names } ] do
+          for scopeName, scope in [ "a plain scope", OpScope.plain nodew idw; "a keyed scope", keyedByK ] do
+              policyName + " under " + scopeName, policy, scope ]
+
+/// Every op the sweep draws from: each removal and move over the governed tree's ids, and inserts and
+/// rewrites whose content changes a kind, drops or adds a declaration or a reference, and (under the
+/// keyed scope) brings in or leaves out a keyed subtree.
+let private governedOps (keyed: bool) : Op list =
+    let ids = Tree.ids nodew governed
+
+    let contents =
+        [ "para", "1"
+          "note", ""
+          "section", ""
+          "list", ""
+          "ref", "name"
+          "ref", "free"
+          "ref", "deep"
+          "def", "name"
+          "def", "other" ]
+
+    let payloads =
+        if keyed then
+            [ []
+              [ RNode.leaf "k1" "def" "held" ]
+              [ RNode.leaf "k3" "ref" "free" ]
+              [ RNode.leaf "k3" "ref" "deep" ] ]
+        else
+            [ [] ]
+
+    [ for id in ids do
+          RemoveNode id
+
+          for np in ids do
+              MoveNode(id, np)
+
+          for kind, value in contents do
+              InsertChild(id, RNode.leaf ("n" + kind + value) kind value)
+
+              for payload in payloads do
+                  UpdateNode
+                      { RNode.leaf id kind value with
+                          Children = payload } ]
+
+/// One to three ops that apply to `governed` in order, and the tree they reach.
+let private governedScript policy scope (pool: Op[]) (rng0: ConfRng.T) =
+    let n, rng1 = ConfRng.intBelow 3 rng0
+    let mutable rng = rng1
+    let mutable t = governed
+    let mutable ops = []
+
+    for _ in 0..n do
+        let i, next = ConfRng.intBelow pool.Length rng
+        rng <- next
+
+        match Ops.apply policy scope pool[i] t with
+        | Ok reached ->
+            t <- reached
+            ops <- pool[i] :: ops
+        | Error _ -> ()
+
+    (List.rev ops, t), rng
+
+[<Tests>]
+let everyConfigurationTests =
+    testList
+        "Phase 676 - footprintIn keeps its promise under every configuration"
+        [ for name, policy, scope in configurations do
+              testCase ("independent at the base commutes from it: " + name)
+              <| fun _ ->
+                  let pool = governedOps scope.Keyed.IsSome |> Array.ofList
+                  let mutable rng = ConfRng.ofSeed 676
+                  let mutable independent = 0
+                  let mutable interfering = 0
+
+                  for _ in 1..4000 do
+                      let (a, ta), r1 = governedScript policy scope pool rng
+                      let (b, tb), r2 = governedScript policy scope pool r1
+                      rng <- r2
+
+                      let fa = Ops.footprintIn policy scope governed a
+                      let fb = Ops.footprintIn policy scope governed b
+
+                      if Ops.independent (Ops.footprint policy scope a) (Ops.footprint policy scope b) then
+                          Expect.isTrue
+                              (Ops.independent fa fb)
+                              (sprintf "the pure footprint frees a pair the base-aware one refuses: %A / %A" a b)
+
+                      if List.isEmpty a || List.isEmpty b then
+                          ()
+                      elif Ops.independent fa fb then
+                          independent <- independent + 1
+
+                          match Ops.applyAll policy scope b ta, Ops.applyAll policy scope a tb with
+                          | Ok ab, Ok ba ->
+                              Expect.equal ab ba (sprintf "the two orders reach different trees: %A / %A" a b)
+                          | ab, ba ->
+                              failtestf
+                                  "an independent pair is refused in one order: %A / %A: %A, %A"
+                                  a
+                                  b
+                                  (Result.isOk ab)
+                                  (Result.isOk ba)
+                      else
+                          interfering <- interfering + 1
+
+                  Expect.isGreaterThan independent 200 "the sweep met independent pairs"
+                  Expect.isGreaterThan interfering 200 "and interfering ones"
+
+          for name, policy, scope in configurations do
+              testCase ("Conformance.footprintInLawsAt certifies the configured engine: " + name)
+              <| fun _ ->
+                  let pool = governedOps scope.Keyed.IsSome |> Array.ofList
+
+                  let sw =
+                      { FoldFixtures.treeW with
+                          Apply = Ops.apply policy scope }
+
+                  let gen: StreamGen<Op, RNode> =
+                      { State0 = governed
+                        Op =
+                          fun rng ->
+                              let i, next = ConfRng.intBelow pool.Length rng
+                              pool[i], next }
+
+                  let results =
+                      Conformance.footprintInLawsAt
+                          sw
+                          (fun op -> Ops.footprint policy scope [ op ])
+                          (fun t op -> Ops.footprintIn policy scope t [ op ])
+                          treeHash
+                          gen
+                          676
+                          600
+
+                  for r in results do
+                      Expect.isTrue r.Passed (sprintf "%s: %A" r.Law r.Counterexample) ]
 
 [<Tests>]
 let d262Tests = updateLoadBearing

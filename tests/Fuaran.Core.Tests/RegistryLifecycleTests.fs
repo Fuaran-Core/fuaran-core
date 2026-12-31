@@ -425,6 +425,7 @@ let private toyVocabulary: SeamVocabulary<ToyDecl, int, ToyError> =
 let private toyCapture: SeamCapture<ToyDecl, int, ToyError> =
     { Label = _.Label
       Key = fun d n -> d.Name + "/" + string n
+      Identity = toyVocabulary.Invocation
       Record =
         function
         | Broke m -> m

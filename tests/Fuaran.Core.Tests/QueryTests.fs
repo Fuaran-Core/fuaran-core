@@ -678,6 +678,7 @@ let typedDispatchTests =
                       QueryCodec.encodeResult
                       (Query.determinismTag sampleQuery)
                       (Query.invocationKey (QuerySeamLaws.admitted sampleQuery) args)
+                      (Query.invocationPreimage (QuerySeamLaws.admitted sampleQuery) args)
                       (fun () -> Some(Error sentence))
                       []
 
@@ -1611,7 +1612,16 @@ let seamBaselineTests528 =
                   |> dispatch 2026 (fun _ -> Ready journalRows528)
                   |> dispatch 2027 (fun _ -> Failed "down")
 
-              Expect.equal (FunctionTests.journalLines528 journal) queryJournal528 "the journal, byte for byte"
+              let before =
+                  journal
+                  |> FunctionTests.beforeIdentities825
+                      [ for year in [ 2026; 2027 ] ->
+                            Query.invocationPreimage (QuerySeamLaws.admitted journalQuery528) [ "year", Int year ] ]
+
+              Expect.equal
+                  (FunctionTests.journalLines528 before)
+                  queryJournal528
+                  "all but the identities, byte for byte"
 
               let pinned = FunctionTests.journalOfLines528 queryJournal528
 

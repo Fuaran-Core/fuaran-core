@@ -14,14 +14,14 @@ For every row of the claims ladder ([`proofs.json`](../proofs.json)), the eviden
 
 ## Summary
 
-455 rows: 265 offered, 1 a host's own proof, 189 uncovered (proved 117, tested 31, assumed 39, policy 2).
+460 rows: 267 offered, 1 a host's own proof, 192 uncovered (proved 119, tested 32, assumed 39, policy 2).
 
 ## Offers, by model
 
 | Model | Rows | Families (cases) | Oracle functions |
 |---|---|---|---|
 | `Capability` | 51 | `capabilityDocumentLaws` (11), `capabilityGateLaws` (14), `capabilityLaws` (96), `seamRefusals` (61) | — |
-| `Chain` | 32 | `skeletonChain` (16), `skeletonDag` (4) | `chain.verify` |
+| `Chain` | 34 | `skeletonChain` (16), `skeletonDag` (4) | `chain.verify` |
 | `DagClosure` | 26 | `skeletonMerge` (12) | — |
 | `DagFold` | 4 | — | `dag.fold` |
 | `DagPrimitives` | 9 | `skeletonMerge` (1) | — |
@@ -79,7 +79,7 @@ Grouped by model. Each group is a candidate vector family or oracle function.
 
 - `DocVocabularyProofs` (1): `doc-vocabulary-round-trip`
 
-- `FootprintIn` (2): `footprint-in-refines`, `footprint-in-sound`
+- `FootprintIn` (4): `footprint-in-refines`, `footprint-in-sound`, `footprint-in-policy-refines`, `footprint-in-policy-sound`
 
 - `JsonDocument` (3): `lossless-reader-rebuilds-the-parse`, `document-decodes-soundly-through-the-layer`, `document-decoder-refusals-resolve`
 
@@ -141,7 +141,7 @@ A row naming no model (an `assumed` or `policy` row, or a law row) is answered b
 
 ### tested
 
-- no model (8): `footprint-in-laws`, `container-laws`, `dag-checkpoint-replay-sampled`, `dag-checkpoint-truncation-sampled`, `lane-store-laws`, `declared-record-identity`, `column-temporal-dotnet-edge`, `column-field-metadata`
+- no model (9): `footprint-in-laws`, `footprint-in-configurations`, `container-laws`, `dag-checkpoint-replay-sampled`, `dag-checkpoint-truncation-sampled`, `lane-store-laws`, `declared-record-identity`, `column-temporal-dotnet-edge`, `column-field-metadata`
 
 - `Arbitrate` (1): `arbitration-differential`
 
@@ -191,5 +191,7 @@ Certified against the reference implementation alone, so a host passing one offe
 | `idlWiderUniverse` | [`conformance/idl/wider-universe.json`](../conformance/idl/wider-universe.json) | 49 |
 | `canonicalFormLaws` | [`conformance/laws/canonical-form-laws.json`](../conformance/laws/canonical-form-laws.json) | 42 |
 | `capabilityArgumentLaws` | [`conformance/laws/capability-argument-laws.json`](../conformance/laws/capability-argument-laws.json) | 22 |
+| `keyedCaptureLaws` | [`conformance/laws/keyed-capture-laws.json`](../conformance/laws/keyed-capture-laws.json) | 18 |
+| `namedAttestation` | [`conformance/laws/named-attestation-laws.json`](../conformance/laws/named-attestation-laws.json) | 43 |
 | `premiseFloatDigits` | [`conformance/premises/float-digits.json`](../conformance/premises/float-digits.json) | 163 |
 | `premiseSha256` | [`conformance/premises/sha256.json`](../conformance/premises/sha256.json) | 17 |

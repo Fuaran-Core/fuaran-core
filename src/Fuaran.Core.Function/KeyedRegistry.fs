@@ -71,7 +71,8 @@ type ReplayFailure<'e> =
     /// which replays as the refusal it was answered live.
     | Refused of 'e
     /// The journal cannot answer the invocation — `NoCapture`, `Exhausted`, a label mismatch, an
-    /// undecodable value. Never answered by a live call.
+    /// attempt of another invocation under the same key, an undecodable value. Never answered by a live
+    /// call.
     | Unanswered of KeyedCaptureFault
 
 /// A dispatch replayed from the keyed capture journal (Phase 391; a nested `Result` and a pair
@@ -132,6 +133,11 @@ type SeamCapture<'Decl, 'Args, 'E> =
         Label: 'Decl -> string
         /// The invocation key — what a replay looks the invocation up by.
         Key: 'Decl -> 'Args -> string
+        /// The text `Key` hashes, with the declaration's id and no hash taken (Phase 825, DECISIONS.md
+        /// D325): what an attempt is bound to, so a replay answers no other invocation that shares the
+        /// key. It must be INJECTIVE over everything `Key` reads. That may be more than the vocabulary's
+        /// `Invocation` reads: a grant covers every page of a query, and a capture is one page's.
+        Identity: 'Decl -> 'Args -> string
         /// A refusal the body answered, as the reason the journal records.
         Record: 'E -> string
         /// A recorded reason, read back as the refusal it records.
@@ -311,11 +317,11 @@ module internal KeyedRegistry =
         admitted v gated policy ctx grants id args m |> Result.bind run
 
     /// `dispatch`, journalled in the KEYED capture journal under `c.Key` and `c.Label`, chained under
-    /// `cfg` (Phase 762): the attempt
-    /// after the invocation was admitted and before `run`; `run`'s answer settles it — `Ready` as
-    /// `Completed` (`encode`), a refusal as `Refused` with `c.Record`'s reason — and `Pending` leaves
-    /// it open under the returned `Ticket`. A refusal before `run` journals nothing, and neither does
-    /// the `deterministic` label. The `Outcome` is exactly `dispatch`'s.
+    /// `cfg` (Phase 762): the attempt, bound to `c.Identity` (Phase 825), after the invocation was
+    /// admitted and before `run`; `run`'s answer settles it — `Ready` as `Completed` (`encode`), a
+    /// refusal as `Refused` with `c.Record`'s reason — and `Pending` leaves it open under the returned
+    /// `Ticket`. A refusal before `run` journals nothing, and neither does the `deterministic` label.
+    /// The `Outcome` is exactly `dispatch`'s.
     let dispatchCaptured
         (cfg: StreamConfig)
         (v: SeamVocabulary<'Decl, 'Args, 'E>)
@@ -356,6 +362,7 @@ module internal KeyedRegistry =
                         encode
                         det
                         key
+                        (c.Identity decl args)
                         (fun () ->
                             answered <- run x
 
@@ -373,7 +380,7 @@ module internal KeyedRegistry =
     /// non-deterministic declaration is answered by `c.Key` — a completion as `Ready` (`decode`), a
     /// recorded refusal as `c.Read` of its reason, an unsettled attempt as `Pending` — and a
     /// deterministic one runs `run` live. A journal that cannot answer is `Unanswered`, never a live
-    /// call.
+    /// call; so is one whose attempt under `c.Key` is bound to another `c.Identity`.
     let dispatchReplayed
         (v: SeamVocabulary<'Decl, 'Args, 'E>)
         (c: SeamCapture<'Decl, 'Args, 'E>)
@@ -401,7 +408,16 @@ module internal KeyedRegistry =
                 { Outcome = run x |> Result.mapError ReplayFailure.Refused
                   Cursor = cursor }
             else
-                match KeyedCapture.replayEffectKeyed decode det (c.Key decl args) (fun () -> None) cursor journal with
+                match
+                    KeyedCapture.replayEffectKeyed
+                        decode
+                        det
+                        (c.Key decl args)
+                        (c.Identity decl args)
+                        (fun () -> None)
+                        cursor
+                        journal
+                with
                 | Error fault ->
                     { Outcome = Error(ReplayFailure.Unanswered fault)
                       Cursor = cursor }
@@ -609,11 +625,11 @@ module Seam =
             run
             s.Entries
 
-    /// `dispatch`, journalled in the keyed capture journal as `capture` says: the attempt after the
-    /// invocation was admitted and before `run`, settled by `run`'s answer; a `Pending` answer leaves
-    /// it open under the returned `Ticket`, which `KeyedCapture.settleEffectKeyed` settles later. A
-    /// refusal before `run`, or the `deterministic` label, journals nothing. The `Outcome` is exactly
-    /// `dispatch`'s.
+    /// `dispatch`, journalled in the keyed capture journal as `capture` says: the attempt, bound to
+    /// `capture.Identity` (Phase 825), after the invocation was admitted and before `run`, settled by
+    /// `run`'s answer; a `Pending` answer leaves it open under the returned `Ticket`, which
+    /// `KeyedCapture.settleEffectKeyed` settles later. A refusal before `run`, or the `deterministic`
+    /// label, journals nothing. The `Outcome` is exactly `dispatch`'s.
     ///
     /// The journal is chained under `cfg` (Phase 762, DECISIONS.md D300): the config the caller's journal
     /// is written and verified under (`KeyedCapture.verifyKeyedCaptures cfg`), so a journal does not move
@@ -669,7 +685,8 @@ module Seam =
     /// there consults no journal), then answered from the journal by `capture.Key` — a completion as
     /// `Ready`, a recorded refusal as `capture.Read` of its reason, an unsettled attempt as `Pending`
     /// — or, under the `deterministic` label, by `run` live. A journal that cannot answer is
-    /// `ReplayFailure.Unanswered`, never a live call.
+    /// `ReplayFailure.Unanswered`, never a live call. The key finds the capture and `capture.Identity`
+    /// decides it: an attempt of another invocation under one key is `IdentityMismatch` (Phase 825).
     [<MethodImpl(MethodImplOptions.NoInlining)>]
     let dispatchReplayed
         (decode: string -> Result<'r, string>)

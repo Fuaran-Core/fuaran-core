@@ -846,32 +846,60 @@ let tests =
                 testCase "a party attests a node and nobody else's attestation verifies for it"
                 <| fun _ ->
                     let _, _, b, _, m, dag = forkMerge ()
+                    let h' = OpStream.sha256Hash
+
+                    // nothing attests a node id hashed under the default hash (Phase 765), so the DAG moves first
+                    let moved =
+                        Dag.rehash (OpStream.canonical h sw) (OpStream.canonical h' sw) dag |> ok
+
+                    let b, m, dag = moved.Ids[b], moved.Ids[m], moved.Dag
+                    let h = h'
+
+                    let attest sink party node =
+                        Dag.attestHead sink EncodingProfile.V2 ChainHash.Sha256 sw.Encode party dag node
+
                     let alice = Human "alice"
 
-                    let att =
-                        match Dag.attestHead recordingSink h alice dag m with
+                    let named =
+                        match attest recordingSink alice m with
                         | Ok(Some a) -> a
                         | other -> failtestf "expected an attestation, got %A" other
 
+                    let att = named.Attestation
                     Expect.equal att.Head (Attestation.attestationSubject h alice m) "the party-bound subject"
                     Expect.isTrue (Dag.verifyAttestation recordingSink h alice att dag m) "verifies"
+
+                    Expect.equal
+                        (Dag.verifyNamed recordingSink sw.Encode alice named dag m)
+                        (Ok())
+                        "and by the names the record carries"
+
                     Expect.isFalse (Dag.verifyAttestation recordingSink h (Human "bob") att dag m) "not as bob"
                     Expect.isFalse (Dag.verifyAttestation recordingSink h alice att dag b) "not for another node"
 
                     Expect.equal
-                        (Dag.attestHead recordingSink h alice dag "zz")
+                        (attest recordingSink alice "zz")
                         (Error(Dag.DagAttestFault.UnknownNode "zz"))
                         "an unknown node"
 
-                    Expect.equal (Dag.attestHead Attestation.noAttestation h alice dag m) (Ok None) "the no-op sink"
+                    Expect.equal (attest Attestation.noAttestation alice m) (Ok None) "the no-op sink"
 
                     let records =
                         [ Inc 1; Inc 2 ]
                         |> List.fold (fun st op -> OpStream.append (OpStream.canonical h sw) x op 0 st |> ok |> snd) []
 
                     let linear =
-                        Attestation.attestHeadAs recordingSink StreamConfig.canonical h alice records
-                        |> Option.get
+                        match
+                            Attestation.attestHeadAs
+                                recordingSink
+                                EncodingProfile.V2
+                                ChainHash.Sha256
+                                sw.Encode
+                                alice
+                                records
+                        with
+                        | Ok(Some a) -> a.Attestation
+                        | other -> failtestf "expected an attestation, got %A" other
 
                     Expect.isTrue
                         (Attestation.verifyAttestationAs recordingSink StreamConfig.canonical h alice linear records)

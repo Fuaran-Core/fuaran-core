@@ -9,7 +9,7 @@ written by `render proofs-readme` and held by the `Proofs.Ladder` family (Phase 
 by hand either: the line below is generated from the ladder.
 
 <!-- ladder-summary:begin — rendered from ../proofs.json by `render proofs-readme`; held by the Proofs.Ladder family -->
-**The ladder, counted:** 455 claims — 340 proved (339 across 52 models, 1 a host's own proof), 69 tested, 44 assumed (8 `domain-obligation`, 25 `model-bridge`, 6 `premise`, 5 `host-premise`, 0 `witness-obligation`), 2 policy.
+**The ladder, counted:** 460 claims — 344 proved (343 across 52 models, 1 a host's own proof), 70 tested, 44 assumed (8 `domain-obligation`, 25 `model-bridge`, 6 `premise`, 5 `host-premise`, 0 `witness-obligation`), 2 policy.
 <!-- ladder-summary:end -->
 
 **No schedule is kept for the `model-bridge` rows (Phase 400; Phase 537).** A bridge is `permanent` or
@@ -400,26 +400,26 @@ families credit are credited over nested batches as well as flat ones.
 | `Fuaran.Core.AiSurface` | 33 | 0 | 19 | 1 | 0 | 0 | 0 | 13 |
 | `Fuaran.Core.Column` | 133 | 50 | 53 | 3 | 0 | 0 | 0 | 27 |
 | `Fuaran.Core.Column.Arrow` | 13 | 0 | 0 | 0 | 0 | 0 | 0 | 13 |
-| `Fuaran.Core.Conformance` | 166 | 2 | 108 | 2 | 6 | 0 | 0 | 48 |
+| `Fuaran.Core.Conformance` | 166 | 3 | 107 | 2 | 6 | 0 | 0 | 48 |
 | `Fuaran.Core.ContentAddress` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `Fuaran.Core.Function` | 209 | 54 | 92 | 5 | 0 | 0 | 0 | 58 |
 | `Fuaran.Core.Idl` | 92 | 0 | 6 | 1 | 1 | 0 | 0 | 84 |
 | `Fuaran.Core.Idl.Cli` | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
 | `Fuaran.Core.Idl.Codegen` | 56 | 9 | 0 | 0 | 0 | 0 | 0 | 47 |
 | `Fuaran.Core.Observer` | 12 | 0 | 7 | 1 | 0 | 0 | 0 | 4 |
-| `Fuaran.Core.OpStream` | 136 | 38 | 35 | 3 | 2 | 0 | 2 | 56 |
-| `Fuaran.Core.OpStream.Dag` | 88 | 38 | 26 | 0 | 0 | 0 | 0 | 24 |
+| `Fuaran.Core.OpStream` | 149 | 38 | 39 | 3 | 2 | 0 | 2 | 65 |
+| `Fuaran.Core.OpStream.Dag` | 90 | 38 | 26 | 0 | 0 | 0 | 0 | 26 |
 | `Fuaran.Core.Ops` | 63 | 21 | 12 | 14 | 0 | 0 | 0 | 16 |
 | `Fuaran.Core.Projection` | 13 | 0 | 8 | 0 | 0 | 0 | 0 | 5 |
 | `Fuaran.Core.Propagation` | 27 | 8 | 5 | 0 | 0 | 0 | 0 | 14 |
-| `Fuaran.Core.Query` | 69 | 33 | 16 | 0 | 0 | 0 | 0 | 20 |
+| `Fuaran.Core.Query` | 70 | 33 | 17 | 0 | 0 | 0 | 0 | 20 |
 | `Fuaran.Core.Relation` | 11 | 11 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `Fuaran.Core.Text` | 30 | 5 | 2 | 1 | 2 | 0 | 0 | 20 |
+| `Fuaran.Core.Text` | 32 | 5 | 4 | 1 | 2 | 0 | 0 | 20 |
 | `Fuaran.Core.Tree` | 48 | 12 | 8 | 0 | 0 | 0 | 0 | 28 |
 | `Fuaran.Core.Unit` | 9 | 8 | 0 | 1 | 0 | 0 | 0 | 0 |
 | `Fuaran.Core.Validator` | 65 | 0 | 25 | 3 | 0 | 0 | 0 | 37 |
 | `Fuaran.Core.Wire` | 193 | 116 | 11 | 3 | 4 | 0 | 0 | 59 |
-| **Total** | 1469 | 407 | 433 | 38 | 15 | 0 | 3 | 573 |
+| **Total** | 1487 | 408 | 439 | 38 | 15 | 0 | 3 | 584 |
 <!-- operation-coverage:end -->
 
 ## Exit criteria, with evidence
@@ -1244,7 +1244,7 @@ or composed in arrival order and REPLAYED through the domain reducer from the ba
 
   What the drain does with a parent OUTSIDE the set is a parameter of the model, because the two production call sites differ on it and a theorem about "the drain" that did not say which would be a theorem about neither. `IgnoreDangling` is `Dag.drainClosure`'s closure walk, the one `Dag.ancestorsOf` runs, which skips a parent the DAG does not hold, and the held-parent filter of the drain that follows — the parent never enters the closure, is filtered out of the in-degree, constrains nothing, and the drain proceeds; it is the policy on the fold path (`drainClosure` to `between` to `betweenOps` to `reconcileMany` to `foldOnce`) and on `Dag.tryReplayTo`. `RefuseDangling` is `Dag.firstBreak`'s `MissingParent`, hence `verifyDag` and `fromJsonlVerified`, which refuse the whole set before any drain runs. `drain_policies_agree` proves the two are the same function on a set holding every parent it names, so the fold path pays nothing for the refusing one's existence; `drain_refusal_characterised` proves the refusal fires exactly when a parent lies outside, and `drain_refusal_needs_a_dangler` the converse. The refusal names the SMALLEST offending id rather than the first in the work list — an order-invariant choice, which is what lets `drain_deterministic` cover the refusing policy too.
 
-  _Boundary:_ Production's `firstBreak` makes another order-invariant choice — it scans the whole DAG's drain, naming the EARLIEST faulty node — and which node production names among several is not modelled. NOT modelled: the refusal's diagnostic payload — `firstBreak` reports the missing parent beside the node, and the node determines it.
+  _Boundary:_ Production's `firstBreak` makes another order-invariant choice — it scans the whole DAG's drain, naming the EARLIEST faulty node — and which node production names among several is not modelled. NOT modelled: `firstBreak`'s third break, a node that never drains (`fuaran-core#824`), which it answers once no parent is missing; nor the refusal's diagnostic payload — `firstBreak` reports the missing parent beside the node, and the node determines it.
 
 - <a id="row-dag-delta-recovery-merged-head"></a>**`dag-delta-recovery-merged-head`** — `between_merged` · fuaran-core#158
 
@@ -1607,7 +1607,7 @@ kept, which is everything the shipped op can do that the algebra can see.
 
   The extracted base-aware footprint (`TreeOps.fp_in_all`, section 24) is production's `Ops.footprintIn` over the generated pool, script by script and at every state a prefix of the pool reaches: the same six address sets, with scripts the base resolved (no unknown-parent write left) and scripts that fell back to the pure arm both reached. The measurement can fail: the same comparison against the model's PURE footprint disagrees on a removal whose subtree the base resolved, so the differential compares production with the model and never with itself. The extracted model also keeps the in-place diamond its theorem proves and the refinement, sampled over the pool.
 
-  _Boundary:_ Sampled over the generated pool only, never over all scripts; `Ops.footprintIn` under a keyed `OpScope` is held to the unkeyed scope on a domain with no keyed position by the suite and is not modelled.
+  _Boundary:_ Sampled over the generated pool only, never over all scripts, and under `Policy.none`: the policy arms have no extracted model and are held by `footprint-in-configurations`; `Ops.footprintIn` under a keyed `OpScope` is held to the unkeyed scope on a domain with no keyed position by the suite and is not modelled.
 
 - <a id="row-tree-differential"></a>**`tree-differential`** — `Proofs.Oracle`, 4 cases · fuaran-core#133
 
@@ -1682,7 +1682,7 @@ parent is present;
 hash), and `OpStream.firstChainBreak` / `verifyChain` walk it checking the sequence, the
 prev-link, and the record's own recomputed hash.
 
-**Proved** (24)
+**Proved** (26)
 
 - <a id="row-chain-intact-verifies"></a>**`chain-intact-verifies`** — `intact_verifies` · fuaran-core#136
 
@@ -1690,7 +1690,15 @@ prev-link, and the record's own recomputed hash.
 
   _With:_ `intact_chain_verifies`.
 
-  _Boundary:_ The id half is free by construction, but the parent half is not: append does not check that the parent it is handed names a node the DAG holds, so every-parent-present is a precondition on how a DAG was grown rather than a property of the constructor, and the theorem carries it as one. NOT claimed: acyclicity. A DAG whose ids all recompute cannot carry a cycle, since a node's id folds its parents' and a cycle would need a collision, but that is an argument and not a theorem here; `Dag.isAcyclic` remains a separate check on a structurally-loaded DAG.
+  _Boundary:_ The id half is free by construction, but the parent half is not: append does not check that the parent it is handed names a node the DAG holds, so every-parent-present is a precondition on how a DAG was grown rather than a property of the constructor, and the theorem carries it as one. The model's walk makes the two checks production makes of each node; the third break production answers since `fuaran-core#824`, a node that never drains, is not in it, and the two checks do not imply it (`clean-walk-admits-a-cycle`). That a DAG grown this way holds no cycle is NOT claimed here.
+
+- <a id="row-clean-walk-admits-a-cycle"></a>**`clean-walk-admits-a-cycle`** — `clean_walk_admits_a_cycle` · fuaran-core#824
+
+  That every id recomputes and every parent is held does not make a DAG acyclic, and assuming the hash injective does not change that. From any injective hash, and any string it never mints, `with_fixed_point` builds another hash that sends one pair to that string and agrees with the first everywhere else; it is injective too (`with_fixed_point_injective`), and under it a node that is its own parent passes both checks of the walk. Such a node is a fixed point of the hash, not a collision.
+
+  _With:_ `with_fixed_point_injective`.
+
+  _Boundary:_ An existence result about what the premise implies, not a claim that any concrete hash has such a node or that one can be computed. Under the default 32-bit FNV-1a one is computed in under a second, and `DagTests` pins it; under SHA-256 none is known. Production does not rest on either: `Dag.firstBreak` answers `cyclic history` for a node that never drains, whatever the hash, and that clause is outside this model, sampled by `Conformance.dagBreakReasonLaws`.
 
 - <a id="row-chain-tamper-detected"></a>**`chain-tamper-detected`** — `tamper_detected` · fuaran-core#136
 
@@ -1810,9 +1818,15 @@ prev-link, and the record's own recomputed hash.
 
 - <a id="row-keyed-replay-by-key"></a>**`keyed-replay-by-key`** — `replay_skips_other_keys` · fuaran-core#318
 
-  KEYED REPLAY FINDS AN INVOCATION BY WHAT IT WAS, NOT WHEN. The model of `replayEffectKeyed` for a non-deterministic label, before the domain decode: a key the journal holds no record of is refused `NoCapture` and never answered (`missing_key_no_capture`); records of OTHER keys in front of an invocation's records change nothing about how it replays (`replay_skips_other_keys` — positional independence as an equation); and the first invocation of a recorded session whose key no later invocation reuses replays to exactly what it settled to — its value, its refusal, or nothing for an attempt its body never answered (`replay_answers_head`). Proved with no assume and no admit.
+  KEYED REPLAY FINDS AN INVOCATION BY WHAT IT WAS, NOT WHEN. The model of `replayEffectKeyed` for a non-deterministic label, before the domain decode: a key the journal holds no record of is refused `NoCapture` and never answered (`missing_key_no_capture`); records of OTHER keys in front of an invocation's records change nothing about how it replays (`replay_skips_other_keys` — positional independence as an equation); and the first invocation of a recorded session whose key no later invocation reuses replays to exactly what it settled to — its value, its refusal, or nothing for an attempt its body never answered (`replay_answers_head`). Each is stated for the identity the invocation asks with (`keyed-replay-binds-invocation`). Proved with no assume and no admit.
 
   _Boundary:_ Modelled before the domain decode, for a non-deterministic label. NOT claimed: that EVERY invocation of a session replays in any order across keys — the composition of the last two through a decomposition of the recorded journal this section does not state; `Conformance.keyedCaptureLaws` samples it, shuffling the calls across keys.
+
+- <a id="row-keyed-replay-binds-invocation"></a>**`keyed-replay-binds-invocation`** — `replay_answers_its_own` · fuaran-core#825
+
+  A CAPTURE ANSWERS THE INVOCATION IT WAS TAKEN FOR. A key finds an attempt and does not decide whose it is, since two invocations can share a key's 32-bit hash; an attempt carries its invocation's identity, and the model of `replayEffectKeyed` compares it after the label and before any settlement is read. The first invocation of a recorded session, replayed under its own key and label with another identity, is refused with both identities, whatever the rest of the session holds (`replay_refuses_another`); over ANY journal, recorded or edited, a replay that answers was answered from an attempt that carries the identity asked for or from one that carries none (`replay_answers_its_own`); and over an attempt that carries none, as every one written before `0.50.0` does, the identity asked for changes nothing (`unbound_replays_by_key`). Proved with no assume and no admit.
+
+  _Boundary:_ Two DIFFERENT IDENTITIES are refused; that two different invocations have different identities is a premise. The model takes the identity as the raw value the attempt holds; production's is the SHA-256 of the invocation's pre-image, so the claim about invocations rests on the pre-image being injective (`capability-invocation-key-injective`, `query-invocation-key-page-injective`) and on SHA-256 having no collision an attacker can find, which is not proved. An attempt whose value is no JSON string is `Undecodable` in production, and a digest respelled with escapes is read as the same digest; neither is modelled. `Conformance.keyedCaptureLaws` samples the check through both seams over keys that really collide, and `conformance/laws/keyed-capture-laws.json` pins it.
 
 - <a id="row-cas-append"></a>**`cas-append`** — `cas_append` · fuaran-core#868
 
@@ -1870,7 +1884,7 @@ prev-link, and the record's own recomputed hash.
 
   The extracted model agrees with Dag.firstBreak and OpStream.firstChainBreak over generated DAGs and chains and every single-node tamper of each, comparing the verdict, the location, WHICH check failed and the expected and got values at once — and mints production's own content ids node by node, which is checkable only through append because nodeHash is private. Two go-red cases require a model handed a different hash to disagree, and a third runs one tamper under two hashes: found under the real one, INVISIBLE under a deliberately non-injective one, to production and to the model alike. Every run asserts that detection actually happened, because two walkers that both say intact agree perfectly and certify nothing.
 
-  _Boundary:_ Agreement over the sampled DAGs, chains and single-node tampers only, never over all inputs; under a non-injective hash a tamper is invisible to production and the model alike. The wire corpus's `dag/` family supplies SHAPES, not addresses: a genesis node, a linear step, both actor kinds and a two-parent merge, rebuilt through production's own `Dag.append` / `Dag.merge`. Its `hash` members are the UI host's 64-character SHA-256 ids over an envelope with members Core's `DagNode` lacks, where Core's default `HashFn` (FNV-1a) emits 8, so walking those records would report a content-id mismatch on every one; the size fact is asserted, so the boundary goes red if it moves. The model spells a sequence number as a Peano numeral, since the extraction carries no integers; a NEGATIVE stored sequence is outside what the bridge carries, so the generated tampers stay non-negative, and the walker's check is equality, which is all the numeral supports.
+  _Boundary:_ Agreement over the sampled DAGs, chains and single-node tampers only, never over all inputs; under a non-injective hash a tamper is invisible to production and the model alike. Every sampled DAG drains, so production's third break, a node that never drains (`fuaran-core#824`), never arises here; the model has no clause for it, and `Conformance.dagBreakReasonLaws` samples it. The wire corpus's `dag/` family supplies SHAPES, not addresses: a genesis node, a linear step, both actor kinds and a two-parent merge, rebuilt through production's own `Dag.append` / `Dag.merge`. Its `hash` members are the UI host's 64-character SHA-256 ids over an envelope with members Core's `DagNode` lacks, where Core's default `HashFn` (FNV-1a) emits 8, so walking those records would report a content-id mismatch on every one; the size fact is asserted, so the boundary goes red if it moves. The model spells a sequence number as a Peano numeral, since the extraction carries no integers; a NEGATIVE stored sequence is outside what the bridge carries, so the generated tampers stay non-negative, and the walker's check is equality, which is all the numeral supports.
 
 - <a id="row-op-codec-injective-certified"></a>**`op-codec-injective-certified`** — `Proofs.Oracle`, 5 cases · fuaran-core#145
 
@@ -1894,7 +1908,7 @@ prev-link, and the record's own recomputed hash.
 
   The extracted model agrees with OpStream.head, attestHead, verifyAttestation and the verifyChain-and-verifyAttestation composition over generated chains from two witnesses, generated KEYRINGS, and every replace / insert / drop splice of each chain followed by a full re-mint — beside the `IAttestationSink` SEAM driven by a test-local keyring sink. The sink's `Verify` deliberately does not compare the attestation's recorded head, so binding is spent on the keyed digest rather than satisfied by construction. Each splice is spelled twice and independently, as the model's `splice` and as a plain list edit of production's steps, and the two must mint the same records; `splice_changes` must agree with whether production's steps moved. Beside the model-against-production comparison, PRODUCTION is held to `signed_head_rejects_splice` on its own verdict: every re-minted splice must pass verifyChain (or it is not the rewrite the theorem is about) and must be refused under the original attestation. Vacuity guards require a signed chain, a multi-key ring, a verifier lacking the key, a re-labelled attestation, a refused splice of each of the three kinds, an accepted no-op splice, and every in-place tamper refused. Three further cases: a model handed a different hash must disagree; under a sink that verifies EVERYTHING the re-minted splice is ACCEPTED, by production and by the model alike, so `signature_binds` is observed load-bearing; and the empty-chain sentinel measured on production. The differential was also reddened by hand before it was trusted, by two perturbations of the extracted oracle — a head read from the first record rather than the last, and a drop that drops nothing — each of which failed the generated cases.
 
-  _Boundary:_ Agreement is over those pools, never over all inputs. Core ships no production signer, so the seam is exercised only through a test-local keyring sink and the differential claims no production signer it cannot reach.
+  _Boundary:_ Agreement is over those pools, never over all inputs. Core ships no production signer, so the seam is exercised only through a test-local keyring sink and the differential claims no production signer it cannot reach. Since fuaran-core#765 production's mint takes an encoding and a chain hash by name and refuses `fnv1a-32` and a chain the names do not describe; the model's takes neither, so the agreement is over SHA-256 chains minted under their own names, and the refusals are the named-attestation tests' to hold.
 
 - <a id="row-compacted-stream-differential"></a>**`compacted-stream-differential`** — `Proofs.Oracle`, 4 cases · fuaran-core#301
 
@@ -2244,9 +2258,10 @@ Phase 137 shipped) is imported rather than remodelled, and this module adds `Ops
 
 > FootprintIn — the two theorems about Fuaran.Core's base-aware footprint (fuaran-core Phase
 > 500): `footprint_in_sound` and `footprint_in_refines`, over the model `TreeOps.fst` section 24
-> gives of `Ops.footprintIn`.
+> gives of `Ops.footprintIn` — and, in section 12 (Phase 676), the same two at every policy, a
+> grammar and references, over the policy engine modelled there.
 
-**Proved** (2)
+**Proved** (4)
 
 - <a id="row-footprint-in-refines"></a>**`footprint-in-refines`** — `footprint_in_refines` · fuaran-core#500
 
@@ -2254,7 +2269,7 @@ Phase 137 shipped) is imported rather than remodelled, and this module adds `Ops
 
   _With:_ `footprint_in_refines_scripts`, `inert_fp_in`, `no_reloc_fp_in`.
 
-  _Boundary:_ Refinement of the VERDICT only: the base-aware footprint is not a subset of the pure one address for address (it names a source parent and a destroyed subtree the pure one cannot), and no claim is made about `Ops.interference`'s clause list beyond its emptiness. Within the model; the correspondence to production is the differential's and the extractor's (premise `extractor-and-compiler-trusted`).
+  _Boundary:_ The plain engine's; `footprint-in-policy-refines` is the same under a grammar and references. Refinement of the VERDICT only: the base-aware footprint is not a subset of the pure one address for address (it names a source parent and a destroyed subtree the pure one cannot), and no claim is made about `Ops.interference`'s clause list beyond its emptiness. Within the model; the correspondence to production is the differential's and the extractor's (premise `extractor-and-compiler-trusted`).
 
 - <a id="row-footprint-in-sound"></a>**`footprint-in-sound`** — `footprint_in_sound` · fuaran-core#500
 
@@ -2262,7 +2277,23 @@ Phase 137 shipped) is imported rather than remodelled, and this module adds `Ops
 
   _With:_ `footprint_in_sound_scripts`, `footprint_in_stable`, `footprint_in_sound_no_move`, `footprint_in_sound_in_place`, `two_updates_independent`, `update_under_removal_refused`, `all_leaf_in`, `move_move_in`, `move_insert_in`, `move_reorder_in`, `move_update_in`, `move_remove_in`, `move_find`, `move_parent`, `move_path`, `anc_of_through`, `no_move`, `in_place`, `wstep_in`.
 
-  _Boundary:_ Holds only for footprints declared disjoint, both operations applicable, and an id-unique tree (`tree-algebra-well-formed-states`). Within the model; the correspondence to production is the differential's and the extractor's (premise `extractor-and-compiler-trusted`).
+  _Boundary:_ The plain engine's; `footprint-in-policy-sound` is the same under a grammar and references. Holds only for footprints declared disjoint, both operations applicable, and an id-unique tree (`tree-algebra-well-formed-states`). Within the model; the correspondence to production is the differential's and the extractor's (premise `extractor-and-compiler-trusted`).
+
+- <a id="row-footprint-in-policy-refines"></a>**`footprint-in-policy-refines`** — `footprint_in_policy_refines` · fuaran-core#676
+
+  Under every policy, every pair of operations the pure footprint (`Ops.footprint`, reference reads included) calls independent, the base-aware footprint (`Ops.footprintIn`) calls independent, at every tree. The argument is the plain one: the base-aware arms of an insert and a reorder are the pure ones under any policy, and an operation that removes, moves or rewrites is purely independent only of one that does nothing. With no policy the footprint and the engine are the plain ones (`pfp_in_none`, `papply_none`), so no pair the plain engine frees is lost there.
+
+  _With:_ `pfp_in_none`, `papply_none`, `pure_independent`, `no_reloc_pfp`, `inert_pfp`.
+
+  _Boundary:_ The policy is a grammar over kinds and a reference reading of a node's id and kind; a keyed scope is not modelled (`footprint-in-configurations` samples it). Refinement of the VERDICT only. The policy arms are proof-only: no extraction is run beside production.
+
+- <a id="row-footprint-in-policy-sound"></a>**`footprint-in-policy-sound`** — `footprint_in_policy_sound` · fuaran-core#676
+
+  Under every policy, a grammar, references, both or neither, two operations built from every skeleton op and `Batch` that are each accepted at an id-unique tree, and whose base-aware footprints there are declared disjoint, are both accepted in either order and reach the same tree; and each one's footprint at the tree the other leaves is its footprint at the base (`footprint_in_policy_stable`). Three facts carry it beyond the plain theorem: the kinds a step's legality reads, its parent's and its kept children's, are what they were after an independent step (`legal_still`); a declaration a step takes out of the whole tree is one its footprint writes (`losses`); and a reference a step brings into the tree is one its footprint reads (`gains`), so neither of two independent steps leaves the other a hanging reference (`refs_still`). The pairs the plain arms freed are stated outright as dependent: a rewrite beside a rewrite of its parent under a grammar (`grammar_parent_child_dependent`), and an operation that drops a declaration beside one that refers to it or drops the same name (`dropper_dependent`).
+
+  _With:_ `footprint_in_policy_sound_scripts`, `footprint_in_policy_stable`, `legal_still`, `beyond_still`, `losses`, `gains`, `refs_still`, `leaf_pair`, `grammar_parent_child_dependent`, `dropper_dependent`.
+
+  _Boundary:_ Both operations accepted on their own from the base, and an id-unique tree (`tree-algebra-well-formed-states`): it says nothing of which refusal an operation refused alone meets after another. The policy is a parameter and nothing is assumed of it but its shape: a node's references and declarations are functions of its id and kind, never of its children. A keyed scope is NOT modelled, nor is the container capability. The policy arms are proof-only: production is held to them by the sweeps and laws of `footprint-in-configurations`, not by an extracted differential.
 
 **Rests on, or is bounded by:** [`extractor-and-compiler-trusted`](#row-extractor-and-compiler-trusted) (assumed).
 
@@ -4989,7 +5020,7 @@ The rows no model section carries. An `assumed` row is classed in the contract t
 
   _Assumes:_ the HashFn is injective on the (key, value) pairs it is handed — on both sides; since Phase 197 the linear side spends it on (prevHash, envelope) pairs and nothing else.
 
-  _Boundary:_ It holds for the host's collision-resistant HashFn; it is FALSE for the default FNV-1a at scale (`hashFnAdversarialLaws` exhibits an in-budget collision). `Conformance.hashFnLaws` carries it for the host's own HashFn — its op-tamper, re-mint and distinguishing arms are the ones a constant or colliding HashFn fails — sampled, never proved; and a premise is discharged by nothing, so the row names no `dischargedBy`. What follows when it FAILS is a theorem rather than a shrug: `chain-tamper-evident-iff-hash-distinguishes` proves, with no premise, that an op tamper at record `i` is reported exactly when the hash distinguishes the two envelopes under record `i`'s predecessor — so under a colliding default the tamper is hidden exactly at the collision and nowhere else.
+  _Boundary:_ It holds for the host's collision-resistant HashFn; it is FALSE for the default FNV-1a at scale (`hashFnAdversarialLaws` exhibits an in-budget collision). `Conformance.hashFnLaws` carries it for the host's own HashFn — its op-tamper, re-mint and distinguishing arms are the ones a constant or colliding HashFn fails — sampled, never proved; and a premise is discharged by nothing, so the row names no `dischargedBy`. What follows when it FAILS is a theorem rather than a shrug: `chain-tamper-evident-iff-hash-distinguishes` proves, with no premise, that an op tamper at record `i` is reported exactly when the hash distinguishes the two envelopes under record `i`'s predecessor — so under a colliding default the tamper is hidden exactly at the collision and nowhere else. Nor does the premise rule out a cycle where it HOLDS: `clean-walk-admits-a-cycle` exhibits a self-parented node under an injective hash, which is why `Dag.firstBreak` checks that every node drains rather than resting on the hash.
 
 - <a id="row-chain-walk-order-is-productions"></a>**`chain-walk-order-is-productions`** — `model-bridge` · closes: `permanent` · fuaran-core#136
 
@@ -5309,13 +5340,19 @@ The rows no model section carries. An `assumed` row is classed in the contract t
 
   _Boundary:_ A posture, not a theorem: argued for nowhere in this directory, no theorem addresses it, no ranking or quality judgement is modelled, and `arbitration-maximal-is-not-maximum` is the measured cost of it.
 
-**Tested beyond a model** (8)
+**Tested beyond a model** (9)
 
 - <a id="row-footprint-in-laws"></a>**`footprint-in-laws`** — `Conformance.footprintInLawsAt`, 3 cases · fuaran-core#500
 
   `Conformance.footprintInLawsAt` certifies the base-aware footprint at a domain's own ops, state and generator: soundness (a pair `Dag.conflictsIn` reports clean from a state commutes under the domain's `Apply` from it), refinement (a pair the pure projection calls independent, the base-aware one calls independent) and determinism, guarded on a pair only the base-aware footprint frees — without which the sample has not exercised the precision the projection exists for. The reference tree domain certifies green; a footprint that forgets the removed subtree is red on soundness, and one coarser than the pure footprint is red on refinement.
 
   _Boundary:_ Sampled over the domain's generator only, never over all scripts; what `footprint_in_sound` proves of the model, this certifies of the domain's own engine and ops.
+
+- <a id="row-footprint-in-configurations"></a>**`footprint-in-configurations`** — `Conformance.footprintLaws`, 1 case · fuaran-core#676
+
+  `Ops.footprintIn` keeps its promise in every configuration of the engine: under no policy, a grammar, references and both, each over a plain and a keyed scope, two generated scripts that each apply from the base and that it calls independent both apply in either order and reach one tree, and a pair the pure footprint calls independent it calls independent. `Conformance.footprintLaws` certifies the first half at a domain's own tree, over a grammar, references and a keyed scope it builds from the drawn tree, and demands an independent pair of each.
+
+  _Boundary:_ Sampled over generated script pairs, never over all scripts. The rewrites `footprintLaws` draws keep a node's own content, so a domain whose rewrites change a kind or a declaration certifies those through `Conformance.footprintInLawsAt` over its own ops and policy. This is the only evidence for the keyed scope, which no model states.
 
 - <a id="row-container-laws"></a>**`container-laws`** — `Conformance.containerLaws`, 5 cases · fuaran-core#161
 

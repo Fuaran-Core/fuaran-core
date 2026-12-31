@@ -116,6 +116,50 @@ type StreamWitness<'Op, 'State, 'Rej> =
 /// Fable-clean default) for SHA-256 at its boundary while keeping cross-host parity.
 type HashFn = string -> string -> string
 
+/// The chain hashes this package ships, by name (Phase 765; DECISIONS.md D296.4). A record read by a party
+/// that does not otherwise fix the chain's hash carries one of these names beside its encoding's; the
+/// attestation is that record. Closed: a host's own `HashFn` has no name here. It is not
+/// `DigestAlgorithm`, which names a content digest.
+[<RequireQualifiedAccess>]
+type ChainHash =
+    /// 32-bit FNV-1a, `OpStream.defaultHash`. It resists no forger: a chain that lands on a chosen head is
+    /// found in under a second (docs/default-hash-and-invocation-key.md). The name is here so that a record
+    /// made under it can be read; nothing mints an attestation or a descriptor under it (D302.1).
+    | Fnv1a32
+    /// SHA-256 as lower-case hex, `OpStream.sha256Hash`.
+    | Sha256
+
+/// The `ChainHash` companions (Phase 765): the closed set, the name a record carries, and the function
+/// each names.
+[<RequireQualifiedAccess>]
+[<CompilationRepresentation(CompilationRepresentationFlags.ModuleSuffix)>]
+module ChainHash =
+
+    /// Every named chain hash.
+    let all: ChainHash list = [ ChainHash.Fnv1a32; ChainHash.Sha256 ]
+
+    /// The name a record carries: `fnv1a-32` or `sha256`.
+    let name (hash: ChainHash) : string =
+        match hash with
+        | ChainHash.Fnv1a32 -> "fnv1a-32"
+        | ChainHash.Sha256 -> "sha256"
+
+    /// The chain hash a name declares, or `None` for any other string (case-sensitive: `name >> tryParse`
+    /// is `Some`, and nothing else is).
+    let tryParse (name: string) : ChainHash option =
+        match name with
+        | "fnv1a-32" -> Some ChainHash.Fnv1a32
+        | "sha256" -> Some ChainHash.Sha256
+        | _ -> None
+
+    /// The function a name declares: `ChainHash.hashFn h` is a `HashFn`. Both digest `prev + "|" + payload`.
+    let hashFn (hash: ChainHash) (prev: string) (payload: string) : string =
+        let joined = prev + "|" + payload
+
+        match hash with
+        | ChainHash.Fnv1a32 -> Hash.fnv1a joined
+        | ChainHash.Sha256 -> Hash.sha256Hex joined
+
 /// How this package builds the pre-images it hashes (fuaran#255 — finding F4; one value with the
 /// encoding profile since Phase 516): the chain-*payload* binding `Payload seq actor opJson ->
 /// payload`, the genesis sentinel for the first record's `PrevHash`, and the JSON string spelling
@@ -323,15 +367,28 @@ module StreamConfig =
         + opJson
         + "}"
 
-    /// The canonical config — the `{seq,actor,op}` envelope over the typed actor, the `""` genesis, and
-    /// every control character in a pre-image's strings spelled `\u00xx` (the spelling since `0.33.0`,
-    /// `Wire`'s `EncodingProfile.V2`). What `OpStream.canonical` builds a stream over.
-    let canonical: StreamConfig =
-        { Payload = payloadAs JsonString.quote
-          Genesis = ""
-          Quote = JsonString.quote }
+    /// The config an encoding profile names (Phase 764, DECISIONS.md D296.1) — the one map from the name a
+    /// store declares to the bytes its chain hashes: the `{seq,actor,op}` envelope over the typed actor, the
+    /// `""` genesis, and the pre-image's strings spelled as the profile spells them. What a profile's config
+    /// writes never moves: a new rule is a new `EncodingProfile` case, answered here by a new config.
+    let ofProfile (profile: EncodingProfile) : StreamConfig =
+        let quote =
+            match profile with
+            | EncodingProfile.V1 -> JsonString.quoteLegacy
+            | EncodingProfile.V2 -> JsonString.quote
 
-    /// The **pre-Phase-287** config (`0.30.0` through `0.32.0`; `Wire`'s `EncodingProfile.V1`) — the
+        { Payload = payloadAs quote
+          Genesis = ""
+          Quote = quote }
+
+    /// The canonical config: `ofProfile EncodingProfile.V2`, every control character in a pre-image's
+    /// strings spelled `\u00xx`. **It is `V2`'s bytes for good (Phase 764, DECISIONS.md D323): it does not
+    /// follow `EncodingProfile.current`,** so a store that passes it by name keeps verifying when the live
+    /// rule moves. A store that wants a later rule names that profile through `ofProfile`. What
+    /// `OpStream.canonical` builds a stream over, and `EncodingProfileVectors` pins both names.
+    let canonical: StreamConfig = ofProfile EncodingProfile.V2
+
+    /// The **pre-Phase-287** config (`0.30.0` through `0.32.0`), `ofProfile EncodingProfile.V1` — the
     /// same `{seq,actor,op}` envelope over the same typed `Actor` object, but with `\n`, `\r` and `\t`
     /// inside the strings it spells written as the short escapes rather than `\u000a` / `\u000d` /
     /// `\u0009`, in the actor of the chain payload, the actor of a DAG node id and a capture's tags
@@ -342,10 +399,7 @@ module StreamConfig =
     /// such a stream the rehash is a no-op that reproduces every hash — which is the case for every
     /// store this package's own tests and consumers have written. The rehash proves that rather than
     /// assuming it: verifying an unmigrated control-free store under `canonical` already passes.
-    let legacyEscape: StreamConfig =
-        { Payload = payloadAs JsonString.quoteLegacy
-          Genesis = ""
-          Quote = JsonString.quoteLegacy }
+    let legacyEscape: StreamConfig = ofProfile EncodingProfile.V1
 
     /// The **pre-fuaran#320** config — it folded the actor as a *bare JSON string* (`"actor":"alice"`)
     /// rather than the typed object. The `from` stream of a migration for a store persisted before the
@@ -502,20 +556,26 @@ module OpStream =
     /// (Phase 531; a value-identical copy lived here before, held equal by `ParityVectors`). **Portable
     /// is meant literally** — value-identical on .NET and under Fable, so a browser replaying a chain a
     /// server wrote computes the same hashes. That was not true before `0.6.0`; see `Hash.mul32`.
-    let defaultHash: HashFn = fun prev payload -> Hash.fnv1a (prev + "|" + payload)
+    ///
+    /// It is the chain hash named `fnv1a-32` (`ChainHash.Fnv1a32`, Phase 765). It binds nothing against a
+    /// forger, so an attestation and a sealed descriptor refuse it (DECISIONS.md D302.1).
+    let defaultHash: HashFn =
+        fun prev payload -> ChainHash.hashFn ChainHash.Fnv1a32 prev payload
 
     /// The named SHA-256 chain hash (Phase 315): lower-case hex SHA-256 over the UTF-8 bytes of
     /// `prevHash + "|" + payload` — the same join `defaultHash` folds, under a cryptographic digest.
     /// The `HashFn` a host passes where a chain must resist a forged second pre-image, which FNV-1a
-    /// cannot. It is `fun prev payload -> Hash.sha256Hex (prev + "|" + payload)` — the text kernel's
-    /// digest itself since Phase 531, and the function several consumers wrote by hand, so each copy
-    /// is replaceable by this name without moving one persisted hash.
+    /// cannot. It is the chain hash named `sha256` (`ChainHash.Sha256`, Phase 765),
+    /// `Hash.sha256Hex (prev + "|" + payload)`: the text kernel's digest itself since Phase 531, and the
+    /// function several consumers wrote by hand, so each copy is replaceable by this name without moving one
+    /// persisted hash.
     ///
     /// **Over ill-formed text it inherits the platform's replacement**, as `Hash.sha256Hex` does: a
     /// lone surrogate in an actor or an op's encoding is hashed as U+FFFD, so two records differing
     /// only there share a digest. A `HashFn` is total and cannot refuse; a writer that must rule
     /// that out checks its strings before it appends (`Hash.trySha256Hex` names the unit).
-    let sha256Hash: HashFn = fun prev payload -> Hash.sha256Hex (prev + "|" + payload)
+    let sha256Hash: HashFn =
+        fun prev payload -> ChainHash.hashFn ChainHash.Sha256 prev payload
 
     /// A stream over an explicit config (Phase 516): a legacy profile's (`StreamConfig.legacyEscape`,
     /// `StreamConfig.legacyActor`) or a host's own. The `Stream` record spelled as a function, so the
@@ -530,7 +590,8 @@ module OpStream =
           Witness = w }
 
     /// The canonical stream (Phase 516): `w` hashed by `hashFn` under `StreamConfig.canonical` — what
-    /// every stream a host writes today is.
+    /// every stream a host writes today is. Like that config it is `V2`'s bytes for good (Phase 764); a
+    /// stream under another profile is `ofConfig (StreamConfig.ofProfile p)`.
     let canonical (hashFn: HashFn) (w: StreamWitness<'Op, 'State, 'Rej>) : Stream<'Op, 'State, 'Rej> =
         ofConfig StreamConfig.canonical hashFn w
 

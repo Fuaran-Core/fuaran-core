@@ -521,6 +521,21 @@ module Dag =
     /// `drainNodes` over the whole DAG.
     let private drainBy (key: DagNode<'Op> -> 'K) (dag: T<'Op>) : string list * string list = drainNodes key dag.Nodes
 
+    /// The break of a DAG whose drain left `unplaced` (Phase 824), in id order as every drain answers it:
+    /// the ordinally smallest of them, and the first of its parents that is unplaced too. There is one,
+    /// because a node is unplaced exactly when a parent the DAG holds is.
+    let private cyclicBreak (dag: T<'Op>) (unplaced: string list) : DagBreak option =
+        match unplaced with
+        | [] -> None
+        | id :: _ ->
+            let left = Set.ofList unplaced
+
+            Some
+                { NodeId = id
+                  Reason = DagBreakReason.Cyclic
+                  Expected = ""
+                  Got = dag.Nodes[id].Parents |> List.find (fun p -> Set.contains p left) }
+
     /// `firstBreak` with the actor spelled by `actorText` in each recomputed id (Phase 360).
     let private firstBreakAs
         (actorText: Actor -> string)
@@ -550,32 +565,42 @@ module Dag =
                           Expected = ""
                           Got = missing }
                 | None -> None)
+        |> Option.orElseWith (fun () -> cyclicBreak dag unplaced)
 
     /// The first integrity fault in the DAG under stream `s` (Phase 296; one verb over the stream since
     /// Phase 516): a node whose id is not the content hash of its (parents, actor, op) under `s`'s hash,
-    /// witness and actor spelling, or a parent the DAG does not hold. `None` for an intact DAG. A store
-    /// minted under `0.30.0`'s spelling is verified by a stream over `StreamConfig.legacyEscape`.
-    /// Localises what `verifyDag` only reports as a boolean, so `fromJsonlVerified` / an operator can
-    /// say *where*.
+    /// witness and actor spelling, a parent the DAG does not hold, or a node that never drains because it
+    /// lies on or below a cycle of parents. `None` for an intact DAG. A store minted under `0.30.0`'s
+    /// spelling is verified by a stream over `StreamConfig.legacyEscape`. Localises what `verifyDag` only
+    /// reports as a boolean, so `fromJsonlVerified` / an operator can say *where*.
     ///
     /// **The scan is TOPOLOGICAL since Phase 311** — the whole DAG's drain (`drainBy`, smallest id first
     /// among the ready nodes), then any node on or below a cycle in id order — so where a DAG holds
     /// several faults the one named is the EARLIEST in its history, never whichever id sorts first. It
-    /// was the id order until `0.34.0`; which nodes are faulty, and `verifyDag`'s verdict, are unchanged.
+    /// was the id order until `0.34.0`.
+    ///
+    /// **A cycle is a break under every hash since Phase 824** (DECISIONS.md D302.2, D324): a store whose
+    /// ids recompute can still hold one, since under the 32-bit default a node that is its own parent is a
+    /// fixed point found in under a second. It is judged last, once no node fails a check of its own, so
+    /// every store that broke before breaks at the same node for the same reason. No node on or below a
+    /// cycle comes before the rest, so there "earliest" is the ordinal order of the ids (UTF-16 code
+    /// units, `String.CompareOrdinal`): the break names the smallest id the drain left, which may lie
+    /// below the cycle rather than on it, and `Got` is that node's first parent, in the order stored, that
+    /// the drain left too.
     let firstBreak (s: Stream<'Op, 'State, 'Rej>) (dag: T<'Op>) : DagBreak option =
         firstBreakAs (StreamConfig.spellActor s.Config) s.HashFn s.Witness dag
 
     /// Verify the DAG under stream `s`: every node's id is the content hash of its (parents, actor, op),
-    /// and every parent exists — generalises the linear `OpStream.verifyChain` to a DAG. Re-expressed
-    /// over `firstBreak`, one definition of integrity, localising or boolean.
+    /// every parent exists, and every node drains, so no node is its own ancestor — generalises the linear
+    /// `OpStream.verifyChain` to a DAG. Re-expressed over `firstBreak`, one definition of integrity,
+    /// localising or boolean.
     let verifyDag (s: Stream<'Op, 'State, 'Rej>) (dag: T<'Op>) : bool = firstBreak s dag |> Option.isNone
 
     /// The one cyclic-history answer (Phase 529; four spellings before — a head id, three unplaced
     /// lists and a sentence): every node a drain could not place, because it lies on or below a cycle,
-    /// in id order. Only a hand-built or unverified load can hold one: `fromJsonlVerified`'s
-    /// content-hash gate makes a forged cycle impossible. `tryTopoOrder`, `totalOrderBy`, `ranks`, the
-    /// replays (`ReplayFault.Cyclic`, `ReplayAllFault.Cyclic`) and `rehash` (`RehashFault.Cyclic`) all
-    /// answer it, so two of them can be compared.
+    /// in id order. Only a hand-built or unverified load can hold one: `firstBreak` names a cycle as a
+    /// break, so `fromJsonlVerified` refuses it. `tryTopoOrder`, `totalOrderBy`, `ranks` and the replays
+    /// (`ReplayFault.Cyclic`, `ReplayAllFault.Cyclic`) all answer it, so two of them can be compared.
     type Cyclic =
         {
             /// The nodes the drain left unplaced — on or below a cycle — in id order; never empty.
@@ -674,8 +699,8 @@ module Dag =
     /// the topo order is total — so two convergent histories over the same node set replay to the same
     /// state. `Error(ReplayFault.UnknownHead h)` for a head the DAG does not hold,
     /// `Error(ReplayFault.Cyclic c)` when the closure is not fully orderable (a hand-crafted or
-    /// tampered load — `fromJsonlVerified`'s content-hash gate makes a forged cycle impossible), and
-    /// `Error(ReplayFault.Rejected …)` on a domain rejection.
+    /// tampered load; `fromJsonlVerified` refuses one), and `Error(ReplayFault.Rejected …)` on a domain
+    /// rejection.
     ///
     /// Written over `replayClosure` at one root since Phase 329, which is exactly the fold it always
     /// was: the drain of one head's closure is `tryTopoOrder`'s.
@@ -1036,14 +1061,14 @@ module Dag =
     /// **Structural only — this does NOT verify integrity, and never answers `Broken`.** Nodes are
     /// keyed by their *stored* id; a tampered id, a dangling parent, or a cycle decodes to a clean `Ok`
     /// here. Run `verifyDag` afterwards (or use `fromJsonlVerified`, Phase 13) to recompute content ids
-    /// and confirm every parent exists before trusting the DAG.
+    /// and confirm every parent exists and every node drains before trusting the DAG.
     let fromJsonl (w: StreamWitness<'Op, 'State, 'Rej>) (text: string) : Result<T<'Op>, StreamLoadFault<DagBreak>> =
         match readCarried w text with
         | Error f -> Error(StreamLoadFault.Unreadable(None, f))
         | Ok(carried, lineOf) -> settle (fun _ -> None) lineOf carried
 
     /// `fromJsonl` + the integrity gate (Phase 13): parses structurally, then runs `firstBreak` so a
-    /// tampered id, a dangling parent, or a (hash-impossible-to-forge, so id-mismatching) cycle is
+    /// tampered id, a dangling parent, or a cycle (whatever hash its ids recompute under, Phase 824) is
     /// `StreamLoadFault.Broken` with the first `DagBreak`, instead of a silently-corrupt `Ok`.
     ///
     /// **The DAG is verified before any op must decode (Phase 416).** A node the witness cannot decode
@@ -2121,8 +2146,9 @@ module Dag =
         | UnknownNode of nodeId: string
         /// The seal does not recompute from the carried node and state: the recomputed seal, the carried one.
         | Seal of expected: string * got: string
-        /// A node's own integrity fault, exactly as `firstBreak` reports it: a tampered node, or a parent
-        /// the DAG does not hold where the history may not be truncated — after the checkpoint's node.
+        /// A node's own integrity fault, exactly as `firstBreak` reports it: a tampered node, a parent
+        /// the DAG does not hold where the history may not be truncated — after the checkpoint's node — or
+        /// a node on or below a cycle.
         | Node of DagBreak
         /// A node that is neither at or behind the checkpoint's node nor descends from it: history the
         /// checkpoint does not cover (a second root, a branch from before the checkpoint).
@@ -2433,10 +2459,11 @@ module Dag =
     /// (`verifyCheckpoint`'s breaks), then each node in id order — a content id that does not recompute
     /// (`Node`, `ContentIdMismatch`); after the checkpoint's node, a parent the DAG does not hold (`Node`,
     /// `MissingParent`), since nothing after the checkpoint may be truncated; and a node neither at or
-    /// behind the checkpoint's node nor after it (`Uncovered`). Behind the checkpoint's node a missing
-    /// parent is the truncation, and is not a fault. `None` for an intact history: a DAG `compactAt`
-    /// produced, every append onto it, and the full DAG itself when every node is at, behind or after the
-    /// checkpoint's node.
+    /// behind the checkpoint's node nor after it (`Uncovered`). Last, once no node breaks on its own, a
+    /// cycle, named as `firstBreak` names it (`Node`, `Cyclic`; Phase 824). Behind the checkpoint's node a
+    /// missing parent is the truncation, and is not a fault. `None` for an intact history: a DAG
+    /// `compactAt` produced, every append onto it, and the full DAG itself when every node is at, behind
+    /// or after the checkpoint's node.
     ///
     /// Each node id is recomputed under stream `s` (Phase 760; D296.1), as `firstBreak` recomputes it —
     /// `s`'s hash and witness, and the actor spelled as `s`'s config spells it (`nodeId s`) — so a DAG
@@ -2480,6 +2507,11 @@ module Dag =
                     None
                 else
                     Some(CheckpointBreak.Uncovered id))
+            |> Option.orElseWith (fun () ->
+                drainBy (fun _ -> 0) dag
+                |> snd
+                |> cyclicBreak dag
+                |> Option.map CheckpointBreak.Node)
 
     /// `firstBreakFromIn` over the stream `OpStream.canonical hashFn w` builds: each node id recomputed
     /// with the actor spelled by `Actor.encode`, the spelling since `0.33.0`.
@@ -2749,7 +2781,7 @@ module Dag =
     /// `loadLanes` + the integrity gate (Phase 416): the union is verified as `verifyLanes` verifies it
     /// BEFORE any op must decode — a node the witness cannot decode is hashed over its stored op text — so
     /// a lane store answers exactly one of three things about its history. `Broken` with the first
-    /// `LaneBreak`: a content id that does not recompute or a parent that does not resolve, damage,
+    /// `LaneBreak`: a content id that does not recompute, a parent that does not resolve or a cycle, damage,
     /// whatever else is wrong. `Undecodable`, every site named by lane, line and node id: the store is
     /// intact and the witness predates some of its ops — the store was written by a newer host. `Ok`: the
     /// store, verified. The lane-set faults of `loadLanes` come first.
@@ -3024,8 +3056,6 @@ module Dag =
         /// first break. A history that does not verify is not re-blessed under a new hash
         /// or a new encoding.
         | Unverified of DagBreak
-        /// Nodes no drain places — a cycle: the one `Cyclic` answer.
-        | Cyclic of cyclic: Cyclic
         /// Two nodes mint one id under the `into` stream: the target hash collides, at that id.
         | Collision of nodeId: string
 
@@ -3050,36 +3080,6 @@ module Dag =
             Ids: Map<string, string>
         }
 
-    /// The re-mint `rehash` performs (Phase 360 factored it out of Phase 311's form): refuse
-    /// a `sourceBreak`, then rebuild every node in topological order at the id `idOf` mints, each
-    /// parent id replaced by its new one, keyed by `encode` for the collision check.
-    let private remint
-        (sourceBreak: DagBreak option)
-        (idOf: string list -> Actor -> 'Op -> string)
-        (encode: 'Op -> string)
-        (dag: T<'Op>)
-        : Result<Rehashed<'Op>, RehashFault> =
-        match sourceBreak with
-        | Some b -> Error(RehashFault.Unverified b)
-        | None ->
-            match totalOrderBy (fun _ -> 0) dag with
-            | Error c -> Error(RehashFault.Cyclic c)
-            | Ok order ->
-                let rec go (d: T<'Op>) (ids: Map<string, string>) =
-                    function
-                    | [] -> Ok { Dag = d; Ids = ids }
-                    | (id: string) :: rest ->
-                        let n = dag.Nodes[id]
-                        let parents = n.Parents |> List.map (fun p -> ids[p])
-                        let id' = idOf parents n.Actor n.Op
-
-                        match addNodeAs id' encode n.Actor n.Op parents d with
-                        | Ok wr when Map.count wr.Dag.Nodes = Map.count d.Nodes -> Error(RehashFault.Collision id')
-                        | Ok wr -> go wr.Dag (Map.add id id' ids) rest
-                        | Error _ -> Error(RehashFault.Collision id')
-
-                go empty Map.empty order
-
     /// Re-mint the DAG from one stream to another (Phase 311; one verb over two streams since Phase 516):
     /// verify it under `from` — a break is `RehashFault.Unverified`, and nothing is re-minted — then
     /// re-derive every node's id under `into`, parents first, each child's parent ids with it.
@@ -3088,14 +3088,31 @@ module Dag =
     /// default to a host's SHA-256), their actor spelling (`StreamConfig.legacyEscape` to
     /// `StreamConfig.canonical`), or their witness's `Encode` (a store whose op encoder rendered through
     /// `Json.renderWith EncodingProfile.V1` before `0.33.0`); only the witnesses' `Encode` is read. The
-    /// result verifies under `into`, and the rehash back is the source again. A cycle is
-    /// `RehashFault.Cyclic`; two nodes landing on one new id is `RehashFault.Collision`.
+    /// result verifies under `into`, and the rehash back is the source again. A cycle is a break of the
+    /// source, so it is `Unverified` too; two nodes landing on one new id is `RehashFault.Collision`.
     let rehash
         (from: Stream<'Op, 'State, 'Rej>)
         (into: Stream<'Op, 'State, 'Rej>)
         (dag: T<'Op>)
         : Result<Rehashed<'Op>, RehashFault> =
-        remint (firstBreak from dag) (fun ps a op -> nodeId into ps a op) into.Witness.Encode dag
+        match firstBreak from dag with
+        | Some b -> Error(RehashFault.Unverified b)
+        | None ->
+            let rec go (d: T<'Op>) (ids: Map<string, string>) =
+                function
+                | [] -> Ok { Dag = d; Ids = ids }
+                | (id: string) :: rest ->
+                    let n = dag.Nodes[id]
+                    let parents = n.Parents |> List.map (fun p -> ids[p])
+                    let id' = nodeId into parents n.Actor n.Op
+
+                    match addNodeAs id' into.Witness.Encode n.Actor n.Op parents d with
+                    | Ok wr when Map.count wr.Dag.Nodes = Map.count d.Nodes -> Error(RehashFault.Collision id')
+                    | Ok wr -> go wr.Dag (Map.add id id' ids) rest
+                    | Error _ -> Error(RehashFault.Collision id')
+
+            // a DAG that verifies drains, so its placed nodes are all of its nodes, parents first
+            go empty Map.empty (drainBy (fun _ -> 0) dag |> fst)
 
     /// `rehash` over a lane store (Phase 311): the union re-minted, and every node's lane carried to its
     /// new id.
@@ -3125,26 +3142,65 @@ module Dag =
     type DagAttestFault =
         /// The DAG holds no node with this id.
         | UnknownNode of nodeId: string
+        /// The names do not admit an attestation of this node (Phase 765): the chain hash is `fnv1a-32`, or the
+        /// node's id does not recompute under them.
+        | Refused of AttestRefusal
 
-    /// Attest a node of the DAG — usually a head — as `party` (Phase 311): the sink signs
-    /// `Attestation.attestationSubject hashFn party headId`, and since the node id is a hash over its whole
-    /// ancestor closure one signature covers that history. `Ok None` from the no-op sink; `Error
-    /// UnknownNode` for an id the DAG does not hold. Integrity is a separate act, as for the linear
-    /// stream: verify the DAG (`verifyDag`, `verifyLanes`) before attesting it.
+    /// Why a named attestation of a node was refused (Phase 765).
+    [<RequireQualifiedAccess>]
+    type DagNamedAttestationFault =
+        /// The DAG holds no node with this id.
+        | UnknownNode of nodeId: string
+        /// The attestation does not verify for this node.
+        | Attestation of NamedAttestationFault
+
+    /// Is `n`'s id the one the encoding and the chain hash named give it?
+    let private idHolds (encoding: EncodingProfile) (chainHash: ChainHash) (encode: 'Op -> string) (n: DagNode<'Op>) =
+        nodeHashAs
+            (StreamConfig.spellActor (StreamConfig.ofProfile encoding))
+            (ChainHash.hashFn chainHash)
+            encode
+            n.Parents
+            n.Actor
+            n.Op = n.Id
+
+    /// Attest a node of the DAG — usually a head — as `party` (Phase 311), under the encoding and the chain hash
+    /// the DAG was written under, by name (Phase 765): the sink signs `Attestation.attestationSubjectIn` of the
+    /// two, the party and `headId`, and since the node id is a hash over its whole ancestor closure one
+    /// signature covers that history. `Ok None` from the no-op sink; `Error UnknownNode` for an id the DAG does
+    /// not hold; `Error (Refused _)` under `fnv1a-32`, or for a node whose id does not recompute under the names.
+    /// The integrity of the rest of the history is a separate act, as for the linear stream: verify the DAG
+    /// (`verifyDag`, `verifyLanes`) before attesting it.
     let attestHead
         (sink: IAttestationSink)
-        (hashFn: HashFn)
+        (encoding: EncodingProfile)
+        (chainHash: ChainHash)
+        (encode: 'Op -> string)
         (party: Actor)
         (dag: T<'Op>)
         (headId: string)
-        : Result<Attestation option, DagAttestFault> =
-        if not (dag.Nodes.ContainsKey headId) then
-            Error(DagAttestFault.UnknownNode headId)
-        else
-            Ok(sink.Sign(Attestation.attestationSubject hashFn party headId))
+        : Result<NamedAttestation option, DagAttestFault> =
+        match Map.tryFind headId dag.Nodes, chainHash with
+        | None, _ -> Error(DagAttestFault.UnknownNode headId)
+        | Some _, ChainHash.Fnv1a32 ->
+            Error(DagAttestFault.Refused(AttestRefusal.LegacyChainHash(ChainHash.name chainHash)))
+        | Some node, ChainHash.Sha256 when not (idHolds encoding chainHash encode node) ->
+            Error(
+                DagAttestFault.Refused(
+                    AttestRefusal.NotUnderNames(EncodingProfile.name encoding, ChainHash.name chainHash)
+                )
+            )
+        | Some _, ChainHash.Sha256 ->
+            Attestation.attestationSubjectIn (StreamConfig.ofProfile encoding) (ChainHash.hashFn chainHash) party headId
+            |> sink.Sign
+            |> Option.map (fun signed ->
+                { Attestation = signed
+                  Encoding = Some(EncodingProfile.name encoding)
+                  ChainHash = Some(ChainHash.name chainHash) })
+            |> Ok
 
     /// Re-verify a party's attestation of a node (Phase 311): `true` only when the DAG holds `headId`, the
-    /// attestation names the subject `attestHead` would sign for this party and node, and the sink accepts
+    /// attestation signs `Attestation.attestationSubject hashFn party headId`, and the sink accepts
     /// it there — an attestation by another party, or of another node, is refused before the sink is asked.
     let verifyAttestation
         (sink: IAttestationSink)
@@ -3159,3 +3215,59 @@ module Dag =
         dag.Nodes.ContainsKey headId
         && attestation.Head = subject
         && sink.Verify attestation subject
+
+    let private verifyNamedBy
+        (names: NamedAttestation -> Result<EncodingProfile * ChainHash, NamedAttestationFault>)
+        (sink: IAttestationSink)
+        (encode: 'Op -> string)
+        (party: Actor)
+        (named: NamedAttestation)
+        (dag: T<'Op>)
+        (headId: string)
+        : Result<unit, DagNamedAttestationFault> =
+        match Map.tryFind headId dag.Nodes with
+        | None -> Error(DagNamedAttestationFault.UnknownNode headId)
+        | Some node ->
+            names named
+            |> Result.bind (fun (encoding, chainHash) ->
+                let subject =
+                    Attestation.attestationSubjectIn
+                        (StreamConfig.ofProfile encoding)
+                        (ChainHash.hashFn chainHash)
+                        party
+                        headId
+
+                if not (idHolds encoding chainHash encode node) then
+                    Error(NamedAttestationFault.NotUnderNames(EncodingProfile.name encoding, ChainHash.name chainHash))
+                elif named.Attestation.Head <> subject then
+                    Error(NamedAttestationFault.NotThisSubject(named.Attestation.Head, subject))
+                elif not (sink.Verify named.Attestation subject) then
+                    Error NamedAttestationFault.SignatureRefused
+                else
+                    Ok())
+            |> Result.mapError DagNamedAttestationFault.Attestation
+
+    /// Verify a named attestation of a node (Phase 765), as `Attestation.verifyNamedAs` verifies one of a
+    /// chain's head: the DAG holds the node; both names are known and the hash is not `fnv1a-32`; the node's id
+    /// recomputes under them; the attestation signs this party's subject over it; the sink accepts it.
+    let verifyNamed
+        (sink: IAttestationSink)
+        (encode: 'Op -> string)
+        (party: Actor)
+        (named: NamedAttestation)
+        (dag: T<'Op>)
+        (headId: string)
+        : Result<unit, DagNamedAttestationFault> =
+        verifyNamedBy Attestation.namesOf sink encode party named dag headId
+
+    /// `verifyNamed` for a reader that accepts a node id hashed under `fnv1a-32`, named or, in a record made
+    /// before `0.50.0`, unnamed: `Attestation.verifyNamedAcceptingLegacyHash` says what such a record is worth.
+    let verifyNamedAcceptingLegacyHash
+        (sink: IAttestationSink)
+        (encode: 'Op -> string)
+        (party: Actor)
+        (named: NamedAttestation)
+        (dag: T<'Op>)
+        (headId: string)
+        : Result<unit, DagNamedAttestationFault> =
+        verifyNamedBy Attestation.namesOfAcceptingLegacyHash sink encode party named dag headId

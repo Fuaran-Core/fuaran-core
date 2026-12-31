@@ -1233,12 +1233,17 @@ module Ops =
     //     ancestor is caught because a removal now content-writes its whole subtree, and the move of
     //     an ancestor commutes with an in-place rewrite — the theorem is what says the read is not
     //     needed.
+    //   - beyond the plain engine (Phase 676, D327), added to whichever arm stands (`beyondPlain`):
+    //     under a grammar a rewrite reads its structural parent; under a keyed scope a rewrite
+    //     content-writes the keyed subtrees it replaces; under references a rewrite or a removal
+    //     content-writes the declarations it drops. Nothing under `Policy.none` over an unkeyed scope.
     //   - a target absent from the state (inserted later in the same script, named by an op that does
     //     not apply, or held in a keyed position the structural walk does not reach): the pure arm.
     //
     // Two in-place edits of different nodes, anywhere in the tree, are therefore independent; an
     // in-place edit beside the removal of its ancestor is not (its target is in the removed set);
-    // and no pair the pure footprint frees is refused here (`FootprintIn.footprint_in_refines`).
+    // and, the insert and reorder arms being the pure ones under every policy and scope, no pair the
+    // pure footprint frees is refused here (`FootprintIn.footprint_in_policy_refines`).
 
     /// The base-aware arm of one non-batch op, read from its view of the state (Phase 512): `None`
     /// where the pure arm stands (see above).
@@ -1286,6 +1291,71 @@ module Ops =
                     ContentWrites = Set.add target incoming }
         | _ -> None
 
+    /// What a base-aware arm adds where the scope or the policy makes the op touch more than the
+    /// plain engine does (Phase 676, D327), read through the walk the SCOPE locates by. Each clause
+    /// is a read the engine really makes or a content it really destroys:
+    ///   - a grammar: a rewrite READS its structural parent, whose kind decides whether the rewritten
+    ///     node is a legal child;
+    ///   - a keyed scope: a rewrite CONTENT-WRITES every id of the keyed subtrees it replaces;
+    ///   - references: a rewrite or a removal CONTENT-WRITES each declaration its content stops
+    ///     making, and a rewrite READS every reference its keyed payload brings in (the payload's own
+    ///     are `referenceReads`'). The declaration is written whether or not another node makes it too:
+    ///     two ops that each drop one of two declarations of a name are each admitted and not both.
+    /// Empty under `Policy.none` over an unkeyed scope, for an op the tree does not hold, and for the
+    /// other three ops, which change no kind and drop no declaration.
+    let private beyondPlain
+        (policy: Policy<'Node, 'Id>)
+        (s: Walks<'Node, 'Id>)
+        (op: SkeletonOp<'Node, 'Id>)
+        (t: 'Node)
+        : Footprint =
+        let keys (xs: 'Id list) =
+            xs |> List.map s.Ids.ToString |> Set.ofList
+
+        let keyedNodes (n: 'Node) =
+            match s.Keyed with
+            | Some keyedOf -> keyedOf n |> List.collect (Tree.preorder s.Locate)
+            | None -> []
+
+        let ofRefs (read: RefWitness<'Node, 'Id> -> 'Node -> 'Id list) (nodes: 'Node list) =
+            match policy.Refs with
+            | Some refw -> nodes |> List.collect (read refw) |> keys
+            | None -> Set.empty
+
+        match op with
+        | _ when policy.Grammar.IsNone && policy.Refs.IsNone && s.Keyed.IsNone -> Footprint.empty
+        | UpdateNode node ->
+            match Tree.tryFind s.Locate s.Ids (s.Edit.Id node) t with
+            | None -> Footprint.empty
+            | Some existing ->
+                let replaced = keyedNodes existing
+                let incoming = keyedNodes node
+
+                let parent =
+                    policy.Grammar
+                    |> Option.bind (fun _ -> structuralParentOf s (s.Edit.Id node) t)
+                    |> Option.map s.Edit.Id
+                    |> Option.toList
+
+                let dropped =
+                    Set.difference
+                        (ofRefs _.DeclsOf (existing :: replaced))
+                        (ofRefs _.DeclsOf (updated s.Edit existing node :: incoming))
+
+                { Footprint.empty with
+                    Reads = Set.union (keys parent) (ofRefs _.RefsOf incoming)
+                    ContentWrites = Set.union (replaced |> List.map s.Edit.Id |> keys) dropped }
+        | RemoveNode target ->
+            match Tree.tryFind s.Locate s.Ids target t with
+            | None -> Footprint.empty
+            | Some sub ->
+                { Footprint.empty with
+                    ContentWrites = ofRefs _.DeclsOf (Tree.preorder s.Locate sub) }
+        | InsertChild _
+        | MoveNode _
+        | ReorderChildren _
+        | Batch _ -> Footprint.empty
+
     // The resolution LOCATES through the structural walk in both forms (a node held in, or below, a
     // keyed position is absent to it and takes the pure arm), and the script is threaded through
     // `engine`, which the unkeyed form hands the very view the resolution read.
@@ -1295,6 +1365,7 @@ module Ops =
         (engine: OpView<'Node, 'Id> -> 'Node -> Result<'Node, Rejection<'Id>>)
         (ids: 'Node -> 'Id list)
         (introduced: 'Node -> 'Id list)
+        (beyond: SkeletonOp<'Node, 'Id> -> 'Node -> Footprint)
         (baseTree: 'Node)
         (ops: SkeletonOp<'Node, 'Id> list)
         : Footprint =
@@ -1314,7 +1385,9 @@ module Ops =
             | Some t, _ ->
                 let v = view s op t
 
-                resolvedFootprint s ids introduced v t |> Option.defaultValue (purely [ op ]),
+                resolvedFootprint s ids introduced v t
+                |> Option.defaultValue (purely [ op ])
+                |> Footprint.union (beyond op t),
                 engine v t |> Result.toOption
 
         // the script is the batch of its ops, threaded the same way
@@ -1334,11 +1407,15 @@ module Ops =
     /// container capability — the tree every script the keyed engine accepts reaches; the resolution
     /// still locates structurally (D166). A policy's `Refs` adds `footprint`'s reference reads.
     ///
-    /// **Its soundness is the plain engine's (D262.3).** The arms resolve what the plain engine reads,
-    /// and the theorems model that engine alone. Under a `Grammar` (a rewrite reads its parent's
-    /// kind), under `Refs` (a rewrite or a removal drops declarations, by name) and under a keyed
-    /// scope (a rewrite replaces its node's keyed subtrees) it can report independent a pair that
-    /// does not commute; the pure `footprint` refuses each such pair.
+    /// **It keeps the promise under every policy and scope (Phase 676, D327).** Two scripts that each
+    /// apply to `baseTree` under `policy` and `scope`, and that `independent` calls independent here,
+    /// both apply in either order and reach one tree. What the plain engine does not touch is named by
+    /// a further address: under a `Grammar` a rewrite reads its structural parent; under `Refs` a
+    /// rewrite or a removal content-writes each declaration it drops, by name; under a keyed scope a
+    /// rewrite content-writes the ids of the keyed subtrees it replaces. Under `Policy.none` over an
+    /// unkeyed scope the footprint is exactly the plain one. A script that does not apply on its own is
+    /// outside the promise, as it is for `footprint`. The policy's witnesses are read as functions of a
+    /// node's own content, not of its child list.
     let footprintIn
         (policy: Policy<'Node, 'Id>)
         (scope: OpScope<'Node, 'Id>)
@@ -1347,10 +1424,19 @@ module Ops =
         : Footprint =
         let w = scope.Nodes
         let idw = scope.Ids
+        let beyond = beyondPlain policy (walksOf scope)
 
         match scope.Keyed with
         | None ->
-            footprintInOver w idw (applyView (fun _ -> true) (plainScope w idw)) (Tree.ids w) (fun _ -> []) baseTree ops
+            footprintInOver
+                w
+                idw
+                (applyView (fun _ -> true) (plainScope w idw))
+                (Tree.ids w)
+                (fun _ -> [])
+                beyond
+                baseTree
+                ops
         | Some keyw ->
             footprintInOver
                 w
@@ -1358,6 +1444,7 @@ module Ops =
                 (fun v t -> applyWith (fun _ -> true) (keyedScope keyw w idw) v.Op t)
                 (Tree.idsKeyed w keyw)
                 (fun n -> keyw.KeyedChildren n |> List.collect (Tree.idsKeyed w keyw))
+                beyond
                 baseTree
                 ops
         |> withReferenceReads policy scope ops

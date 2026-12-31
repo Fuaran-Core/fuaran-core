@@ -20,8 +20,11 @@ type EffectCapture =
     {
         /// Zero-based position in the capture chain, independent of any op stream's `Seq`.
         Seq: int
-        /// The effect-identity key. Replay consumes captures in order and refuses one whose `Eff` is not
-        /// the effect requested.
+        /// The effect's identity. Replay consumes captures in order and refuses one whose `Eff` is not
+        /// the effect requested, so it tells apart exactly what this text does. For an invocation of a seam
+        /// it is the pre-image (`Capability.invocationPreimage`, `Query.invocationPreimage`,
+        /// `Query.invocationPreimagePage`), never the invocation KEY: a key ends in a 32-bit hash, and a
+        /// second invocation with one key would be answered with the first one's value (Phase 825).
         Eff: string
         /// The determinism label the value was captured under — never `deterministic`, which captures
         /// nothing. Strict replay compares it exactly with the label requested.
@@ -51,6 +54,34 @@ type Attestation =
         /// The host's signature token. Core never inspects it; only the sink's `Verify` does.
         Signature: string
     }
+
+/// An attestation with the two names its subject was computed under (Phase 765; DECISIONS.md D326): the
+/// encoding's, as `EncodingProfile.name` writes it, and the chain hash's, as `ChainHash.name` does. Every
+/// attestation Core mints is one of these. A host persists the two names beside the attestation's own members,
+/// so a reader that did not write the chain can tell which rule and which hash to recompute the subject by.
+///
+/// The names are not inside the signature. Nothing is trusted on their word: a named verification recomputes the
+/// signed chain's tip under them, so a record whose names were changed or removed is refused.
+type NamedAttestation =
+    {
+        /// What the sink signed.
+        Attestation: Attestation
+        /// The encoding's name. `None`, in a record made before `0.50.0`, reads as `v2` for good.
+        Encoding: string option
+        /// The chain hash's name. `None`, in a record made before `0.50.0`, reads as `fnv1a-32`, the default
+        /// hash then.
+        ChainHash: string option
+    }
+
+/// Why an attestation or a descriptor was not minted (Phase 765).
+[<RequireQualifiedAccess>]
+type AttestRefusal =
+    /// The chain hash named is `fnv1a-32`, under which a signed head or a seal binds nothing: a chain that lands
+    /// on it is found in under a second (DECISIONS.md D302.1).
+    | LegacyChainHash of chainHash: string
+    /// What was to be signed does not recompute under the names given. The chain was written under another
+    /// encoding or another hash; a host's own `HashFn` has no name, so an attestation over it is refused here.
+    | NotUnderNames of encoding: string * chainHash: string
 
 /// The cryptographic-attestation seam (fuaran#320), following the default-no-op portability-interface
 /// pattern (mirrors `IFuaranTelemetrySink` et al.). Core stays FSharp.Core-only + Fable-clean: the
@@ -131,6 +162,27 @@ type AttestationFault =
     /// The sink does not accept the signature over the seal.
     | SignatureRefused
 
+/// Why a named attestation was refused (Phase 765), in the order the checks run: the names, the chain, what was
+/// signed, the signature.
+[<RequireQualifiedAccess>]
+type NamedAttestationFault =
+    /// The record names an encoding this version does not know.
+    | UnknownEncoding of name: string
+    /// The record names a chain hash this version does not know.
+    | UnknownChainHash of name: string
+    /// The record names `fnv1a-32`, or names no chain hash and so reads as it. Only a verb whose name ends in
+    /// `AcceptingLegacyHash` reads such a record (DECISIONS.md D302.1).
+    | LegacyChainHash of name: string
+    /// The chain's last record, or the DAG's node, does not recompute under the names: it was written under
+    /// another encoding or another hash.
+    | NotUnderNames of encoding: string * chainHash: string
+    /// The attestation signs another subject than this party's over this head.
+    | NotThisSubject of signed: string * subject: string
+    /// The descriptor's own refusal, as `Attestation.verifyDescriptor` names it.
+    | Descriptor of AttestationFault
+    /// The sink does not accept the signature over the subject.
+    | SignatureRefused
+
 /// Why STRICT replay refused a request (Phase 301, `EffectCapture.replayEffectStrict`). The lenient
 /// `replayEffect` falls back to the live source when the journal is exhausted, so a journal whose
 /// tail was cut off still replays — with live values leaking in and no signal. The strict form names
@@ -159,7 +211,7 @@ type CaptureReplayFault =
 /// answers, which for an asynchronous body is later than the attempt and may be never.
 [<RequireQualifiedAccess>]
 type CapturePhase =
-    /// The invocation was about to run its body. Its value is `null`.
+    /// The invocation was about to run its body. The capture's value is the invocation's identity.
     | Attempted
     /// The body answered a value; the capture's value is the domain codec's encoding of it.
     | Completed
@@ -170,8 +222,10 @@ type CapturePhase =
 /// an invocation under its invocation key rather than at its position. `Key` is the invocation key
 /// (`Capability.invocationKey`, `Query.invocationKey`, `Query.invocationKeyPage`); `Occurrence` is
 /// which invocation under that key this is, counting from 0 in the order the attempts were journalled,
-/// so a session that makes the same call twice has two attempts and replays both. Chained exactly as
-/// `EffectCapture` is: `Hash` is the hash of `PrevHash` and the record's pre-image.
+/// so a session that makes the same call twice has two attempts and replays both. The key FINDS an
+/// attempt and does not decide whose it is: the attempt's `Value` carries the invocation's identity
+/// (Phase 825, DECISIONS.md D325), and replay compares it. Chained exactly as `EffectCapture` is: `Hash`
+/// is the hash of `PrevHash` and the record's pre-image.
 type KeyedCapture =
     {
         /// Zero-based position in this journal's chain.
@@ -184,8 +238,9 @@ type KeyedCapture =
         Determinism: string
         /// The phase this record moves the invocation into.
         Phase: CapturePhase
-        /// Raw JSON: `null` for an attempt, the encoded value for a completion, the reason as a JSON
-        /// string for a refusal.
+        /// Raw JSON: for an attempt, the invocation's identity as a JSON string (the SHA-256 of its
+        /// pre-image, 64 lowercase hex digits), or `null` in a record written before `0.50.0`, which
+        /// carries none; the encoded value for a completion; the reason as a JSON string for a refusal.
         Value: string
         /// The previous record's `Hash`, or the genesis on the first record.
         PrevHash: string
@@ -207,7 +262,8 @@ type CapturedEffect<'v> =
     }
 
 /// Why the keyed capture journal refused a request (Phase 318). Each verb names the cases it can
-/// raise: `settleEffectKeyed` the last two, `replayEffectKeyed` the first five.
+/// raise: `settleEffectKeyed` the last two, `replayEffectKeyed` the first six, `checkInvocation`
+/// `IdentityMismatch`, `Undecodable` and `NotAttempted`.
 [<RequireQualifiedAccess>]
 type KeyedCaptureFault =
     /// Replay asked for a key the journal holds no record of at all — the invocation was never
@@ -219,9 +275,13 @@ type KeyedCaptureFault =
     /// The attempt was journalled under another determinism label: the label requested, and the one
     /// recorded. Compared exactly.
     | LabelMismatch of key: string * requested: string * recorded: string
+    /// The attempt is another invocation's, whose key is this one's (Phase 825): the identity
+    /// requested, and the one recorded, each the SHA-256 of an invocation's pre-image.
+    | IdentityMismatch of key: string * requested: string * recorded: string
     /// The requested label is not a canonical determinism label (`EffectCapture.isDeterminismLabel`).
     | LabelNotCanonical of label: string
-    /// The completed value did not decode: the domain codec's reason.
+    /// The completed value did not decode: the domain codec's reason. Or a recorded refusal's reason, or
+    /// an attempt's identity, is not a JSON string.
     | Undecodable of reason: string
     /// Settling named an invocation the journal holds no attempt for.
     | NotAttempted of key: string * occurrence: int
@@ -279,7 +339,10 @@ module EffectCapture =
     /// returned and nothing is captured (a deterministic effect is reproducible from its inputs).
     /// `encode` is a per-call parameter (GP2 — no new witness field), so one log can hold captures
     /// of heterogeneous value types side by side. `Eff` identifies the boundary for the
-    /// seed-injection helper.
+    /// seed-injection helper. A host capturing a seam's invocation threads its PRE-IMAGE as `eff`, not
+    /// its key (`EffectCapture.Eff` says why), and so has the binding the keyed journal has. The
+    /// pre-image spells the arguments, so they are in the journal; a journal recorded with the key as
+    /// `eff` replays with the key.
     let captureEffect
         (cfg: StreamConfig)
         (hashFn: HashFn)
@@ -582,16 +645,84 @@ module KeyedCapture =
         |> List.filter (fun c -> c.Key = key && c.Phase = CapturePhase.Attempted)
         |> List.length
 
-    /// `beginEffectKeyed` from `cfg.Genesis`.
+    /// The attempt journalled under `key` at `occurrence`.
+    let private attemptAt (key: string) (occurrence: int) (captures: KeyedCapture list) : KeyedCapture option =
+        captures
+        |> List.tryFind (fun c -> c.Key = key && c.Occurrence = occurrence && c.Phase = CapturePhase.Attempted)
+
+    /// The settlement journalled under `key` at `occurrence`.
+    let private settlementAt (key: string) (occurrence: int) (captures: KeyedCapture list) : KeyedCapture option =
+        captures
+        |> List.tryFind (fun c -> c.Key = key && c.Occurrence = occurrence && c.Phase <> CapturePhase.Attempted)
+
+    /// The value of an attempt that carries no identity: every one written before `0.50.0`.
+    [<Literal>]
+    let private Unbound = "null"
+
+    /// The identity an attempt carries (Phase 825, DECISIONS.md D325): the SHA-256 of the invocation's
+    /// pre-image in UTF-8, as lowercase hex. UTF-8 writes every unpaired surrogate as `U+FFFD`, so two
+    /// ill-formed pre-images could share that digest; one holding such a unit is digested as UTF-16LE
+    /// behind its byte-order mark instead, whose first byte `FF` begins no UTF-8 text.
+    let private identityOf (invocation: string) : string =
+        match Hash.trySha256Hex invocation with
+        | Ok hex -> hex
+        | Error _ ->
+            Array.init (2 * invocation.Length + 2) (fun i ->
+                let u = if i < 2 then 0xFEFF else int invocation[i / 2 - 1]
+                byte (if i % 2 = 0 then u &&& 0xFF else u >>> 8))
+            |> Hash.sha256HexOfBytes
+
+    /// Why `attempt` is not an attempt of `invocation`, or `None`: an attempt that carries no identity
+    /// is not checked.
+    let private identityFault (invocation: string) (attempt: KeyedCapture) : KeyedCaptureFault option =
+        if attempt.Value = Unbound then
+            None
+        else
+            match Jsonl.unquote attempt.Value with
+            | Error _ ->
+                Some(KeyedCaptureFault.Undecodable("an attempt's identity is not a JSON string: " + attempt.Value))
+            | Ok recorded ->
+                let requested = identityOf invocation
+
+                if recorded = requested then
+                    None
+                else
+                    Some(KeyedCaptureFault.IdentityMismatch(attempt.Key, requested, recorded))
+
+    /// Journal an ATTEMPT under `key` (Phase 318), chained under `cfg`, and answer the occurrence it was
+    /// journalled at. `invocation` is the invocation's PRE-IMAGE (Phase 825): the text that names it
+    /// exactly, no hash taken (`Capability.invocationPreimage`, `Query.invocationPreimagePage`). The
+    /// attempt carries its SHA-256, never the text, so the journal does not hold the arguments; replay
+    /// under the same key answers this invocation and refuses any other.
     let beginEffectKeyed
         (cfg: StreamConfig)
         (hashFn: HashFn)
         (det: string)
         (key: string)
+        (invocation: string)
         (captures: KeyedCapture list)
         : int * KeyedCapture list =
         let occ = attemptsOf key captures
-        occ, appendKeyed cfg hashFn key occ det CapturePhase.Attempted "null" captures
+
+        occ, appendKeyed cfg hashFn key occ det CapturePhase.Attempted (Jsonl.jstr (identityOf invocation)) captures
+
+    /// Is the attempt journalled under `key` at `occurrence` an attempt of `invocation` (Phase 825)?
+    /// `NotAttempted` when the journal holds no such attempt, `IdentityMismatch` when it is another
+    /// invocation's, `Undecodable` when its identity is not a JSON string. An attempt written before
+    /// `0.50.0` carries no identity and is `Ok`, unchecked. What a caller that holds an invocation and
+    /// a ticket asks before it settles the one with the answer of the other.
+    let checkInvocation
+        (key: string)
+        (occurrence: int)
+        (invocation: string)
+        (captures: KeyedCapture list)
+        : Result<unit, KeyedCaptureFault> =
+        match attemptAt key occurrence captures with
+        | None -> Error(KeyedCaptureFault.NotAttempted(key, occurrence))
+        | Some attempt ->
+            match identityFault invocation attempt with
+            | Some fault -> Error fault
+            | None -> Ok()
 
     /// A settlement's phase and value: `Ok v` is `Completed` with `encode v`, `Error reason` is
     /// `Refused` with the reason as a JSON string.
@@ -600,7 +731,9 @@ module KeyedCapture =
         | Ok v -> CapturePhase.Completed, encode v
         | Error reason -> CapturePhase.Refused, Jsonl.jstr reason
 
-    /// `settleEffectKeyed` from `cfg.Genesis`.
+    /// SETTLE the attempt journalled under `key` at `occurrence` (Phase 318) with its outcome, under the
+    /// attempt's own label. The ticket names one attempt, so no identity is asked for; a caller that also
+    /// holds the invocation checks the two agree with `checkInvocation`.
     let settleEffectKeyed
         (cfg: StreamConfig)
         (hashFn: HashFn)
@@ -610,25 +743,25 @@ module KeyedCapture =
         (outcome: Result<'v, string>)
         (captures: KeyedCapture list)
         : Result<KeyedCapture list, KeyedCaptureFault> =
-        let mine (c: KeyedCapture) =
-            c.Key = key && c.Occurrence = occurrence
-
-        match captures |> List.tryFind (fun c -> mine c && c.Phase = CapturePhase.Attempted) with
+        match attemptAt key occurrence captures with
         | None -> Error(KeyedCaptureFault.NotAttempted(key, occurrence))
         | Some attempt ->
-            if captures |> List.exists (fun c -> mine c && c.Phase <> CapturePhase.Attempted) then
+            if (settlementAt key occurrence captures).IsSome then
                 Error(KeyedCaptureFault.AlreadySettled(key, occurrence))
             else
                 let phase, value = settlementOf encode outcome
                 Ok(appendKeyed cfg hashFn key occurrence attempt.Determinism phase value captures)
 
-    /// `captureEffectKeyed` from `cfg.Genesis`.
+    /// Journal an invocation (Phase 318): the attempt under `key`, carrying the identity of `invocation`
+    /// (`beginEffectKeyed`), then `effect`, then the settlement when it answers. A `deterministic` label
+    /// runs `effect` and journals nothing.
     let captureEffectKeyed
         (cfg: StreamConfig)
         (hashFn: HashFn)
         (encode: 'v -> string)
         (det: string)
         (key: string)
+        (invocation: string)
         (effect: unit -> Result<'v, string> option)
         (captures: KeyedCapture list)
         : CapturedEffect<'v> =
@@ -637,7 +770,7 @@ module KeyedCapture =
               Occurrence = 0
               Journal = captures }
         else
-            let occ, attempted = beginEffectKeyed cfg hashFn det key captures
+            let occ, attempted = beginEffectKeyed cfg hashFn det key invocation captures
 
             match effect () with
             | None ->
@@ -667,10 +800,18 @@ module KeyedCapture =
     /// `LabelNotCanonical`, a value the codec refuses `Undecodable`; the live `effect` runs for the
     /// `deterministic` label only, which never journals. Replaying calls under DIFFERENT keys in any
     /// order answers each the same.
+    ///
+    /// `invocation` is the pre-image `beginEffectKeyed` was handed (Phase 825). The key finds the
+    /// attempt and the identity decides it: an attempt of another invocation under this key is
+    /// `IdentityMismatch`, after the label is compared and before any value is read, and the cursor does
+    /// not move. Two invocations sharing a key therefore replay in the order they were recorded and are
+    /// refused in any other. An attempt written before `0.50.0` carries no identity and is answered by
+    /// its key alone, as it always was.
     let replayEffectKeyed
         (decode: string -> Result<'v, string>)
         (det: string)
         (key: string)
+        (invocation: string)
         (effect: unit -> Result<'v, string> option)
         (cursor: Map<string, int>)
         (captures: KeyedCapture list)
@@ -686,32 +827,31 @@ module KeyedCapture =
             match mine with
             | [] -> Error(KeyedCaptureFault.NoCapture key)
             | _ ->
-                match
-                    mine
-                    |> List.tryFind (fun c -> c.Occurrence = occ && c.Phase = CapturePhase.Attempted)
-                with
-                | None -> Error(KeyedCaptureFault.Exhausted(key, attemptsOf key captures))
+                match attemptAt key occ mine with
+                | None -> Error(KeyedCaptureFault.Exhausted(key, attemptsOf key mine))
                 | Some attempt when attempt.Determinism <> det ->
                     Error(KeyedCaptureFault.LabelMismatch(key, det, attempt.Determinism))
-                | Some _ ->
-                    let next = Map.add key (occ + 1) cursor
+                | Some attempt ->
+                    match identityFault invocation attempt with
+                    | Some fault -> Error fault
+                    | None ->
+                        let next = Map.add key (occ + 1) cursor
 
-                    match
-                        mine
-                        |> List.tryFind (fun c -> c.Occurrence = occ && c.Phase <> CapturePhase.Attempted)
-                    with
-                    | None -> Ok(None, next)
-                    | Some c when c.Phase = CapturePhase.Completed ->
-                        match decode c.Value with
-                        | Ok v -> Ok(Some(Ok v), next)
-                        | Error reason -> Error(KeyedCaptureFault.Undecodable reason)
-                    | Some c ->
-                        // The scanner's own `unquote` (Phase 530): the value is ONE JSON string, read to its
-                        // last character, where a private copy wrapped it in an object and parsed a line.
-                        match Jsonl.unquote c.Value with
-                        | Ok reason -> Ok(Some(Error reason), next)
-                        | Error _ ->
-                            Error(KeyedCaptureFault.Undecodable("a refusal's reason is not a JSON string: " + c.Value))
+                        match settlementAt key occ mine with
+                        | None -> Ok(None, next)
+                        | Some c when c.Phase = CapturePhase.Completed ->
+                            match decode c.Value with
+                            | Ok v -> Ok(Some(Ok v), next)
+                            | Error reason -> Error(KeyedCaptureFault.Undecodable reason)
+                        | Some c ->
+                            // The scanner's own `unquote` (Phase 530): the value is ONE JSON string, read to
+                            // its last character, where a private copy wrapped it in an object and parsed a line.
+                            match Jsonl.unquote c.Value with
+                            | Ok reason -> Ok(Some(Error reason), next)
+                            | Error _ ->
+                                Error(
+                                    KeyedCaptureFault.Undecodable("a refusal's reason is not a JSON string: " + c.Value)
+                                )
 
     /// The first chain fault in a keyed journal, or `None` — through the one chain walker, from
     /// `cfg.Genesis`, so a keyed break localises exactly as an op break does.
@@ -749,7 +889,9 @@ module KeyedCapture =
 
         ok
 
-    /// `verifyKeyedCaptures` from `cfg.Genesis`.
+    /// The journal is intact: its chain walks from `cfg.Genesis` (`firstKeyedCaptureBreak`) and its
+    /// attempts and settlements pair. An attempt's identity is inside its record's hash, so an edited or
+    /// removed one breaks the chain; whose identity it is, only a replay or `checkInvocation` asks.
     let verifyKeyedCaptures (cfg: StreamConfig) (hashFn: HashFn) (captures: KeyedCapture list) : bool =
         (firstKeyedCaptureBreak cfg hashFn captures).IsNone
         && keyedPairingHolds captures
@@ -866,12 +1008,54 @@ module AttestationDescriptor =
         + encodeIn cfg d.State
         + "}"
 
-    /// `claim` sealed at `anchor`, the anchor of the segment it covers, under the chain hash of `s`
-    /// — the stream the segment is verified against — with the claim spelled as `s`'s config spells it
-    /// (`encodeIn s.Config`, Phase 760). The segment is not read: the claim's `Head` is the signer's
-    /// statement, and `firstFault` is what holds it to the records.
-    let seal (s: Stream<'Op, 'State, 'Rej>) (anchor: Anchor) (claim: AttestationClaim) : AttestationDescriptor =
-        Sealed.sealOver (preimageIn s.Config) SnapshotMode.Strict s.HashFn anchor claim
+    /// The one sealing step, under a config and a chain hash.
+    let internal sealIn
+        (cfg: StreamConfig)
+        (hashFn: HashFn)
+        (anchor: Anchor)
+        (claim: AttestationClaim)
+        : AttestationDescriptor =
+        Sealed.sealOver (preimageIn cfg) SnapshotMode.Strict hashFn anchor claim
+
+    /// `claim` sealed at `anchor`, the anchor of the segment it covers, under the chain hash and the encoding
+    /// named, which are the segment's stream's: the seal is `ChainHash.hashFn chainHash`'s, over the claim as
+    /// `encodeIn (StreamConfig.ofProfile encoding)` spells it. `fnv1a-32` is refused
+    /// (`AttestRefusal.LegacyChainHash`, Phase 765): a seal under it binds nothing. The segment is not read: the
+    /// claim's `Head` is the signer's statement, and `firstFault` is what holds it to the records.
+    let seal
+        (encoding: EncodingProfile)
+        (chainHash: ChainHash)
+        (anchor: Anchor)
+        (claim: AttestationClaim)
+        : Result<AttestationDescriptor, AttestRefusal> =
+        match chainHash with
+        | ChainHash.Fnv1a32 -> Error(AttestRefusal.LegacyChainHash(ChainHash.name chainHash))
+        | ChainHash.Sha256 -> Ok(sealIn (StreamConfig.ofProfile encoding) (ChainHash.hashFn chainHash) anchor claim)
+
+    /// `firstFault` over the three members of the stream it reads.
+    let internal firstFaultIn
+        (cfg: StreamConfig)
+        (hashFn: HashFn)
+        (encode: 'Op -> string)
+        (d: AttestationDescriptor)
+        (segment: OpRecord<'Op> list)
+        : DescriptorFault option =
+        if d.Mode <> SnapshotMode.Strict then
+            Some DescriptorFault.NotStrict
+        else
+            let shape = ChainShape.records cfg encode
+
+            match Sealed.firstBreakOver (preimageIn cfg) hashFn shape d segment with
+            | Some b -> Some(DescriptorFault.Broken b)
+            | None ->
+                let tip = ChainShape.tip shape d.Anchor segment
+
+                if tip.Seq <> d.State.Head.Seq then
+                    Some(DescriptorFault.RangeMismatch(d.State.Head.Seq, tip.Seq))
+                elif tip.PrevHash <> d.State.Head.PrevHash then
+                    Some(DescriptorFault.HeadMismatch(d.State.Head.PrevHash, tip.PrevHash))
+                else
+                    None
 
     /// The first way `d` fails to describe `segment` — the records of `s` from the descriptor's
     /// anchor: a non-`Strict` mode; the seal, recomputed under `s` (its hash and its config's spelling of
@@ -884,27 +1068,18 @@ module AttestationDescriptor =
         (d: AttestationDescriptor)
         (segment: OpRecord<'Op> list)
         : DescriptorFault option =
-        if d.Mode <> SnapshotMode.Strict then
-            Some DescriptorFault.NotStrict
-        else
-            let shape = ChainShape.records s.Config s.Witness.Encode
-
-            match Sealed.firstBreakOver (preimageIn s.Config) s.HashFn shape d segment with
-            | Some b -> Some(DescriptorFault.Broken b)
-            | None ->
-                let tip = ChainShape.tip shape d.Anchor segment
-
-                if tip.Seq <> d.State.Head.Seq then
-                    Some(DescriptorFault.RangeMismatch(d.State.Head.Seq, tip.Seq))
-                elif tip.PrevHash <> d.State.Head.PrevHash then
-                    Some(DescriptorFault.HeadMismatch(d.State.Head.PrevHash, tip.PrevHash))
-                else
-                    None
+        firstFaultIn s.Config s.HashFn s.Witness.Encode d segment
 
 /// Attestation of a chain's head (fuaran#320; the party-bound forms Phase 311; the public module since
 /// Phase 516): sign the head through a host's `IAttestationSink`, and re-verify a signature against the
 /// head a chain has now. Every verb that reads a head reads it under the config the chain was written
 /// under, whose genesis is the head of an empty chain.
+///
+/// Since Phase 765 a mint takes the encoding and the chain hash BY NAME and answers a `NamedAttestation`
+/// carrying both; it derives the config and the function from the names, and holds what it signs to them. There
+/// are two ways to verify. The named verbs (`verifyNamed` and its party, descriptor and DAG forms) read the names
+/// off the record. The verbs that take a `HashFn` or a `Stream` read none: a host that knows its chain's hash,
+/// its own digest included, verifies through them, as does every record made before the names existed.
 [<RequireQualifiedAccess>]
 [<CompilationRepresentation(CompilationRepresentationFlags.ModuleSuffix)>]
 module Attestation =
@@ -916,14 +1091,6 @@ module Attestation =
         { new IAttestationSink with
             member _.Sign _ = None
             member _.Verify _ _ = false }
-
-    /// Attest the current head of a chain at a commit / publish boundary (fuaran#320). Signs the head
-    /// hash via `sink` — O(commits), not O(ops), since the hash-chain already binds every prior op
-    /// into the head. `None` from the no-op sink. The signed `Attestation` plus deterministic replay
-    /// is the replay-as-provenance contract: a verifier re-derives the head from the op log, then
-    /// `verifyAttestation`s the signature against it.
-    let attestHead (sink: IAttestationSink) (cfg: StreamConfig) (records: OpRecord<'Op> list) : Attestation option =
-        sink.Sign(OpStream.head cfg records)
 
     /// Re-verify an attestation against a chain's *current* head (fuaran#320). Independent
     /// re-verification: a third party recomputes the head from the records (`verifyChain` proves the
@@ -942,8 +1109,7 @@ module Attestation =
     /// attested which head. The `attest|` prefix keeps the pre-image apart from a lane DAG node's
     /// (`Actor.encode actor + "|" + …`, which opens with `{`), so a subject is never a node id by the
     /// spelling of its pre-image. The sink signs and verifies this string exactly as it signs a bare
-    /// head; `KeyId` still names the key, the party names who vouches. The bodies are here, not in
-    /// `Capture.fs`: they are compositions of `head` and the sink, and carry no state of their own.
+    /// head; `KeyId` still names the key, the party names who vouches.
     ///
     /// `attestationSubjectIn cfg` spells the party as `cfg` spells an actor (`StreamConfig.spellActor`,
     /// Phase 760); `attestationSubject` is it under `StreamConfig.canonical`, the bytes since Phase 311.
@@ -954,21 +1120,80 @@ module Attestation =
     let attestationSubject (hashFn: HashFn) (party: Actor) (head: string) : string =
         attestationSubjectIn StreamConfig.canonical hashFn party head
 
-    /// `attestHead` by a named party (Phase 311): signs `attestationSubject hashFn party (head
-    /// records)`. `None` from the no-op sink.
-    let attestHeadAs
-        (sink: IAttestationSink)
+    /// Does the chain's last record recompute under `cfg` and `hashFn`? True of an empty chain, whose head is
+    /// the genesis and no hash. The records behind the tip are `OpStream.verifyChain`'s to walk.
+    let private tipHolds
         (cfg: StreamConfig)
         (hashFn: HashFn)
+        (encode: 'Op -> string)
+        (records: OpRecord<'Op> list)
+        : bool =
+        match List.tryLast records with
+        | None -> true
+        | Some r -> OpStream.chainHashOf cfg hashFn r.Seq r.Actor (encode r.Op) r.PrevHash = r.Hash
+
+    /// The one mint: refuse the legacy hash, hold what is signed to the names, sign the subject computed under
+    /// them, and record them.
+    let private mint
+        (sink: IAttestationSink)
+        (encoding: EncodingProfile)
+        (chainHash: ChainHash)
+        (holds: StreamConfig -> HashFn -> bool)
+        (subject: StreamConfig -> HashFn -> string)
+        : Result<NamedAttestation option, AttestRefusal> =
+        let cfg = StreamConfig.ofProfile encoding
+        let hashFn = ChainHash.hashFn chainHash
+
+        match chainHash with
+        | ChainHash.Fnv1a32 -> Error(AttestRefusal.LegacyChainHash(ChainHash.name chainHash))
+        | ChainHash.Sha256 when not (holds cfg hashFn) ->
+            Error(AttestRefusal.NotUnderNames(EncodingProfile.name encoding, ChainHash.name chainHash))
+        | ChainHash.Sha256 ->
+            sink.Sign(subject cfg hashFn)
+            |> Option.map (fun signed ->
+                { Attestation = signed
+                  Encoding = Some(EncodingProfile.name encoding)
+                  ChainHash = Some(ChainHash.name chainHash) })
+            |> Ok
+
+    /// Attest the current head of a chain at a commit / publish boundary (fuaran#320), under the encoding and
+    /// the chain hash the chain was written under, by name. Signs the head hash via `sink`: O(commits), not
+    /// O(ops), since the hash-chain already binds every prior op into the head. `Ok None` from the no-op sink.
+    /// The signed attestation plus deterministic replay is the replay-as-provenance contract: a verifier
+    /// re-derives the head from the op log, then verifies the signature against it.
+    ///
+    /// Refused (Phase 765): under `fnv1a-32`; and over a chain whose last record does not recompute under the
+    /// two names, which is why the op's `encode` is taken. The rest of the chain is not walked, as before:
+    /// `OpStream.verifyChain` is that act, and comes first.
+    let attestHead
+        (sink: IAttestationSink)
+        (encoding: EncodingProfile)
+        (chainHash: ChainHash)
+        (encode: 'Op -> string)
+        (records: OpRecord<'Op> list)
+        : Result<NamedAttestation option, AttestRefusal> =
+        mint sink encoding chainHash (fun cfg hashFn -> tipHolds cfg hashFn encode records) (fun cfg _ ->
+            OpStream.head cfg records)
+
+    /// `attestHead` by a named party (Phase 311): signs `attestationSubjectIn cfg hashFn party (head records)`,
+    /// `cfg` and `hashFn` being the two names'. So a party is spelled as the encoding named spells it (before
+    /// Phase 765 it was always the canonical spelling), and `verifyNamedAs` reads it back the same way.
+    let attestHeadAs
+        (sink: IAttestationSink)
+        (encoding: EncodingProfile)
+        (chainHash: ChainHash)
+        (encode: 'Op -> string)
         (party: Actor)
         (records: OpRecord<'Op> list)
-        : Attestation option =
-        sink.Sign(attestationSubject hashFn party (OpStream.head cfg records))
+        : Result<NamedAttestation option, AttestRefusal> =
+        mint sink encoding chainHash (fun cfg hashFn -> tipHolds cfg hashFn encode records) (fun cfg hashFn ->
+            attestationSubjectIn cfg hashFn party (OpStream.head cfg records))
 
     /// `verifyAttestation` for a party's attestation (Phase 311): `true` only when the attestation
     /// names the subject this party's attestation of the chain's current head signs AND the sink
     /// accepts it there — so an attestation made by another party, or over another head, is refused
-    /// before the sink is asked.
+    /// before the sink is asked. The subject is the canonical one (`attestationSubject`) whatever `cfg` is,
+    /// as every record made before Phase 765 has it.
     let verifyAttestationAs
         (sink: IAttestationSink)
         (cfg: StreamConfig)
@@ -981,10 +1206,44 @@ module Attestation =
         attestation.Head = subject && sink.Verify attestation subject
 
     /// Sign a descriptor (Phase 491): the sink signs its seal, which binds the whole claim — stream,
-    /// range, head, party, algorithm, time, key and evidence — to the anchor it hangs from. `None` from
+    /// range, head, party, algorithm, time, key and evidence — to the anchor it hangs from. `Ok None` from
     /// the no-op sink. The claim's `KeyId` must name the key the sink signs with, or the attestation
-    /// is refused at `verifyDescriptor`.
-    let ofDescriptor (sink: IAttestationSink) (d: AttestationDescriptor) : Attestation option = sink.Sign d.Seal
+    /// is refused at verification. The names are the ones the descriptor was sealed under (Phase 765): `fnv1a-32`
+    /// is refused, and so is a seal that does not recompute under them.
+    let ofDescriptor
+        (sink: IAttestationSink)
+        (encoding: EncodingProfile)
+        (chainHash: ChainHash)
+        (d: AttestationDescriptor)
+        : Result<NamedAttestation option, AttestRefusal> =
+        mint
+            sink
+            encoding
+            chainHash
+            (fun cfg hashFn -> (AttestationDescriptor.sealIn cfg hashFn d.Anchor d.State).Seal = d.Seal)
+            (fun _ _ -> d.Seal)
+
+    /// `verifyDescriptor` over the three members of the stream it reads.
+    let private verifyDescriptorIn
+        (sink: IAttestationSink)
+        (cfg: StreamConfig)
+        (hashFn: HashFn)
+        (encode: 'Op -> string)
+        (attestation: Attestation)
+        (d: AttestationDescriptor)
+        (segment: OpRecord<'Op> list)
+        : Result<unit, AttestationFault> =
+        match AttestationDescriptor.firstFaultIn cfg hashFn encode d segment with
+        | Some f -> Error(AttestationFault.Descriptor f)
+        | None ->
+            if attestation.Head <> d.Seal then
+                Error(AttestationFault.NotThisSeal(attestation.Head, d.Seal))
+            elif attestation.KeyId <> d.State.KeyId then
+                Error(AttestationFault.KeyMismatch(d.State.KeyId, attestation.KeyId))
+            elif not (sink.Verify attestation d.Seal) then
+                Error AttestationFault.SignatureRefused
+            else
+                Ok()
 
     /// Verify an attestation of a descriptor over `segment`, the records of `s` from the descriptor's
     /// anchor (Phase 491): the descriptor describes the segment (`AttestationDescriptor.firstFault`),
@@ -998,14 +1257,154 @@ module Attestation =
         (d: AttestationDescriptor)
         (segment: OpRecord<'Op> list)
         : Result<unit, AttestationFault> =
-        match AttestationDescriptor.firstFault s d segment with
-        | Some f -> Error(AttestationFault.Descriptor f)
-        | None ->
-            if attestation.Head <> d.Seal then
-                Error(AttestationFault.NotThisSeal(attestation.Head, d.Seal))
-            elif attestation.KeyId <> d.State.KeyId then
-                Error(AttestationFault.KeyMismatch(d.State.KeyId, attestation.KeyId))
-            elif not (sink.Verify attestation d.Seal) then
-                Error AttestationFault.SignatureRefused
+        verifyDescriptorIn sink s.Config s.HashFn s.Witness.Encode attestation d segment
+
+    /// The encoding and the chain hash a record was made under, the legacy hash among them (Phase 765). A name
+    /// this version does not know is refused by name. A record with no encoding name reads as
+    /// `EncodingProfile.V2`, written here as that literal and never as `EncodingProfile.current`, which moves
+    /// (DECISIONS.md D296.3); one with no hash name reads as `fnv1a-32` (D296.4).
+    let namesOfAcceptingLegacyHash
+        (named: NamedAttestation)
+        : Result<EncodingProfile * ChainHash, NamedAttestationFault> =
+        let encoding =
+            match named.Encoding with
+            | None -> Ok EncodingProfile.V2
+            | Some n ->
+                match EncodingProfile.tryParse n with
+                | Some p -> Ok p
+                | None -> Error(NamedAttestationFault.UnknownEncoding n)
+
+        let chainHash =
+            match named.ChainHash with
+            | None -> Ok ChainHash.Fnv1a32
+            | Some n ->
+                match ChainHash.tryParse n with
+                | Some h -> Ok h
+                | None -> Error(NamedAttestationFault.UnknownChainHash n)
+
+        encoding |> Result.bind (fun p -> chainHash |> Result.map (fun h -> p, h))
+
+    /// `namesOfAcceptingLegacyHash`, with `fnv1a-32` refused, whether the record names it or names no hash.
+    let namesOf (named: NamedAttestation) : Result<EncodingProfile * ChainHash, NamedAttestationFault> =
+        namesOfAcceptingLegacyHash named
+        |> Result.bind (fun (encoding, chainHash) ->
+            match chainHash with
+            | ChainHash.Fnv1a32 -> Error(NamedAttestationFault.LegacyChainHash(ChainHash.name chainHash))
+            | ChainHash.Sha256 -> Ok(encoding, chainHash))
+
+    /// The one named verification of a chain's head: the names, the tip under them, the subject, the signature.
+    let private verifyHeadBy
+        (names: NamedAttestation -> Result<EncodingProfile * ChainHash, NamedAttestationFault>)
+        (subject: StreamConfig -> HashFn -> string -> string)
+        (sink: IAttestationSink)
+        (encode: 'Op -> string)
+        (named: NamedAttestation)
+        (records: OpRecord<'Op> list)
+        : Result<unit, NamedAttestationFault> =
+        names named
+        |> Result.bind (fun (encoding, chainHash) ->
+            let cfg = StreamConfig.ofProfile encoding
+            let hashFn = ChainHash.hashFn chainHash
+            let expected = subject cfg hashFn (OpStream.head cfg records)
+
+            if not (tipHolds cfg hashFn encode records) then
+                Error(NamedAttestationFault.NotUnderNames(EncodingProfile.name encoding, ChainHash.name chainHash))
+            elif named.Attestation.Head <> expected then
+                Error(NamedAttestationFault.NotThisSubject(named.Attestation.Head, expected))
+            elif not (sink.Verify named.Attestation expected) then
+                Error NamedAttestationFault.SignatureRefused
             else
-                Ok()
+                Ok())
+
+    let private bareHead (_: StreamConfig) (_: HashFn) (head: string) : string = head
+
+    let private byParty (party: Actor) (cfg: StreamConfig) (hashFn: HashFn) (head: string) : string =
+        attestationSubjectIn cfg hashFn party head
+
+    /// Verify a named attestation of a chain's current head (Phase 765), reading the encoding and the chain hash
+    /// off the record. In order: both names are known, and the hash is not `fnv1a-32`; the chain's last record
+    /// recomputes under them; the attestation signs this head; the sink accepts it. Walk the chain as well
+    /// (`OpStream.verifyChain`), as for `verifyAttestation`.
+    ///
+    /// A record made before the names existed names no hash, and is refused here as `LegacyChainHash`. One over
+    /// a SHA-256 chain verifies through `verifyAttestation`, as it always has.
+    let verifyNamed
+        (sink: IAttestationSink)
+        (encode: 'Op -> string)
+        (named: NamedAttestation)
+        (records: OpRecord<'Op> list)
+        : Result<unit, NamedAttestationFault> =
+        verifyHeadBy namesOf bareHead sink encode named records
+
+    /// `verifyNamed` for a reader that accepts a head hashed under `fnv1a-32`, named or, in a record made before
+    /// `0.50.0`, unnamed. Such an attestation says that the key signed this head and not that these are the
+    /// records it signed: another chain with the same head is found in under a second.
+    let verifyNamedAcceptingLegacyHash
+        (sink: IAttestationSink)
+        (encode: 'Op -> string)
+        (named: NamedAttestation)
+        (records: OpRecord<'Op> list)
+        : Result<unit, NamedAttestationFault> =
+        verifyHeadBy namesOfAcceptingLegacyHash bareHead sink encode named records
+
+    /// `verifyNamed` for a party's attestation (`attestHeadAs`): the subject is that party's over this head, the
+    /// party spelled as the encoding named spells it.
+    let verifyNamedAs
+        (sink: IAttestationSink)
+        (encode: 'Op -> string)
+        (party: Actor)
+        (named: NamedAttestation)
+        (records: OpRecord<'Op> list)
+        : Result<unit, NamedAttestationFault> =
+        verifyHeadBy namesOf (byParty party) sink encode named records
+
+    /// `verifyNamedAs` for a reader that accepts `fnv1a-32`, as `verifyNamedAcceptingLegacyHash` does.
+    let verifyNamedAsAcceptingLegacyHash
+        (sink: IAttestationSink)
+        (encode: 'Op -> string)
+        (party: Actor)
+        (named: NamedAttestation)
+        (records: OpRecord<'Op> list)
+        : Result<unit, NamedAttestationFault> =
+        verifyHeadBy namesOfAcceptingLegacyHash (byParty party) sink encode named records
+
+    let private verifyDescriptorBy
+        (names: NamedAttestation -> Result<EncodingProfile * ChainHash, NamedAttestationFault>)
+        (sink: IAttestationSink)
+        (encode: 'Op -> string)
+        (named: NamedAttestation)
+        (d: AttestationDescriptor)
+        (segment: OpRecord<'Op> list)
+        : Result<unit, NamedAttestationFault> =
+        names named
+        |> Result.bind (fun (encoding, chainHash) ->
+            verifyDescriptorIn
+                sink
+                (StreamConfig.ofProfile encoding)
+                (ChainHash.hashFn chainHash)
+                encode
+                named.Attestation
+                d
+                segment
+            |> Result.mapError NamedAttestationFault.Descriptor)
+
+    /// `verifyDescriptor` for a named attestation (Phase 765): the names are read as `verifyNamed` reads them,
+    /// and the seal and the segment are recomputed under them.
+    let verifyNamedDescriptor
+        (sink: IAttestationSink)
+        (encode: 'Op -> string)
+        (named: NamedAttestation)
+        (d: AttestationDescriptor)
+        (segment: OpRecord<'Op> list)
+        : Result<unit, NamedAttestationFault> =
+        verifyDescriptorBy namesOf sink encode named d segment
+
+    /// `verifyNamedDescriptor` for a reader that accepts `fnv1a-32`, as `verifyNamedAcceptingLegacyHash` does.
+    let verifyNamedDescriptorAcceptingLegacyHash
+        (sink: IAttestationSink)
+        (encode: 'Op -> string)
+        (named: NamedAttestation)
+        (d: AttestationDescriptor)
+        (segment: OpRecord<'Op> list)
+        : Result<unit, NamedAttestationFault> =
+        verifyDescriptorBy namesOfAcceptingLegacyHash sink encode named d segment

@@ -383,7 +383,7 @@ module Families =
           ("Conformance.attestationLawsAt", stream @ [ Takes.IAttestationSink ], capability, []),
           Guarded [ "signing outcome and op tamper" ],
           built "op and actor forgeries are built each iteration; its guard is on the signing outcome",
-          "Attestation.attestHead Attestation.verifyAttestation"
+          "Attestation.attestHead Attestation.verifyAttestation Attestation.verifyNamed Attestation.verifyNamedDescriptor"
           ("Conformance.compositionLawsAt", [ Takes.ArtifactWitness ], capability, []),
           Unconditional "each iteration composes a drawn pair and compares against the nested application",
           none "a compose Error only fails a law or is compared opaquely",
@@ -554,7 +554,7 @@ module Families =
           Unconditional "each iteration exercises accept, type-mismatch and unknown-param on a built declaration",
           built
               "type mismatch, unknown param, NoSuchQuery and ExecutionFailed are built, and so is a declaration naming a parameter twice and a typed resolver fault on every iteration's first page",
-          "Query.invocationKey Query.determinismTag Query.validateParams QueryCodec.encode QueryCodec.decode QueryCodec.encodeResult QueryCodec.decodeResult QueryCodec.encodeDeferredResult QueryCodec.decodeDeferredResult QueryRegistry.register QueryRegistry.dispatch QueryRegistry.dispatchWithArgs QueryRegistry.enumerate Query.invokePage Query.invocationKeyPage QueryRegistry.dispatchPage QueryRegistry.dispatchPageWith QueryRegistry.dispatchCapturedWith QueryRegistry.dispatchPageCapturedWith QueryRegistry.dispatchReplayedWith"
+          "Query.invocationKey Query.determinismTag Query.validateParams QueryCodec.encode QueryCodec.decode QueryCodec.encodeResult QueryCodec.decodeResult QueryCodec.encodeDeferredResult QueryCodec.decodeDeferredResult QueryRegistry.register QueryRegistry.dispatch QueryRegistry.dispatchWithArgs QueryRegistry.enumerate Query.invokePage Query.invocationKeyPage Query.invocationPreimagePage QueryRegistry.dispatchPage QueryRegistry.dispatchPageWith QueryRegistry.dispatchCapturedWith QueryRegistry.dispatchPageCapturedWith QueryRegistry.dispatchReplayedWith"
           ("Conformance.registryLaws", [], seam, []),
           Unconditional
               "each iteration queries matching and non-matching signatures on a built registry, and runs the four lifecycle verbs on all five registries",
@@ -578,9 +578,11 @@ module Families =
           "WriteGate.lockOnly WriteGate.allowOnly WriteGate.targetsOf WriteGate.decide WriteGate.applyGated WriteGate.guidance"
           ("Conformance.keyedCaptureLaws", [], seam, []),
           Unconditional
-              "each iteration records a drawn session, replays it shuffled across keys, tampers with it and dispatches through the seam",
-          built "NoCapture, Exhausted, NotAttempted and a policy refusal at the seam are built each iteration",
-          "KeyedCapture.beginEffectKeyed KeyedCapture.settleEffectKeyed KeyedCapture.captureEffectKeyed KeyedCapture.replayEffectKeyed KeyedCapture.firstKeyedCaptureBreak KeyedCapture.verifyKeyedCaptures CapabilityRegistry.dispatchCaptured CapabilityRegistry.dispatchReplayed QueryRegistry.dispatchCaptured QueryRegistry.dispatchPageCaptured QueryRegistry.dispatchReplayed"
+              "each iteration records a drawn session, replays it shuffled across keys and under another invocation's identity, tampers with it and dispatches through the seams",
+          built
+              "NoCapture, Exhausted, NotAttempted, IdentityMismatch and a policy refusal at the seam are built each iteration, and a colliding invocation at both seams once",
+
+          "KeyedCapture.beginEffectKeyed KeyedCapture.settleEffectKeyed KeyedCapture.captureEffectKeyed KeyedCapture.replayEffectKeyed KeyedCapture.checkInvocation KeyedCapture.firstKeyedCaptureBreak KeyedCapture.verifyKeyedCaptures CapabilityRegistry.dispatchCaptured CapabilityRegistry.dispatchReplayed QueryRegistry.dispatchCaptured QueryRegistry.dispatchPageCaptured QueryRegistry.dispatchReplayed QueryRegistry.settleCaptured"
           ("Conformance.packLoadingLaws", [], seam, []),
           Unconditional "each iteration loads a pack and refuses a stale pin and an unknown base",
           built "a stale-version pack and an unknown base are built",
@@ -636,8 +638,8 @@ module Families =
           "ChainBreakReason.ofString ChainBreakReason.toString OpStream.firstChainBreak EffectCapture.firstCaptureBreak"
           ("Conformance.dagBreakReasonLaws", [], seam, []),
           Unconditional
-              "each iteration BUILDS both break kinds on the DAG walk — a node whose op is tampered with its map key left alone, and a named parent deleted — rather than drawing them, and the family's own last law fails if either kind was not actually observed",
-          built "both break kinds are built each iteration",
+              "each iteration BUILDS all three break kinds on the DAG walk — a node whose op is tampered with its map key left alone, a named parent deleted, and a ring of parents whose ids recompute — rather than drawing them, and the family's own last law fails if any kind was not actually observed",
+          built "all three break kinds are built each iteration",
           "DagBreakReason.ofString DagBreakReason.toString Dag.firstBreak"
           ("Conformance.witnessSurfaceLaws", [], noWitness, []),
           Unconditional
@@ -667,7 +669,7 @@ module Families =
           Unconditional
               "a fixed vector corpus: every run evaluates every value, actor and capture vector under both profiles and the rendered table, so there is no sample that could miss one",
           none "every vector is an accepted rendering; no refused outcome is read",
-          "Json.renderWith Json.escapeWith EncodingProfile.name EncodingProfile.tryParse StreamConfig.spellActor Dag.nodeId EncodingProfileVectors.lines Canonical.write Canonical.tryWrite Canonical.isCanonical"
+          "Json.renderWith Json.escapeWith EncodingProfile.name EncodingProfile.tryParse Rendering.name Rendering.tryParse StreamConfig.ofProfile StreamConfig.spellActor Dag.nodeId EncodingProfileVectors.lines Canonical.write Canonical.tryWrite Canonical.isCanonical"
           ("EncodingProfileVectors.storedCodecLawsAt", [ Takes.Codec ], capability, []),
           Unconditional
               "the consumer's own stored texts, walked whole: every text is read, re-rendered under the declared profile and under every other, so there is no sample that could miss one",
