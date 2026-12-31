@@ -4580,7 +4580,7 @@ The definition is over the model's own tree and takes no parameter.
 
   _With:_ `parent_inv`.
 
-  _Boundary:_ Only for ops `apply` accepts on a well-formed tree. The second case is the source parent of a removed or moved node, the one written id `targetsOf` does not name. Within the model; that production computes `targets_of` is assumed (`write-gate-model-bridge`). The slot-write clause is carried only because `targetsOfOne` carries it: no skeleton op writes a slot, so it is empty for every footprint `op_fp` produces.
+  _Boundary:_ Only for ops `apply` accepts on a well-formed tree. The second case is the source parent of a removed or moved node, the one written id `targetsOf` does not name. Within the model; that production computes `targets_of` is assumed (`write-gate-model-bridge`). The slot-write clause is carried only because `targetsOfOne` carries it: no skeleton op writes a slot, so it is empty for every footprint `op_fp` produces. NOT COVERED: a keyed scope. The model's tree has no keyed position, so `targets_of` has no clause for the keyed subtrees an `UpdateNode` replaces, which `targetsOf` names under a keyed scope (fuaran-core#1015); under a scope that declares no keyed position production adds nothing.
 
 - <a id="row-write-gate-respects-lock"></a>**`write-gate-respects-lock`** — `gated_apply_respects_lock` · fuaran-core#362
 
@@ -4588,7 +4588,7 @@ The definition is over the model's own tree and takes no parameter.
 
   _With:_ `chain_has_parent`, `ancestor_on_path`.
 
-  _Boundary:_ Holds when `apply_gated` succeeds on a well-formed tree; which of several offending targets is named first is production's `Set` order, not the model's. What this row does NOT say, each proved as a witness: a lock does not pin the locked node's place under an UNLOCKED parent, whose child order is the parent's state (`lock_does_not_pin_sibling_place`); and no such theorem is stated for an allow-list, because removing or moving an allowed node rewrites the child list of a source parent the list does not cover (`allow_list_does_not_cover_the_source_parent`). Within the model; the code step is `write-gate-model-bridge`. Whether the allow-list should also require the source parent is a question about `WriteGate`, not one this model settles.
+  _Boundary:_ Holds when `apply_gated` succeeds on a well-formed tree; which of several offending targets is named first is production's `Set` order, not the model's. What this row does NOT say, each proved as a witness: a lock does not pin the locked node's place under an UNLOCKED parent, whose child order is the parent's state (`lock_does_not_pin_sibling_place`); and no such theorem is stated for an allow-list, because removing or moving an allowed node rewrites the child list of a source parent the list does not cover (`allow_list_does_not_cover_the_source_parent`). Within the model; the code step is `write-gate-model-bridge`. Whether the allow-list should also require the source parent is a question about `WriteGate`, not one this model settles. NOT COVERED: a keyed scope. The model's tree has no keyed position, so this theorem says nothing of a locked node held in one, or of a rewrite of its holder; that a gated script leaves such a node's subtree as it was is sampled by `Conformance.keyedApplyLawsAt` (fuaran-core#1015), not proved.
 
 **Rests on, or is bounded by:** [`write-gate-model-bridge`](#row-write-gate-model-bridge) (assumed).
 
@@ -5228,7 +5228,7 @@ The rows no model section carries. An `assumed` row is classed in the contract t
 
   _Assumes:_ WriteGate.targetsOf, decide and applyGated compute what TreeFrame.fst's targets_of, decide and apply_gated compute, read through the witness — sampled by Conformance.writeGateLaws.
 
-  _Boundary:_ Assumed, not proved: the law samples at a domain's witnesses and generator only. Closable by extracting the gate model beside `TreeOps` and running it against `WriteGate`, which nobody has taken.
+  _Boundary:_ Assumed, not proved: the law samples at a domain's witnesses and generator only. Closable by extracting the gate model beside `TreeOps` and running it against `WriteGate`, which nobody has taken. The step is assumed for a scope that declares no keyed position only: under a keyed scope `targetsOf` names more than `targets_of` does, and no write-gate row covers that.
 
 - <a id="row-column-vector-is-its-contents"></a>**`column-vector-is-its-contents`** — `model-bridge` · closes: `permanent` · fuaran-core#419
 

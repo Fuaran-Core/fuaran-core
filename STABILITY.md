@@ -1012,8 +1012,11 @@ and is sound over every operation, moves included (`footprint_in_sound`, the fiv
 Two scripts that each apply from the base under the policy and the scope, and that `independent` calls independent
 there, both apply in either order and reach one tree. A grammar, references and a keyed scope each add to what a step
 touches, and `Policy.none` over an unkeyed scope adds nothing. `WriteGate.targetsOf` is therefore `footprintIn`'s writes
-less a source parent only where no reference policy and no keyed scope stands: a dropped declaration and a replaced
-keyed subtree are not among the gate's targets. `Conformance.footprintLaws` certifies the promise under each.
+less a source parent only where no reference policy and no keyed scope stands: a dropped declaration is not among the
+gate's targets. `Conformance.footprintLaws` certifies the promise under each.
+
+**A lock holds on a node in a keyed position (Phase 1015, `0.50.0`, breaking, DECISIONS.md D329).** Under a keyed scope a
+rewrite writes every keyed subtree its node holds, so a lock anywhere in one refuses it (`Conformance.keyedApplyLawsAt`).
 
 - **A `RemoveNode` / `MoveNode` has an unknown source parent.** Removing or moving a node also rewrites
   its *source* parent's child-list, a tree fact the op does not carry, so the target lands in
