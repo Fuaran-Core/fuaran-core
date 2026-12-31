@@ -34,6 +34,27 @@ let ofMOpt (o: FStar_Pervasives_Native.option<'a>) : 'a option =
     | FStar_Pervasives_Native.Some v -> Some v
     | FStar_Pervasives_Native.None -> None
 
+/// Runs `f` on a thread with a stack the extracted models' unary recursion fits: a text at the decimal's
+/// digit limit overflows the default one.
+let onBigStack (f: unit -> 'a) : 'a =
+    let mutable result = Unchecked.defaultof<'a>
+    let mutable failure: exn = null
+
+    let body () =
+        try
+            result <- f ()
+        with e ->
+            failure <- e
+
+    let t = System.Threading.Thread(body, 128 * 1024 * 1024)
+    t.Start()
+    t.Join()
+
+    if not (isNull failure) then
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw()
+
+    result
+
 /// One model's answer to a vector, as the exporter renders answers: the F* module, the ladder row
 /// whose differential holds it to production, and the answer cell.
 type Answer =
@@ -416,15 +437,26 @@ module DecimalModel =
 
     /// `try_canonical`.
     let tryCanonical (s: string) : string option =
-        ModelDecimal.try_canonical (toSyms s) |> ofMOpt |> Option.map ofSyms
+        onBigStack (fun () -> ModelDecimal.try_canonical (toSyms s) |> ofMOpt |> Option.map ofSyms)
+
+    /// The class of a refusal over `texts`, read off the model's own `parts`: outside the grammar, or else
+    /// past the digit limit.
+    let refusalClass (texts: string list) : string =
+        let read (t: string) =
+            onBigStack (fun () -> ModelDecimal.parts (toSyms t) |> ofMOpt)
+
+        if texts |> List.exists (fun t -> (read t).IsNone) then
+            "notDecimal"
+        else
+            "pastDigitLimit"
 
     /// `compare`.
     let compare (a: string) (b: string) : int option =
-        ModelDecimal.compare (toSyms a) (toSyms b) |> ofMOpt |> Option.map int
+        onBigStack (fun () -> ModelDecimal.compare (toSyms a) (toSyms b) |> ofMOpt |> Option.map int)
 
     /// `add`.
     let add (a: string) (b: string) : string option =
-        ModelDecimal.add (toSyms a) (toSyms b) |> ofMOpt |> Option.map ofSyms
+        onBigStack (fun () -> ModelDecimal.add (toSyms a) (toSyms b) |> ofMOpt |> Option.map ofSyms)
 
     /// A decimal vector's model answer, its `expected` members as the exporter builds them.
     let answer (expected: (string * CorpusCell) list) : Answer option =

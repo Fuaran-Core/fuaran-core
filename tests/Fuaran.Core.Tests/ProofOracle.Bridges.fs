@@ -811,24 +811,7 @@ let units16 (codes: int list) : string =
 /// budget — so the differential runs on a thread with a stack sized for the corpus rather than
 /// shrinking the pool until it fits the default. Shrinking would silently narrow what the corpus
 /// leg certifies, and the fixture it would drop first is the deepest one.
-let onBigStack (f: unit -> 'a) : 'a =
-    let mutable result = Unchecked.defaultof<'a>
-    let mutable failure: exn = null
-
-    let body () =
-        try
-            result <- f ()
-        with e ->
-            failure <- e
-
-    let t = System.Threading.Thread(body, 128 * 1024 * 1024)
-    t.Start()
-    t.Join()
-
-    if not (isNull failure) then
-        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw()
-
-    result
+let onBigStack (f: unit -> 'a) : 'a = VectorOracle.onBigStack f
 
 let nextCanonSeed (r: int) : int = (r * 1103515245 + 12345) &&& 0x3FFFFFFF
 

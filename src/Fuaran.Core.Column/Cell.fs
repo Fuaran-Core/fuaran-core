@@ -96,7 +96,7 @@ module Cell =
     let isNull (c: Cell) : bool = c = Null
 
     /// A `Decimal` cell holding the canonical form of `text`, or `None` where `text` is not decimal
-    /// text (`DecimalText`). The way to build one. Since Phase 299 no entry point takes a hand-built
+    /// text or has more than `DecimalText.maxDigits` digits (`DecimalText`). The way to build one. Since Phase 299 no entry point takes a hand-built
     /// non-canonical cell at its word — `Table.validate` (and so `ColumnCodec.tryEncode`) refuses it,
     /// and `Column.aggregate` canonicalises it or refuses text that is not decimal at all — but a
     /// reader outside this package that keys on the text (a capture key) still takes it as found,
@@ -173,7 +173,8 @@ module Cell =
     /// text sorts chronologically); `Timestamp` CHRONOLOGICALLY (`TemporalText.compareInstants`,
     /// Phase 422) — not ordinally, which breaks once fraction lengths vary (`…12.5Z` is below `…12Z`
     /// as a string). Anything else — a `Decimal` beside a `Float` (`widens` refuses that
-    /// retype), two families, a `Null`, a `Decimal` whose text is not decimal — is `None`.
+    /// retype), two families, a `Null`, a `Decimal` whose text is not decimal or is past the digit
+    /// limit — is `None`.
     ///
     /// An ORDER, not an identity: `Int 1` and `Float 1.0` compare equal and have two `token`s.
     let compare (a: Cell) (b: Cell) : int option =
@@ -211,8 +212,8 @@ module Cell =
     /// `Int64`'s canonical digits (Phase 893; so `Int 1` and `Int64 1L` are two values), and `n:`.
     /// A float is `NaN`, `Inf` or `-Inf` when non-finite and `FloatLayout.canonical` otherwise, so
     /// NaN is one token and `-0.0` shares `0`'s — two floats share a token exactly when `compare`
-    /// says they are equal. A `Decimal` whose text is not decimal text keeps that text, so it never
-    /// shares a token with a decimal.
+    /// says they are equal. A `Decimal` whose text is not decimal text, or is past the digit limit, keeps
+    /// that text, so it never shares a token with a decimal.
     let token (c: Cell) : string =
         match c with
         | Int i -> "i:" + string i

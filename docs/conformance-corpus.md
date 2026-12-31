@@ -122,13 +122,13 @@ disagrees with it. The seven cases:
 
 | `case` | Input | A host must answer |
 |---|---|---|
-| `canonical` | `text` | the canonical form (K3) — or `notDecimal` for any text outside `-?[0-9]+(\.[0-9]+)?` with ASCII digits (K4: a leading `+`, a bare point, an exponent, a separator, white space, a non-ASCII digit) |
-| `compare` | `a`, `b` | the numeric `order`, `-1` / `0` / `1`, including pairs one double cannot tell apart — or `notDecimal` |
-| `add` | `a`, `b` | the exact canonical `sum`: carries through the point, widening carries, narrowing borrows, cancellation to an unsigned `0`, mixed signs in both orders, scales and magnitudes past any host decimal |
-| `toFloat` | `text` | the nearest double in the canonical float layout — or `pastFloatRange` where the magnitude is past the float range, never an infinity (K7) |
+| `canonical` | `text` | the canonical form (K3) — or `notDecimal` for any text outside `-?[0-9]+(\.[0-9]+)?` with ASCII digits (K4: a leading `+`, a bare point, an exponent, a separator, white space, a non-ASCII digit), or `pastDigitLimit` for decimal text whose canonical form has more than 4,096 digits (D328) |
+| `compare` | `a`, `b` | the numeric `order`, `-1` / `0` / `1`, including pairs one double cannot tell apart — or `notDecimal`, or `pastDigitLimit` |
+| `add` | `a`, `b` | the exact canonical `sum`: carries through the point, widening carries, narrowing borrows, cancellation to an unsigned `0`, mixed signs in both orders, scales and magnitudes past any host decimal — or `pastDigitLimit` where an operand or the exact sum is past the limit |
+| `toFloat` | `text` | the nearest double in the canonical float layout — or `pastFloatRange` where the magnitude is past the float range, never an infinity (K7) — or `pastDigitLimit` |
 | `codecDecode` | `document` | the canonical re-encoding of a one-column decimal document — a decimal is a JSON string, an integer token is read exactly, and a fractional token or a whole token past 2^53 is refused (K5), with the codec's error class |
 | `codecEncode` | `cells` | the guarded encode's canonical bytes for column `c` of type `decimal` — or the refusal of a cell whose text is not canonical (`MalformedShape`) |
-| `aggregate` | `fn`, `cells` | the result cell's token (`m:` decimal, `i:` int, `f:` float): `sum` exact, `min` / `max` the winning cell as it stands, `mean` / `median` / `stddev` (population) at each value's nearest double, `countDistinct` over canonical values — or `AggregateOverflow` for a value past the float range, `CellOutsideType` for text that is not decimal |
+| `aggregate` | `fn`, `cells` | the result cell's token (`m:` decimal, `i:` int, `f:` float): `sum` exact, `min` / `max` the winning cell as it stands, `mean` / `median` / `stddev` (population) at each value's nearest double, `countDistinct` over canonical values — or `AggregateOverflow` for a value past the float range or a `sum` past the digit limit (judged once, as the answer, whatever the row order), `CellOutsideType` for text that is not decimal or is past the limit |
 
 A `cells` entry is `{ "kind", "text" }` — `decimal` (the text as written, canonical or not), `int`,
 or `null` (no text) — rather than a `Cell.token`, because the token canonicalises and the encode's
@@ -770,8 +770,8 @@ is red:
 | File | Model | Ladder row | Vectors |
 |---|---|---|---|
 | `laws/propagation-laws.json` | `Propagation` | `propagation-differential` | 73 of 73 |
-| `laws/decimal-laws.json` | `DecimalText` | `decimal-text-differential` | 49 of 75 (`canonical`, `compare`, `add`) |
-| `laws/decimal-laws.json` | `WireColumn` | `column-codec-differential` | 7 of 75 (`codecDecode`, `codecEncode`) |
+| `laws/decimal-laws.json` | `DecimalText` | `decimal-text-differential` | 56 of 87 (`canonical`, `compare`, `add`) |
+| `laws/decimal-laws.json` | `WireColumn` | `column-codec-differential` | 8 of 87 (`codecDecode`, `codecEncode`) |
 | `laws/field-laws.json` | `WireColumn` | `field-codec-differential` | 24 of 43 (`fieldEncode`, `codecDecode`) |
 | `laws/int64-laws.json` | `WireColumn` | `column-codec-differential` | 11 of 45 (`codecDecode`, and the `codecEncode` vectors whose column builds) |
 | `laws/capability-laws.json` | `Capability` | `capability-differential` | 96 of 144 (`validateArgs`, `invocationKey`, `declarationRefused`) |

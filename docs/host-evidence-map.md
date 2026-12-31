@@ -25,14 +25,14 @@ For every row of the claims ladder ([`proofs.json`](../proofs.json)), the eviden
 | `DagClosure` | 26 | `skeletonMerge` (12) | — |
 | `DagFold` | 4 | — | `dag.fold` |
 | `DagPrimitives` | 9 | `skeletonMerge` (1) | — |
-| `DecimalText` | 12 | `decimal` (49) | — |
+| `DecimalText` | 12 | `decimal` (56) | — |
 | `DecodeLayer` | 4 | `decodeRejects` (28) | — |
 | `JsonParse` | 17 | `decodeRejects` (8), `premiseInt53` (29), `premiseRecursionDepth` (13), `premiseStringModel` (10), `codecRefusals` (59) | `json.parse`, `wire.decode` |
 | `Propagation` | 15 | `propagationLaws` (73) | — |
 | `Query` | 34 | `queryDeclarationLaws` (91), `queryGrantLaws` (19), `seamRefusals` (46) | — |
 | `TreeOps` | 19 | `skeletonApply` (25) | `tree.apply`, `dag.fold` |
 | `WireCanon` | 16 | `stringEscape` (38) | `wire.render` |
-| `WireColumn` | 7 | `decimal` (7), `fieldLaws` (24), `int64` (11), `codecRefusals` (13) | — |
+| `WireColumn` | 7 | `decimal` (8), `fieldLaws` (24), `int64` (11), `codecRefusals` (13) | — |
 | `WireDecode` | 14 | — | `wire.decode` |
 
 ## Offers, by host premise

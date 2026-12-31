@@ -681,9 +681,10 @@ module Query =
         : Result<Deferred<QueryResult>, QueryError> =
         invokePageWithArgs q args None (fun q _ typed -> resolve q typed)
 
-    /// The text an exact decimal is written as: the grammar `DecimalText` READS, which is exactly
-    /// the set of strings the codec decodes into a `Decimal` cell (and canonicalises: `12.50` is
-    /// `Decimal "12.5"`).
+    /// The text an exact decimal is written as: the grammar `DecimalText` READS. The codec decodes every
+    /// such string into a `Decimal` cell (and canonicalises: `12.50` is `Decimal "12.5"`), but one of
+    /// more than `DecimalText.maxDigits` digits (Phase 827), which no pattern states: zeros the
+    /// canonical form does not write are not counted.
     let private decimalPattern = "^-?[0-9]+(\\.[0-9]+)?$"
     let private datePattern = "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
 

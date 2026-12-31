@@ -677,7 +677,7 @@ let tests =
               Expect.equal
                   (canon "12345678901234567890.123456789")
                   (Some "12345678901234567890.123456789")
-                  "there is no precision limit"
+                  "more digits than any host decimal holds"
 
               for bad in
                   [ ""
@@ -759,6 +759,101 @@ let tests =
                       (DecimalText.compare (render a) (render b))
                       (Some(compare a b))
                       (sprintf "%s vs %s" (render a) (render b))
+
+          // ---- Phase 827: a decimal holds at most 4096 digits (D328) ----
+
+          testCase "a decimal of 4096 digits reads, and one digit more is refused by every function"
+          <| fun _ ->
+              let atLimit = String.replicate 4096 "9"
+              let past = atLimit + "9"
+              let spread = "-" + String.replicate 2000 "9" + "." + String.replicate 2096 "9"
+
+              for text in [ atLimit; spread; "0." + String.replicate 4095 "9" ] do
+                  Expect.equal (DecimalText.tryCanonical text) (Some text) "at the limit"
+                  Expect.isTrue (DecimalText.isCanonical text) "and canonical"
+                  Expect.equal (DecimalText.compare text text) (Some 0) "and ordered"
+                  Expect.equal (DecimalText.add text "0") (Some text) "and added"
+
+              for text in [ past; "-" + past; "0." + atLimit; spread + "9"; "00" + past + ".50" ] do
+                  Expect.equal (DecimalText.tryCanonical text) None "past the limit"
+                  Expect.isFalse (DecimalText.isCanonical text) "so not canonical"
+                  Expect.equal (DecimalText.compare text "0") None "with no order"
+                  Expect.equal (DecimalText.add "0" text) None "no sum"
+                  Expect.equal (DecimalText.tryToFloat text) None "no float"
+                  Expect.equal (Cell.decimal text) None "and no cell"
+                  Expect.isTrue (DecimalText.isPastDigitLimit text) "and the limit is the reason"
+
+              for text in [ atLimit; spread; "1.50"; ""; "1e3"; past + "x" ] do
+                  Expect.isFalse (DecimalText.isPastDigitLimit text) "inside the limit, or not decimal text"
+
+              Expect.equal DecimalText.maxDigits 4096 "the published limit"
+
+              // The zeros the canonical form does not write are not counted.
+              Expect.equal
+                  (DecimalText.tryCanonical (String.replicate 5000 "0" + atLimit + "." + String.replicate 5000 "0"))
+                  (Some atLimit)
+                  "leading and trailing zeros are free"
+
+          testCase "a sum of two decimals inside the limit is refused where it passes it"
+          <| fun _ ->
+              let atLimit = String.replicate 4096 "9"
+              Expect.equal (DecimalText.add atLimit "1") None "a carry into digit 4097"
+              Expect.equal (DecimalText.add ("-" + atLimit) "-1") None "of either sign"
+              Expect.equal (DecimalText.add atLimit "0.5") None "a fraction beside a full integer part"
+              Expect.equal (DecimalText.add atLimit "-1") (Some(String.replicate 4095 "9" + "8")) "inside it answers"
+
+          testCase "a decimal Sum past the limit is a named overflow, judged on the total and not on the way to it"
+          <| fun _ ->
+              let atLimit = String.replicate 4096 "9"
+
+              let sum cells =
+                  Column.aggregate Sum (mkCol "m" DecimalType cells)
+
+              match sum [ Decimal atLimit; Decimal "1" ] with
+              | Error(AggregateOverflow detail) -> Expect.stringContains detail "4096" "the message names the limit"
+              | other -> failtestf "expected AggregateOverflow, got %A" (Result.isOk other)
+
+              // One total whatever order the rows are in: a running total past the limit is not an answer.
+              let expected = Ok(Decimal(String.replicate 4095 "9" + "8"))
+
+              for cells in [ [ atLimit; "1"; "-2" ]; [ atLimit; "-2"; "1" ]; [ "1"; "-2"; atLimit ] ] do
+                  Expect.isTrue (sum (List.map Decimal cells) = expected) "the rows' order does not decide it"
+
+          testCase "a stored decimal past the limit is refused where it is read, and the message names the limit"
+          <| fun _ ->
+              let past = String.replicate 4097 "9"
+
+              let names (what: string) (detail: string) =
+                  Expect.stringContains detail "4096" (what + " names the limit")
+                  Expect.isLessThan detail.Length 400 (what + " does not carry the text")
+
+              match
+                  ColumnCodec.decode (
+                      """{"schema":[{"name":"m","type":"decimal"}],"columns":{"m":{"values":["%"],"validity":[true]}}}"""
+                          .Replace("%", past)
+                  )
+              with
+              | Error(MalformedShape detail) -> names "the decoder" detail
+              | other -> failtestf "expected MalformedShape, got %A" (Result.isOk other)
+
+              // A hand-built cell is taken as it stands until something reads it.
+              let col = mkCol "m" DecimalType [ Decimal "1"; Decimal past ]
+
+              match
+                  Table.validate
+                      { Schema = [ Field.create "m" DecimalType ]
+                        Columns = [ col ] }
+              with
+              | Error(MalformedShape detail) -> names "validate" detail
+              | other -> failtestf "expected MalformedShape, got %A" (Result.isOk other)
+
+              for fn in [ Sum; Min; Max; Count; CountDistinct; Mean; First ] do
+                  match Column.aggregate fn col with
+                  | Error(CellOutsideType("m", DecimalType, detail)) -> names (sprintf "%A" fn) detail
+                  | other -> failtestf "expected CellOutsideType, got %A" (Result.isOk other)
+
+              Expect.equal (Cell.compare (Decimal past) (Decimal "1")) None "it has no order"
+              Expect.equal (Cell.token (Decimal past)) ("m:" + past) "and its token is its own text"
 
           testCase "Cell.decimal canonicalises, and refuses text that is not decimal"
           <| fun _ ->

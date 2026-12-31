@@ -10,6 +10,8 @@
        digit by its value, and `Other` for every character the grammar does not name, because
        `parts` refuses a text holding one wherever it stands, so the class is all a theorem needs;
      - the WRITE, `render`, and `tryCanonical` / `isCanonical` / `zero` over the two;
+     - the DIGIT LIMIT (Phase 827, DECISIONS.md D328): `digits`, the digits of the text a record renders
+       to, held to `max_digits` where a text is admitted (`admitted`) and where `add` answers;
      - the MAGNITUDES: `aligned` (the fractions padded to one scale on the right, the whole padded
        to one width on the left), the right-to-left loops `addMagnitudes` and `subMagnitudes` as
        the recursion over the reversed digit list they are (`add_lsb` / `sub_lsb`, the carry and
@@ -177,9 +179,26 @@ let render (p: dparts) : Tot (list sym) =
       (app (of_digits (if Nil? p.ip then [0] else p.ip))
            (if Nil? p.fp then [] else Dot :: of_digits p.fp))
 
+(* F#: `DecimalText.maxDigits`. *)
+let max_digits : nat = 4096
+
+(* F#: `DecimalText.digitCount`, over the record the text is rendered from: the digits written, the lone
+   `0` of an empty integer part one of them. `render_digits` says it counts the text's own. *)
+let digits (p: dparts) : Tot nat =
+  (if Nil? p.ip then 1 else len p.ip) + len p.fp
+
+(* F#: `DecimalText.withinLimit`. *)
+let within (p: dparts) : Tot bool = digits p <= max_digits
+
+(* F#: `DecimalText.canonicalOrNull`, up to the `render`: the text read, and refused past the limit. *)
+let admitted (s: list sym) : Tot (option dparts) =
+  match parts s with
+  | Some p -> if within p then Some p else None
+  | None -> None
+
 (* F#: `DecimalText.tryCanonical`. *)
 let try_canonical (s: list sym) : Tot (option (list sym)) =
-  match parts s with
+  match admitted s with
   | None -> None
   | Some p -> Some (render p)
 
@@ -297,11 +316,12 @@ let compare_parts (pa pb: dparts) : Tot int =
 
 (* F#: `DecimalText.compare`. *)
 let compare (a b: list sym) : Tot (option int) =
-  match parts a, parts b with
+  match admitted a, admitted b with
   | Some pa, Some pb -> Some (compare_parts pa pb)
   | _, _ -> None
 
-(* F#: the `Some` arm of `DecimalText.add`, over the two parts it read, up to the `render`. *)
+(* F#: `DecimalText.addCanonical` over the two parts it read, up to the `render`: the exact sum, held to no
+   limit. `DecimalText.addToTotal` is this with no judgement, which is a running total's step. *)
 let add_parts (pa pb: dparts) : Tot dparts =
   let (ma, mb, scale) = aligned pa pb in
   let (negative, magnitude) =
@@ -319,10 +339,12 @@ let add_parts (pa pb: dparts) : Tot dparts =
   let is_zero = Nil? ip' && Nil? fp' in
   { negative = negative && not is_zero; ip = ip'; fp = fp' }
 
-(* F#: `DecimalText.add`. *)
+(* F#: `DecimalText.add`: the sum is held to the limit as each operand is. *)
 let add (a b: list sym) : Tot (option (list sym)) =
-  match parts a, parts b with
-  | Some pa, Some pb -> Some (render (add_parts pa pb))
+  match admitted a, admitted b with
+  | Some pa, Some pb ->
+      let pc = add_parts pa pb in
+      if within pc then Some (render pc) else None
   | _, _ -> None
 
 (* ======================================================================================
@@ -673,8 +695,35 @@ let render_parts (p: dparts)
    to the same text. *)
 let canonical_idempotent (s c: list sym)
   : Lemma (requires try_canonical s == Some c) (ensures try_canonical c == Some c) =
-  match parts s with
+  match admitted s with
   | Some p -> parts_normal s p; render_parts p
+
+(* THEOREM `render_digits` — `digits` counts the digits of the text `render` writes, and nothing else in it:
+   the sign and the point are free. *)
+[@@ noextract_to "FSharp"]
+let rec digit_symbols (s: list sym) : Tot nat =
+  match s with
+  | [] -> 0
+  | c :: t -> (if is_digit c then 1 else 0) + digit_symbols t
+
+let rec digit_symbols_app (l m: list sym)
+  : Lemma (ensures digit_symbols (app l m) == digit_symbols l + digit_symbols m) =
+  match l with
+  | [] -> ()
+  | _ :: t -> digit_symbols_app t m
+
+let rec digit_symbols_of_digits (l: list digit)
+  : Lemma (ensures digit_symbols (of_digits l) == len l) =
+  match l with
+  | [] -> ()
+  | _ :: t -> digit_symbols_of_digits t
+
+let render_digits (p: dparts) : Lemma (ensures digit_symbols (render p) == digits p) =
+  let sign = if p.negative then [Minus] else [] in
+  let ip = of_digits (if Nil? p.ip then [0] else p.ip) in
+  let fp = if Nil? p.fp then [] else Dot :: of_digits p.fp in
+  digit_symbols_app sign (app ip fp); digit_symbols_app ip fp;
+  digit_symbols_of_digits (if Nil? p.ip then [0] else p.ip); digit_symbols_of_digits p.fp
 
 (* `render` is injective on normal records — two canonical texts that agree are one record. *)
 let render_injective (p q: dparts)
@@ -730,10 +779,11 @@ let normal_injective (p q: dparts)
     else mag_eq_normal p q
   end
 
-(* THEOREM `same_number_iff_canonical` — two accepted texts denote one number if and only if
-   their canonical forms are one text (D72 K3, proved). *)
+(* THEOREM `same_number_iff_canonical` — two admitted texts denote one number if and only if
+   their canonical forms are one text (D72 K3, proved). Past the limit there is no canonical form
+   to compare. *)
 let same_number_iff_canonical (a b: list sym) (pa pb: dparts)
-  : Lemma (requires parts a == Some pa /\ parts b == Some pb)
+  : Lemma (requires admitted a == Some pa /\ admitted b == Some pb)
           (ensures (denotes pa (scale_witness pa pb) == denotes pb (scale_witness pa pb) <==>
                     try_canonical a == try_canonical b)) =
   parts_normal a pa; parts_normal b pb;
@@ -863,7 +913,7 @@ let compare_parts_denotes (pa pb: dparts)
   lex_sign ma mb
 
 let compare_denotes (a b: list sym) (pa pb: dparts)
-  : Lemma (requires parts a == Some pa /\ parts b == Some pb)
+  : Lemma (requires admitted a == Some pa /\ admitted b == Some pb)
           (ensures compare a b ==
                    Some (sign (denotes pa (scale_witness pa pb) - denotes pb (scale_witness pa pb)))) =
   parts_normal a pa; parts_normal b pb; compare_parts_denotes pa pb
@@ -871,20 +921,20 @@ let compare_denotes (a b: list sym) (pa pb: dparts)
 (* THEOREM `compare_zero_iff_canonical` — `compare` answers 0 exactly where the canonical forms
    are one text. *)
 let compare_zero_iff_canonical (a b: list sym) (pa pb: dparts)
-  : Lemma (requires parts a == Some pa /\ parts b == Some pb)
+  : Lemma (requires admitted a == Some pa /\ admitted b == Some pb)
           (ensures (compare a b == Some 0 <==> try_canonical a == try_canonical b)) =
   compare_denotes a b pa pb; same_number_iff_canonical a b pa pb
 
 (* THEOREM `compare_antisymmetric` — reversing the arguments negates the answer. *)
 let compare_antisymmetric (a b: list sym) (pa pb: dparts) (r: int)
-  : Lemma (requires parts a == Some pa /\ parts b == Some pb /\ compare a b == Some r)
+  : Lemma (requires admitted a == Some pa /\ admitted b == Some pb /\ compare a b == Some r)
           (ensures compare b a == Some (0 - r)) =
   compare_denotes a b pa pb; compare_denotes b a pb pa
 
 (* THEOREM `compare_transitive` — `a < b` and `b < c` give `a < c`, through a three-way common
    scale. *)
 let compare_transitive (a b c: list sym) (pa pb pc: dparts)
-  : Lemma (requires parts a == Some pa /\ parts b == Some pb /\ parts c == Some pc /\
+  : Lemma (requires admitted a == Some pa /\ admitted b == Some pb /\ admitted c == Some pc /\
                     compare a b == Some (0 - 1) /\ compare b c == Some (0 - 1))
           (ensures compare a c == Some (0 - 1)) =
   compare_denotes a b pa pb; compare_denotes b c pb pc; compare_denotes a c pa pc;
@@ -948,17 +998,18 @@ let add_parts_denotes (pa pb: dparts)
   scale_up_minus 0 (mag (app ip' fp')) (sc - len fp'); scale_up_zero (sc - len fp')
 
 let add_denotes (a b: list sym) (pa pb: dparts)
-  : Lemma (requires parts a == Some pa /\ parts b == Some pb)
+  : Lemma (requires admitted a == Some pa /\ admitted b == Some pb)
           (ensures (let pc = add_parts pa pb in
                     let m = scale_witness pa pb in
-                    normal pc /\ add a b == Some (render pc) /\ parts (render pc) == Some pc /\
+                    normal pc /\ add a b == (if within pc then Some (render pc) else None) /\
+                    parts (render pc) == Some pc /\
                     scale pc <= m /\ denotes pc m == denotes pa m + denotes pb m)) =
   parts_normal a pa; parts_normal b pb; add_parts_denotes pa pb; render_parts (add_parts pa pb)
 
 (* THEOREM `add_canonical` — `add` always answers canonical text. *)
 let add_canonical (a b c: list sym)
   : Lemma (requires add a b == Some c) (ensures is_canonical c) =
-  match parts a, parts b with
+  match admitted a, admitted b with
   | Some pa, Some pb -> add_denotes a b pa pb
 
 (* Two normal records that denote one number at ANY common scale are one record — the scale
@@ -970,29 +1021,30 @@ let normal_injective_at (p q: dparts) (m: nat{m >= scale p /\ m >= scale q})
   scale_up_inj (denotes p w) (denotes q w) (m - w);
   normal_injective p q
 
-(* THEOREM `add_commutative`. *)
+(* THEOREM `add_parts_commutative` — the unjudged sum of two normal records is one record either way. *)
+let add_parts_commutative (pa pb: dparts)
+  : Lemma (requires normal pa /\ normal pb) (ensures add_parts pa pb == add_parts pb pa) =
+  add_parts_denotes pa pb; add_parts_denotes pb pa;
+  normal_injective_at (add_parts pa pb) (add_parts pb pa) (scale_witness pa pb)
+
+(* THEOREM `add_commutative` — refused either way, too. *)
 let add_commutative (a b: list sym)
   : Lemma (ensures add a b == add b a) =
-  match parts a, parts b with
-  | Some pa, Some pb ->
-      add_denotes a b pa pb; add_denotes b a pb pa;
-      normal_injective_at (add_parts pa pb) (add_parts pb pa) (scale_witness pa pb)
+  match admitted a, admitted b with
+  | Some pa, Some pb -> parts_normal a pa; parts_normal b pb; add_parts_commutative pa pb
   | _, _ -> ()
 
-(* THEOREM `add_associative` — over three accepted texts, `(a + b) + c` and `a + (b + c)` are one
-   text; each inner sum is accepted (it is canonical), and the two outer sums denote one number
-   at the three-way common scale. *)
-let add_associative (a b c: list sym) (pa pb pc: dparts)
-  : Lemma (requires parts a == Some pa /\ parts b == Some pb /\ parts c == Some pc)
-          (ensures (match add a b, add b c with
-                    | Some ab, Some bc -> add ab c == add a bc
-                    | _, _ -> False)) =
-  add_denotes a b pa pb; add_denotes b c pb pc;
+(* THEOREM `add_parts_associative` — over three normal records the unjudged sums `(a + b) + c` and
+   `a + (b + c)` are one record: the two denote one number at the three-way common scale. No limit
+   enters, which is why a running total is not held to one: its answer is the same record whatever order
+   the rows are in, and so is whether that answer is inside the limit. *)
+let add_parts_associative (pa pb pc: dparts)
+  : Lemma (requires normal pa /\ normal pb /\ normal pc)
+          (ensures add_parts (add_parts pa pb) pc == add_parts pa (add_parts pb pc)) =
+  add_parts_denotes pa pb; add_parts_denotes pb pc;
   let pab = add_parts pa pb in
   let pbc = add_parts pb pc in
-  let ab = render pab in
-  let bc = render pbc in
-  add_denotes ab c pab pc; add_denotes a bc pa pbc;
+  add_parts_denotes pab pc; add_parts_denotes pa pbc;
   let pabc = add_parts pab pc in
   let pabc' = add_parts pa pbc in
   let m = max (scale pa) (max (scale pb) (scale pc)) in
@@ -1010,9 +1062,21 @@ let add_associative (a b c: list sym) (pa pb pc: dparts)
   scale_up_plus (denotes pa mabc') (denotes pbc mabc') (m - mabc');
   normal_injective_at pabc pabc' m
 
+(* THEOREM `add_associative` — over three admitted texts, `(a + b) + c` and `a + (b + c)` are one answer
+   wherever both inner sums are answered: one text, or a refusal of both. Where one inner sum is past
+   the limit its side has no answer, and the other may have one. *)
+let add_associative (a b c: list sym) (pa pb pc: dparts)
+  : Lemma (requires admitted a == Some pa /\ admitted b == Some pb /\ admitted c == Some pc)
+          (ensures (match add a b, add b c with
+                    | Some ab, Some bc -> add ab c == add a bc
+                    | _, _ -> True)) =
+  parts_normal a pa; parts_normal b pb; parts_normal c pc;
+  add_denotes a b pa pb; add_denotes b c pb pc;
+  add_parts_associative pa pb pc
+
 (* THEOREM `add_zero_identity` — adding zero canonicalises and nothing else. *)
 let add_zero_identity (a: list sym) (pa: dparts)
-  : Lemma (requires parts a == Some pa) (ensures add a zero_text == try_canonical a) =
+  : Lemma (requires admitted a == Some pa) (ensures add a zero_text == try_canonical a) =
   zero_text_parts ();
   let pz = { negative = false; ip = []; fp = [] } in
   parts_normal a pa;
@@ -1024,8 +1088,9 @@ let add_zero_identity (a: list sym) (pa: dparts)
   normal_injective_at (add_parts pa pz) pa (scale pa)
 
 (* ======================================================================================
-   10. REFUSAL — the accepted set is exactly the grammar `-?[0-9]+(\.[0-9]+)?` (D72 K4), and
-       every function answers `None` exactly off it.
+   10. REFUSAL — the accepted set is exactly the grammar `-?[0-9]+(\.[0-9]+)?` (D72 K4) inside the
+       digit limit (D328), and every function answers `None` exactly off it, `add` where the sum is past
+       the limit as well.
    ====================================================================================== *)
 
 (* The grammar, as a recogniser over the symbols: `[0-9]+` ... *)
@@ -1072,12 +1137,33 @@ let parts_iff_grammar (s: list sym) : Lemma (ensures (Some? (parts s) <==> gramm
   | Minus :: t -> intpart_split t
   | _ -> intpart_split s
 
-(* THEOREM `refusal_exact` — each function answers `None` exactly off the grammar. *)
+(* Inside the limit: the digits of the text the canonicaliser would write. *)
+[@@ noextract_to "FSharp"]
+let inside_limit (s: list sym) : Tot bool =
+  match parts s with
+  | Some p -> digit_symbols (render p) <= max_digits
+  | None -> true
+
+(* The exact sum of two texts in the grammar is inside the limit. *)
+[@@ noextract_to "FSharp"]
+let sum_inside_limit (a b: list sym) : Tot bool =
+  match parts a, parts b with
+  | Some pa, Some pb -> digit_symbols (render (add_parts pa pb)) <= max_digits
+  | _, _ -> true
+
+(* THEOREM `refusal_exact` — each function answers `None` exactly off the grammar and past the limit, the
+   digits counted in the text. *)
 let refusal_exact (a b: list sym)
-  : Lemma (ensures (None? (try_canonical a) <==> not (grammar a)) /\
-                   (None? (compare a b) <==> not (grammar a && grammar b)) /\
-                   (None? (add a b) <==> not (grammar a && grammar b))) =
-  parts_iff_grammar a; parts_iff_grammar b
+  : Lemma (ensures (let ok (s: list sym) = grammar s && inside_limit s in
+                    (None? (try_canonical a) <==> not (ok a)) /\
+                    (None? (compare a b) <==> not (ok a && ok b)) /\
+                    (None? (add a b) <==> not (ok a && ok b && sum_inside_limit a b)))) =
+  parts_iff_grammar a; parts_iff_grammar b;
+  (match parts a with | Some pa -> render_digits pa | None -> ());
+  (match parts b with | Some pb -> render_digits pb | None -> ());
+  (match parts a, parts b with
+   | Some pa, Some pb -> render_digits (add_parts pa pb)
+   | _, _ -> ())
 
 (* ======================================================================================
    TWINS (Phase 309) — the extractor premise, sampled at this model. What a twin is, why it

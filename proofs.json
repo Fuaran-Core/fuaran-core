@@ -4821,7 +4821,7 @@
     {
       "id": "column-codec-round-trip",
       "level": "proved",
-      "statement": "THE ROUND TRIP, TO A NORMAL FORM. For every table `Table.validate` accepts, `decodeJson (encodeJson (Embedded t))` is `Embedded (normal_table t)` — the table with its columns in schema order and each `Int` cell widened into its float or decimal column (`round_trip`); a `Ref` round-trips exactly and unconditionally (`ref_round_trip`). `normal_table` is a fixed point (`normal_table_is_idempotent`), every table the decoder produces for ANY document is already normal (`decoded_table_is_normal`), and so from the first decode on the round trip is the literal one (`decoded_round_trip_is_exact`). The string level joins the canonical renderer through `round_trip_through_normalise` and, on that renderer's canonical subset, `string_round_trip`.",
+      "statement": "THE ROUND TRIP, TO A NORMAL FORM. For every table `Table.validate` accepts, `decodeJson (encodeJson (Embedded t))` is `Embedded (normal_table t)` — the table with its columns in schema order and each `Int` cell widened into its float or decimal column (`round_trip`); a `Ref` round-trips exactly and unconditionally (`ref_round_trip`). `normal_table` is a fixed point (`normal_table_is_idempotent`), every table the decoder produces for ANY document is already normal (`decoded_table_is_normal`), and so from the first decode on the round trip is the literal one (`decoded_round_trip_is_exact`). The string level joins the canonical renderer through `round_trip_through_normalise` and, on that renderer's canonical subset, `string_round_trip`. The digit limit (Phase 827) is in the modelled `tryCanonical`, and the text of an `int64` is proved to lie inside it.",
       "boundary": "A float column holding a whole value or a null is outside the canonical renderer's subset, and the model's header says so. Two facts about Int32 are named hypotheses, each proved NECESSARY (`column-int-layouts`). NOT modelled: the decoder's five lenient-ingest arms, which the encoder's image never reaches — `round_trip` concluding `Good` is the proof of that — the aggregates, `Schema.*`, and `DecimalText`'s arithmetic. Stated over the unit-carrying column type (`fuaran-core#430`): a timestamp cell is typed by the coarsest unit its text names (`Temporal.unit_of`), the decoder reads a timestamp at the column's unit, and a validated timestamp decodes because its coarsest unit widens into the column's (`decode_cell_inverts`, through `unit_of_coarsest`); `of_tag_inverts_tag` covers the ten column types. Every theorem was re-verified over that model unchanged in statement.",
       "phase": "fuaran-core#306",
       "evidence": {
@@ -4918,7 +4918,7 @@
     {
       "id": "decimal-text-canonical-idempotent",
       "level": "proved",
-      "statement": "`DecimalText.tryCanonical` is idempotent: a text it writes, it reads back to that same text. Proved through the two halves of the canonical form: every record `parts` returns is NORMAL (`parts_normal` — no leading zero on the integer digits, no trailing zero on the fraction, no sign on zero) and `parts (render p) == Some p` for every normal `p` (`render_parts` — the rendered text is in the grammar and both trims are the identity on it). `render` is therefore injective on normal records (`render_injective`): two canonical texts that agree are one record.",
+      "statement": "`DecimalText.tryCanonical` is idempotent: a text it writes, it reads back to that same text. Proved through the two halves of the canonical form: every record `parts` returns is NORMAL (`parts_normal` — no leading zero on the integer digits, no trailing zero on the fraction, no sign on zero) and `parts (render p) == Some p` for every normal `p` (`render_parts` — the rendered text is in the grammar and both trims are the identity on it). `render` is therefore injective on normal records (`render_injective`): two canonical texts that agree are one record. A text past the digit limit has no canonical form (`admitted`, Phase 827), and `render_digits` counts the digits of the text itself.",
       "boundary": "Within the model, over its symbol classes; the correspondence to production's .NET strings is the bridge `decimal-text-differential` samples, and the extractor's (premise `extractor-and-compiler-trusted`).",
       "phase": "fuaran-core#279",
       "evidence": {
@@ -4939,7 +4939,7 @@
       "id": "decimal-text-one-number-one-text",
       "level": "proved",
       "statement": "D72 K3: two accepted texts denote one number if and only if their canonical forms are one text. The number a text denotes is the rational `numer / 10^scale`, carried as its numerator at a common scale (`denotes p m`, with `denotes_scale` saying the scale chosen reads nothing into it). The arithmetic core is `normal_injective`: a normal record is DETERMINED by its numerator at the common scale — equal numerators force equal signs, then equal scales (a fraction without a trailing zero is not a multiple of ten, `scaled_not_multiple`), then equal digit runs (`mag_eq_normal`, through the bound `mag fp < 10^scale` and the injectivity of a digit run's value at a fixed length). Everything a consumer does by string comparison on a decimal column — grouping, distinctness, the distinct token, the capture key, a join — rests on this theorem.",
-      "boundary": "Over accepted texts only, within the model and its symbol classes; the correspondence to production's .NET strings is the bridge `decimal-text-differential` samples, and the extractor's (premise `extractor-and-compiler-trusted`). Nothing is claimed here of the column layer's USE of the module (`Column.aggregate`, the distinct token, the capture key); the models beside it state those in their own terms.",
+      "boundary": "Over accepted texts only (in the grammar and inside the digit limit), within the model and its symbol classes; the correspondence to production's .NET strings is the bridge `decimal-text-differential` samples, and the extractor's (premise `extractor-and-compiler-trusted`). Nothing is claimed here of the column layer's USE of the module (`Column.aggregate`, the distinct token, the capture key); the models beside it state those in their own terms.",
       "phase": "fuaran-core#279",
       "evidence": {
         "theorem": "same_number_iff_canonical",
@@ -4997,7 +4997,7 @@
     {
       "id": "decimal-text-sum-is-the-sum",
       "level": "proved",
-      "statement": "THE SUM IS THE SUM. For every pair of accepted texts `add a b` is `Some` of the render of a normal record whose scale is at or below the common scale and whose numerator at that scale is the sum of the two numerators (`add_parts_denotes`, lifted to the texts by `add_denotes`). Proved clause for clause over production's arms: equal signs add the aligned magnitudes (`add_magnitudes_mag` — the digit-wise sum with its carry, `add_lsb_value`, writes the sum); differing signs subtract the smaller from the larger as `lex` orders them (`sub_magnitudes_mag` — the digit-wise difference with its borrow, `sub_lsb_value`, writes the difference and the borrow it discards is zero over `a >= b`) or write zero when they are equal; the `PadLeft(scale + 1)` and the split at the point move no digit's value; and the two trims change the numerator only by the scale they remove. Nothing is rounded and nothing overflows.",
+      "statement": "THE SUM IS THE SUM. For every pair of accepted texts `add a b` is the render of a normal record, refused exactly where that text is past the digit limit (Phase 827); the record's scale is at or below the common scale and its numerator at that scale is the sum of the two numerators (`add_parts_denotes`, lifted to the texts by `add_denotes`). Proved clause for clause over production's arms: equal signs add the aligned magnitudes (`add_magnitudes_mag` — the digit-wise sum with its carry, `add_lsb_value`, writes the sum); differing signs subtract the smaller from the larger as `lex` orders them (`sub_magnitudes_mag` — the digit-wise difference with its borrow, `sub_lsb_value`, writes the difference and the borrow it discards is zero over `a >= b`) or write zero when they are equal; the `PadLeft(scale + 1)` and the split at the point move no digit's value; and the two trims change the numerator only by the scale they remove. Nothing is rounded and nothing overflows.",
       "boundary": "The model states the no-rounding, no-overflow claim by computing in unbounded integers; over accepted texts only, within the model, with the correspondence to production the bridge `decimal-text-differential` samples and the extractor's (premise `extractor-and-compiler-trusted`). `subMagnitudes` discards the borrow its last step leaves, which would be a defect in general and is not one here: production reaches it only past the `CompareOrdinal` that orders the magnitudes, and `sub_magnitudes_mag` is stated, and needed, over exactly that premise. `tryToFloat` is not modelled: it is the one place the type rounds, and is the aggregates' business (D72 K7).",
       "phase": "fuaran-core#279",
       "evidence": {
@@ -5014,8 +5014,8 @@
     {
       "id": "decimal-text-sum-canonical",
       "level": "proved",
-      "statement": "`add` always answers canonical text: whatever its two inputs were written as, the sum is a text `isCanonical` accepts, because the record it renders is normal (the trims and the sign-on-zero clause are applied by the arm itself, and `render_parts` reads it back). It is the property that lets a `Sum` over a decimal column be a `Decimal` cell without a second canonicalisation.",
-      "boundary": "For accepted inputs (off the grammar `add` answers `None`), within the model; the correspondence to production is the bridge `decimal-text-differential` samples, and the extractor's (premise `extractor-and-compiler-trusted`).",
+      "statement": "`add` answers only canonical text: whatever its two inputs were written as, a sum it answers is a text `isCanonical` accepts, because the record it renders is normal (the trims and the sign-on-zero clause are applied by the arm itself, and `render_parts` reads it back). It is the property that lets a `Sum` over a decimal column be a `Decimal` cell without a second canonicalisation.",
+      "boundary": "For accepted inputs (off the grammar and past the digit limit `add` answers `None`), within the model; the correspondence to production is the bridge `decimal-text-differential` samples, and the extractor's (premise `extractor-and-compiler-trusted`).",
       "phase": "fuaran-core#279",
       "evidence": {
         "theorem": "add_canonical",
@@ -5026,25 +5026,31 @@
     {
       "id": "decimal-text-sum-commutative",
       "level": "proved",
-      "statement": "`add a b == add b a` as TEXTS, over every pair (both `None` off the grammar). It follows from the sum theorem and from one number having one canonical text: the two sums are normal records with one numerator at one common scale, so `normal_injective` makes them one record and `render` one text. The algebraic laws are corollaries of the canonical form, which is the point of proving it rather than sampling it.",
+      "statement": "`add a b == add b a` as TEXTS, over every pair (both `None` off the grammar and past the digit limit, the sum's own length included). It follows from the sum theorem and from one number having one canonical text: the two sums are normal records with one numerator at one common scale, so `normal_injective` makes them one record and `render` one text. The algebraic laws are corollaries of the canonical form, which is the point of proving it rather than sampling it.",
       "boundary": "Within the model; the correspondence to production is the bridge `decimal-text-differential` samples, and the extractor's (premise `extractor-and-compiler-trusted`).",
       "phase": "fuaran-core#279",
       "evidence": {
         "theorem": "add_commutative",
         "model": "proofs/DecimalText.fst",
-        "prover": "proofs/fstar-pin.json"
+        "prover": "proofs/fstar-pin.json",
+        "supporting": [
+          "add_parts_commutative"
+        ]
       }
     },
     {
       "id": "decimal-text-sum-associative",
       "level": "proved",
-      "statement": "Over three accepted texts `(a + b) + c` and `a + (b + c)` are one text: each inner sum is accepted (it is canonical), and both outer sums denote one number at the three-way common scale — `denotes_scale` lifts each pairwise sum to it and `scale_up_plus` distributes the lift over the sum — so `normal_injective_at` (the witness scale cancelled down by `scale_up_inj`) makes the two records one. A fold of `add` over a decimal column therefore sums the column whatever order it visits the cells in.",
-      "boundary": "Over accepted texts only, within the model; the correspondence to production is the bridge `decimal-text-differential` samples, and the extractor's (premise `extractor-and-compiler-trusted`).",
+      "statement": "Over three normal records the UNJUDGED sums `(a + b) + c` and `a + (b + c)` are one record (`add_parts_associative`): both denote one number at the three-way common scale — `denotes_scale` lifts each pairwise sum to it and `scale_up_plus` distributes the lift over the sum — so `normal_injective_at` (the witness scale cancelled down by `scale_up_inj`) makes the two records one. `Sum` folds that unjudged sum and holds its answer to the digit limit once (Phase 827), so neither the answer nor whether it is refused depends on the order of the cells. Of the texts `add` answers, the two are one answer, text or refusal, wherever both inner sums are answered (`add_associative`).",
+      "boundary": "Where one inner sum is past the limit, `add` gives that side no answer and the theorem says nothing of the pair. Over accepted texts only, within the model; the correspondence to production is the bridge `decimal-text-differential` samples, and the extractor's (premise `extractor-and-compiler-trusted`).",
       "phase": "fuaran-core#279",
       "evidence": {
         "theorem": "add_associative",
         "model": "proofs/DecimalText.fst",
-        "prover": "proofs/fstar-pin.json"
+        "prover": "proofs/fstar-pin.json",
+        "supporting": [
+          "add_parts_associative"
+        ]
       }
     },
     {
@@ -5062,7 +5068,7 @@
     {
       "id": "decimal-text-refusal-exact",
       "level": "proved",
-      "statement": "D72 K4: the accepted set is EXACTLY the grammar `-?[0-9]+(\\.[0-9]+)?`, stated as a recogniser over the symbols (`grammar`, through `intpart` and `frac`) that shares nothing with `parts`, and `parts` accepts a text if and only if the recogniser does (`parts_iff_grammar`, via `intpart_split`: the first-point split and the two digit-run checks are the regular expression). Each of `tryCanonical`, `compare` and `add` answers `None` exactly off it — `compare` and `add` exactly when either input is off it — so a leading `+`, a bare point, an exponent, a separator, white space, a second point, an empty text and a lone sign are refused by every function alike, and nothing else is.",
+      "statement": "D72 K4: the accepted set is EXACTLY the grammar `-?[0-9]+(\\.[0-9]+)?`, stated as a recogniser over the symbols (`grammar`, through `intpart` and `frac`) that shares nothing with `parts`, and `parts` accepts a text if and only if the recogniser does (`parts_iff_grammar`, via `intpart_split`: the first-point split and the two digit-run checks are the regular expression). Each of `tryCanonical`, `compare` and `add` answers `None` exactly off it or past the digit limit (Phase 827, D328), the digits counted in the canonical text — `compare` when either input is, `add` when either input or the exact sum is — so a leading `+`, a bare point, an exponent, a separator, white space, a second point, an empty text and a lone sign are refused by every function alike, and nothing else inside the limit is.",
       "boundary": "Over the model's symbol classes; how a .NET string is read as those classes is the bridge `decimal-text-differential` samples, not proved, and the extraction is the extractor's (premise `extractor-and-compiler-trusted`).",
       "phase": "fuaran-core#279",
       "evidence": {
@@ -5070,6 +5076,7 @@
         "model": "proofs/DecimalText.fst",
         "prover": "proofs/fstar-pin.json",
         "supporting": [
+          "render_digits",
           "parts_iff_grammar"
         ]
       }
@@ -5077,7 +5084,7 @@
     {
       "id": "decimal-text-differential",
       "level": "tested",
-      "statement": "The extracted decimal-text model agrees with the shipped `DecimalText.tryCanonical`, `compare` and `add` over a generated pool: texts shaped to reach every clause (leading and trailing zeros to trim, a sign on zero to drop, bare and fractional forms, scales and widths that differ within a pair, magnitudes of twenty-five digits, and the refused forms D72 K4 names, one each) — the canonical form text for text, the order sign for sign, the sum text for text, and `None` on exactly the pairs the model refuses, with the pool asserted to reach the opposite-sign arm, the alignment and a cancellation to zero. The bridge is a .NET string read as the model's symbol classes and the model's symbols written back. Two go-reds, one per theorem family: a canonicaliser that keeps the written scale (K3 with one clause missing) and an ORDINAL comparator over canonical text both lose against the model on the same pools production does not lose on. A last case reads the theorems' statements at the shipped code — idempotence, zero as the identity under any spelling of zero, antisymmetry, 0 exactly where the canonical forms agree, the sum canonical and commutative — so a reader can see what each says without the model open.",
+      "statement": "The extracted decimal-text model agrees with the shipped `DecimalText.tryCanonical`, `compare` and `add` over a generated pool: texts shaped to reach every clause (leading and trailing zeros to trim, a sign on zero to drop, bare and fractional forms, scales and widths that differ within a pair, magnitudes of twenty-five digits, texts at the digit limit and one digit past it, and the refused forms D72 K4 names, one each) — the canonical form text for text, the order sign for sign, the sum text for text, and `None` on exactly the pairs the model refuses, with the pool asserted to reach the opposite-sign arm, the alignment, a cancellation to zero and a sum past the limit of two admitted texts. The bridge is a .NET string read as the model's symbol classes and the model's symbols written back. Two go-reds, one per theorem family: a canonicaliser that keeps the written scale (K3 with one clause missing) and an ORDINAL comparator over canonical text both lose against the model on the same pools production does not lose on. A last case reads the theorems' statements at the shipped code — idempotence, zero as the identity under any spelling of zero, antisymmetry, 0 exactly where the canonical forms agree, the sum canonical and commutative — so a reader can see what each says without the model open.",
       "boundary": "Agreement over the sampled pool only, never over all texts. The bridge is where the two host facts the model does not state enter — that `'0'..'9'` are the ten consecutive code units `int c - int '0'` reads, and that `string` on a digit writes the character `of_digits` stands for — and `CompareOrdinal` over equal-width digit strings being the model's `lex` is held only by the sample. The last case is a sample of the shipped seam, not the differential.",
       "phase": "fuaran-core#279",
       "evidence": {

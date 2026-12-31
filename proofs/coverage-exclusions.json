@@ -397,6 +397,7 @@
       "members": [
         "DecimalText.add",
         "DecimalText.isCanonical",
+        "DecimalText.isPastDigitLimit",
         "DecimalText.tryToFloat"
       ],
       "class": "measured-elsewhere",

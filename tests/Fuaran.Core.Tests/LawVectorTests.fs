@@ -330,7 +330,7 @@ let private decimalAnswer (case: string) (input: JVal) : Result<string * string 
         | Some t ->
             match DecimalText.tryCanonical t with
             | Some c -> accept "canonical" c
-            | None -> reject "notDecimal"
+            | None -> reject (LawVectorExport.Decimals.refusalClass [ t ])
         | None -> Error "input.text missing"
     | "compare"
     | "add" ->
@@ -338,11 +338,11 @@ let private decimalAnswer (case: string) (input: JVal) : Result<string * string 
         | Some a, Some b when case = "compare" ->
             match DecimalText.compare a b with
             | Some c -> accept "order" (string c)
-            | None -> reject "notDecimal"
+            | None -> reject (LawVectorExport.Decimals.refusalClass [ a; b ])
         | Some a, Some b ->
             match DecimalText.add a b with
             | Some s -> accept "sum" s
-            | None -> reject "notDecimal"
+            | None -> reject (LawVectorExport.Decimals.refusalClass [ a; b ])
         | _ -> Error "input.a / input.b missing"
     | "toFloat" ->
         match str "text" input with
@@ -350,7 +350,7 @@ let private decimalAnswer (case: string) (input: JVal) : Result<string * string 
             match DecimalText.tryToFloat t, DecimalText.tryCanonical t with
             | Some f, _ -> accept "float" (FloatLayout.canonical f)
             | None, Some _ -> reject "pastFloatRange"
-            | None, None -> reject "notDecimal"
+            | None, None -> reject (LawVectorExport.Decimals.refusalClass [ t ])
         | None -> Error "input.text missing"
     | "codecDecode" ->
         match str "document" input with
