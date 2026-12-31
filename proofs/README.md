@@ -398,7 +398,7 @@ families credit are credited over nested batches as well as flat ones.
 | Package | Operations | Ladder | Law family | trivial | forward | obsolete | host-seam | measured-elsewhere |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | `Fuaran.Core.AiSurface` | 33 | 0 | 19 | 1 | 0 | 0 | 0 | 13 |
-| `Fuaran.Core.Column` | 133 | 50 | 53 | 3 | 0 | 0 | 0 | 27 |
+| `Fuaran.Core.Column` | 134 | 50 | 53 | 3 | 0 | 0 | 0 | 28 |
 | `Fuaran.Core.Column.Arrow` | 13 | 0 | 0 | 0 | 0 | 0 | 0 | 13 |
 | `Fuaran.Core.Conformance` | 166 | 3 | 107 | 2 | 6 | 0 | 0 | 48 |
 | `Fuaran.Core.ContentAddress` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
@@ -419,7 +419,7 @@ families credit are credited over nested batches as well as flat ones.
 | `Fuaran.Core.Unit` | 9 | 8 | 0 | 1 | 0 | 0 | 0 | 0 |
 | `Fuaran.Core.Validator` | 65 | 0 | 25 | 3 | 0 | 0 | 0 | 37 |
 | `Fuaran.Core.Wire` | 193 | 116 | 11 | 3 | 4 | 0 | 0 | 59 |
-| **Total** | 1487 | 408 | 439 | 38 | 15 | 0 | 3 | 584 |
+| **Total** | 1488 | 408 | 439 | 38 | 15 | 0 | 3 | 585 |
 <!-- operation-coverage:end -->
 
 ## Exit criteria, with evidence
@@ -2873,7 +2873,7 @@ this module's theorems compose with those, and where they stop.
 
 - <a id="row-column-codec-round-trip"></a>**`column-codec-round-trip`** — `round_trip` · fuaran-core#306
 
-  THE ROUND TRIP, TO A NORMAL FORM. For every table `Table.validate` accepts, `decodeJson (encodeJson (Embedded t))` is `Embedded (normal_table t)` — the table with its columns in schema order and each `Int` cell widened into its float or decimal column (`round_trip`); a `Ref` round-trips exactly and unconditionally (`ref_round_trip`). `normal_table` is a fixed point (`normal_table_is_idempotent`), every table the decoder produces for ANY document is already normal (`decoded_table_is_normal`), and so from the first decode on the round trip is the literal one (`decoded_round_trip_is_exact`). The string level joins the canonical renderer through `round_trip_through_normalise` and, on that renderer's canonical subset, `string_round_trip`. The digit limit (Phase 827) is in the modelled `tryCanonical`, and the text of an `int64` is proved to lie inside it.
+  THE ROUND TRIP, TO A NORMAL FORM. For every table `Table.validate` accepts, `decodeJson (encodeJson (Embedded t))` is `Embedded (normal_table t)` — the table with its columns in schema order and each `Int` cell widened into its float or decimal column (`round_trip`); a `Ref` round-trips exactly and unconditionally (`ref_round_trip`). `normal_table` is a fixed point (`normal_table_is_idempotent`), every table the decoder produces for ANY document is already normal (`decoded_table_is_normal`), and so from the first decode on the round trip is the literal one (`decoded_round_trip_is_exact`). The string level joins the canonical renderer through `round_trip_through_normalise` and, on that renderer's canonical subset, `string_round_trip`. The digit limit is in the modelled `tryCanonical`, and the text of an `int64` is proved to lie inside it.
 
   _With:_ `ref_round_trip`, `normal_table_is_idempotent`, `decoded_table_is_normal`, `decoded_round_trip_is_exact`, `round_trip_through_normalise`, `string_round_trip`, `round_trip_is_exact_on_a_normal_table`, `second_round_trip_is_exact`, `int_text_canonical_is_necessary`, `int_floats_finite_is_necessary`, `of_tag_inverts_tag`, `decode_cell_inverts`.
 
@@ -4274,7 +4274,7 @@ extraction shares only `Prims.fs` and the option shim with the models beside it.
 
 - <a id="row-decimal-text-canonical-idempotent"></a>**`decimal-text-canonical-idempotent`** — `canonical_idempotent` · fuaran-core#279
 
-  `DecimalText.tryCanonical` is idempotent: a text it writes, it reads back to that same text. Proved through the two halves of the canonical form: every record `parts` returns is NORMAL (`parts_normal` — no leading zero on the integer digits, no trailing zero on the fraction, no sign on zero) and `parts (render p) == Some p` for every normal `p` (`render_parts` — the rendered text is in the grammar and both trims are the identity on it). `render` is therefore injective on normal records (`render_injective`): two canonical texts that agree are one record. A text past the digit limit has no canonical form (`admitted`, Phase 827), and `render_digits` counts the digits of the text itself.
+  `DecimalText.tryCanonical` is idempotent: a text it writes, it reads back to that same text. Proved through the two halves of the canonical form: every record `parts` returns is NORMAL (`parts_normal` — no leading zero on the integer digits, no trailing zero on the fraction, no sign on zero) and `parts (render p) == Some p` for every normal `p` (`render_parts` — the rendered text is in the grammar and both trims are the identity on it). `render` is therefore injective on normal records (`render_injective`): two canonical texts that agree are one record. A text past the digit limit has no canonical form (`admitted`), and `render_digits` counts the digits of the text itself.
 
   _With:_ `parts_normal`, `render_parts`, `render_injective`.
 
@@ -4310,7 +4310,7 @@ extraction shares only `Prims.fs` and the option shim with the models beside it.
 
 - <a id="row-decimal-text-sum-is-the-sum"></a>**`decimal-text-sum-is-the-sum`** — `add_denotes` · fuaran-core#279
 
-  THE SUM IS THE SUM. For every pair of accepted texts `add a b` is the render of a normal record, refused exactly where that text is past the digit limit (Phase 827); the record's scale is at or below the common scale and its numerator at that scale is the sum of the two numerators (`add_parts_denotes`, lifted to the texts by `add_denotes`). Proved clause for clause over production's arms: equal signs add the aligned magnitudes (`add_magnitudes_mag` — the digit-wise sum with its carry, `add_lsb_value`, writes the sum); differing signs subtract the smaller from the larger as `lex` orders them (`sub_magnitudes_mag` — the digit-wise difference with its borrow, `sub_lsb_value`, writes the difference and the borrow it discards is zero over `a >= b`) or write zero when they are equal; the `PadLeft(scale + 1)` and the split at the point move no digit's value; and the two trims change the numerator only by the scale they remove. Nothing is rounded and nothing overflows.
+  THE SUM IS THE SUM. For every pair of accepted texts `add a b` is the render of a normal record, refused exactly where that text is past the digit limit; the record's scale is at or below the common scale and its numerator at that scale is the sum of the two numerators (`add_parts_denotes`, lifted to the texts by `add_denotes`). Proved clause for clause over production's arms: equal signs add the aligned magnitudes (`add_magnitudes_mag` — the digit-wise sum with its carry, `add_lsb_value`, writes the sum); differing signs subtract the smaller from the larger as `lex` orders them (`sub_magnitudes_mag` — the digit-wise difference with its borrow, `sub_lsb_value`, writes the difference and the borrow it discards is zero over `a >= b`) or write zero when they are equal; the `PadLeft(scale + 1)` and the split at the point move no digit's value; and the two trims change the numerator only by the scale they remove. Nothing is rounded and nothing overflows.
 
   _With:_ `add_lsb_value`, `sub_lsb_value`, `sub_magnitudes_mag`.
 
@@ -4332,7 +4332,7 @@ extraction shares only `Prims.fs` and the option shim with the models beside it.
 
 - <a id="row-decimal-text-sum-associative"></a>**`decimal-text-sum-associative`** — `add_associative` · fuaran-core#279
 
-  Over three normal records the UNJUDGED sums `(a + b) + c` and `a + (b + c)` are one record (`add_parts_associative`): both denote one number at the three-way common scale — `denotes_scale` lifts each pairwise sum to it and `scale_up_plus` distributes the lift over the sum — so `normal_injective_at` (the witness scale cancelled down by `scale_up_inj`) makes the two records one. `Sum` folds that unjudged sum and holds its answer to the digit limit once (Phase 827), so neither the answer nor whether it is refused depends on the order of the cells. Of the texts `add` answers, the two are one answer, text or refusal, wherever both inner sums are answered (`add_associative`).
+  Over three normal records the UNJUDGED sums `(a + b) + c` and `a + (b + c)` are one record (`add_parts_associative`): both denote one number at the three-way common scale — `denotes_scale` lifts each pairwise sum to it and `scale_up_plus` distributes the lift over the sum — so `normal_injective_at` (the witness scale cancelled down by `scale_up_inj`) makes the two records one. `Sum` folds that unjudged sum and holds its answer to the digit limit once, so neither the answer nor whether it is refused depends on the order of the cells. Of the texts `add` answers, the two are one answer, text or refusal, wherever both inner sums are answered (`add_associative`).
 
   _With:_ `add_parts_associative`.
 
@@ -4346,7 +4346,7 @@ extraction shares only `Prims.fs` and the option shim with the models beside it.
 
 - <a id="row-decimal-text-refusal-exact"></a>**`decimal-text-refusal-exact`** — `refusal_exact` · fuaran-core#279
 
-  D72 K4: the accepted set is EXACTLY the grammar `-?[0-9]+(\.[0-9]+)?`, stated as a recogniser over the symbols (`grammar`, through `intpart` and `frac`) that shares nothing with `parts`, and `parts` accepts a text if and only if the recogniser does (`parts_iff_grammar`, via `intpart_split`: the first-point split and the two digit-run checks are the regular expression). Each of `tryCanonical`, `compare` and `add` answers `None` exactly off it or past the digit limit (Phase 827, D328), the digits counted in the canonical text — `compare` when either input is, `add` when either input or the exact sum is — so a leading `+`, a bare point, an exponent, a separator, white space, a second point, an empty text and a lone sign are refused by every function alike, and nothing else inside the limit is.
+  D72 K4: the accepted set is EXACTLY the grammar `-?[0-9]+(\.[0-9]+)?`, stated as a recogniser over the symbols (`grammar`, through `intpart` and `frac`) that shares nothing with `parts`, and `parts` accepts a text if and only if the recogniser does (`parts_iff_grammar`, via `intpart_split`: the first-point split and the two digit-run checks are the regular expression). Each of `tryCanonical`, `compare` and `add` answers `None` exactly off it or past the digit limit, the digits counted in the canonical text — `compare` when either input is, `add` when either input or the exact sum is — so a leading `+`, a bare point, an exponent, a separator, white space, a second point, an empty text and a lone sign are refused by every function alike, and nothing else inside the limit is.
 
   _With:_ `render_digits`, `parts_iff_grammar`.
 
