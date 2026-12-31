@@ -34,6 +34,11 @@ module internal KeyedApplyLaws =
     ///   gate reads a target's ancestors along the keyed walk, so locking a node that holds keyed
     ///   positions refuses every non-batch op drawn across the keyed walk with a target at or below
     ///   it — a write the keyed engine would otherwise apply inside the locked holder.
+    /// - **A script the gate admits leaves every locked subtree as it was** (Phase 1015, D329). The law
+    ///   above reads the gate's targets; this one reads the tree. A script of drawn ops and built
+    ///   rewrites, each rewrite replacing one keyed subtree of a holder, is applied through the gate
+    ///   under a lock on a node it replaces or on any other: where it lands, each locked id finds
+    ///   the same subtree before and after, or is absent from both.
     /// - **The keyed engine is one engine, and it keeps the keyed walk well formed.** Over ops
     ///   drawn across the keyed walk — parents, targets and updates that sit in or below a keyed
     ///   position — the keyed dry run agrees with the keyed apply (accept/reject and
@@ -106,6 +111,15 @@ module internal KeyedApplyLaws =
             )
 
         let mutable lockedWrites = 0
+
+        let lockedSubtree =
+            LawKit.LawCell(
+                "under the keyed scope, a script the write gate admits leaves every locked subtree as it was",
+                Some "built arm and op kind"
+            )
+
+        let mutable admittedScripts = 0
+        let mutable replacedLocks = 0
 
         let mutable declaredKeyed = 0
         let mutable placementsTaken = 0
@@ -373,6 +387,72 @@ module internal KeyedApplyLaws =
                     )
             | _ -> ())
 
+        // ---- the write gate read off the tree (Phase 1015) ----
+        // A stream of its own, so every draw above replays unchanged.
+        LawKit.run (runner.Fork 1015) iterations (fun rng _ at ->
+            let tree = rng.Draw gen.Tree
+            let scope = OpScope.keyed keyw canHold nodew idw
+            let keysOf (n: 'Node) = Tree.ids t n |> List.map idw.ToString
+
+            /// A rewrite of a drawn holder with a fresh node in one of its keyed positions, and the
+            /// ids of the subtree that stood there.
+            let rewrite (cur: 'Node) =
+                match
+                    Tree.preorder t cur
+                    |> List.filter (fun n -> not (List.isEmpty (keyw.KeyedChildren n)))
+                with
+                | [] -> None
+                | holders ->
+                    let holder = rng.Choose holders
+                    let held = keyw.KeyedChildren holder
+                    let slot = rng.IntBelow(List.length held)
+                    let fresh = rng.Draw(gen.FreshNode(Set.ofList (keysOf cur)))
+                    let placed = held |> List.mapi (fun i k -> if i = slot then fresh else k)
+                    Some(UpdateNode(keyw.ReplaceKeyedChildren holder placed), keysOf held[slot])
+
+            // each step is drawn against the tree the steps before it left, and kept where it applies
+            let step (cur: 'Node, ops, replaced) _ =
+                let op, gone =
+                    match (if rng.IntBelow 2 = 0 then rewrite cur else None) with
+                    | Some built -> built
+                    | None -> rng.Draw(LawKit.genOp t idw gen cur), []
+
+                match Ops.apply Policy.none scope op cur with
+                | Ok next -> next, op :: ops, gone @ replaced
+                | Error _ -> cur, ops, replaced
+
+            let _, ops, replaced = List.fold step (tree, [], []) [ 1..3 ]
+            let script = Batch(List.rev ops)
+
+            let locked =
+                match replaced with
+                | _ :: _ when rng.IntBelow 2 = 0 -> rng.Choose replaced
+                | _ -> rng.Choose(keysOf tree)
+
+            if List.contains locked replaced then
+                replacedLocks <- replacedLocks + 1
+
+            match WriteGate.applyGated (WriteGate.lockOnly [ locked ]) Policy.none scope script tree with
+            | Ok after ->
+                if not (List.isEmpty ops) then
+                    admittedScripts <- admittedScripts + 1
+
+                let found = Tree.tryFind t idw (idw.OfString locked)
+
+                lockedSubtree.Check(
+                    (found tree = found after),
+                    fun () ->
+                        at (
+                            sprintf
+                                "with %s locked the gate admitted %A, which took the locked subtree from %A to %A"
+                                locked
+                                script
+                                (found tree)
+                                (found after)
+                        )
+                )
+            | Error _ -> ())
+
         let cells =
             [ restores
               placesInOrder
@@ -381,7 +461,8 @@ module internal KeyedApplyLaws =
               identity
               dryRun
               keyedPreservation
-              keyedLock ]
+              keyedLock
+              lockedSubtree ]
 
         if declaredKeyed = 0 && placementsTaken = 0 then
             // Vacuous BY DECLARATION for the keyed arms — the `keyedChildrenLaws` verdict, in its
@@ -406,5 +487,7 @@ module internal KeyedApplyLaws =
                        "structural in the tree, keyed in the graft", keyedInGraft
                        "keyed in the tree and in the graft", keyedBoth
                        "accepted op over the keyed walk", acceptedKeyed
-                       "op writing under a locked keyed holder", lockedWrites ]
+                       "op writing under a locked keyed holder", lockedWrites
+                       "script admitted beside a lock", admittedScripts
+                       "script replacing a locked keyed node", replacedLocks ]
                      @ kinds.Demands) ]

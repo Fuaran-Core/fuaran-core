@@ -11,6 +11,9 @@ module Fuaran.Core.Tests.KeyedGateDiffTests
 //   (b) `Diff.toOpsWith` with a change below a keyed child: is it seen?
 //   (c) `Diff.toOpsWith` over the keyed walk: is the arity `KeyedWitness.ReplaceKeyedChildren`
 //       promises kept at step 0's content shells and step 1's inserted shells?
+//   (d) A lock on a node in a keyed position and a rewrite of its holder, which replaces every keyed
+//       subtree the holder has: is the locked node still there after an apply the gate admits?
+//       (Phase 1015; `Conformance.keyedApplyLawsAt` holds it over random scripts.)
 
 open Expecto
 open Fuaran.Core
@@ -98,6 +101,147 @@ let tests =
                         (WriteGate.decide (WriteGate.lockOnly [ "c1a" ]) (OpScope.keyed keyw canHoldAll knodew idw) op t)
                         (Error(WriteDenial.Locked("c1a", "c1a")))
                         "locked by itself" ]
+
+          testList
+              "(d) a locked node in a keyed position survives a rewrite of its holder (Phase 1015)"
+              [ let scope = OpScope.keyed keyw canHoldAll knodew idw
+
+                /// root ─ a
+                ///      ├ sw ─ s1 (case "in" -> s1k)
+                ///      │   (case "one" -> c1 ─ c1a (case "deep" -> c1k), case "two" -> c2)
+                ///      └ other (case "x" -> o1)
+                let tree () =
+                    k
+                        "root"
+                        "section"
+                        [ leaf "a"
+                          k
+                              "sw"
+                              "switch"
+                              [ k "s1" "section" [] [ "in", leaf "s1k" ] ]
+                              [ "one", k "c1" "section" [ k "c1a" "para" [] [ "deep", leaf "c1k" ] ] []
+                                "two", leaf "c2" ]
+                          k "other" "switch" [] [ "x", leaf "o1" ] ]
+                        []
+
+                let gated locks op =
+                    WriteGate.applyGated (WriteGate.lockOnly locks) Policy.none scope op (tree ())
+
+                let rewrite cases = UpdateNode(k "sw" "renamed" [] cases)
+                let c2 = "two", leaf "c2"
+
+                let denied target by message actual =
+                    Expect.equal actual (Error(GatedApplyFailure.Denied(WriteDenial.Locked(target, by)))) message
+
+                testCase "a rewrite that drops the locked keyed child is refused"
+                <| fun _ -> gated [ "c1" ] (rewrite [ c2 ]) |> denied "c1" "c1" "c1 would be gone"
+
+                testCase "a rewrite that puts another node in the locked child's place is refused"
+                <| fun _ ->
+                    gated [ "c1" ] (rewrite [ "one", leaf "new"; c2 ])
+                    |> denied "c1" "c1" "the position is filled, and c1 would be gone"
+
+                testCase "a rewrite that drops a keyed ancestor of the locked node is refused"
+                <| fun _ ->
+                    // c1a is a structural child of c1, and c1k is keyed below that: all of it goes
+                    gated [ "c1a" ] (rewrite [ c2 ])
+                    |> denied "c1a" "c1a" "a structural child below"
+
+                    gated [ "c1k" ] (rewrite [ c2 ])
+                    |> denied "c1k" "c1k" "a keyed child below that"
+
+                testCase "a rewrite that carries the locked child is refused, changed or not"
+                <| fun _ ->
+                    // the payload names the id, so this was refused before Phase 1015; the gate has no
+                    // equality over a domain's node, so it cannot tell the unchanged child apart (D329)
+                    let c1 = k "c1" "section" [ k "c1a" "para" [] [ "deep", leaf "c1k" ] ] []
+
+                    gated [ "c1" ] (rewrite [ "one", { c1 with Kind = "changed" }; c2 ])
+                    |> denied "c1" "c1" "changed"
+
+                    gated [ "c1" ] (rewrite [ "one", c1; c2 ]) |> denied "c1" "c1" "unchanged"
+
+                testCase "the targets of a rewrite are the holder and its present and incoming keyed subtrees"
+                <| fun _ ->
+                    let op = rewrite [ "one", leaf "new" ]
+
+                    Expect.equal
+                        (WriteGate.targetsOf scope op (tree ()))
+                        (Set.ofList [ "sw"; "c1"; "c1a"; "c1k"; "c2"; "new" ])
+                        "every keyed subtree, and no structural child"
+
+                    Expect.equal
+                        (WriteGate.targetsOf scope op (tree ()))
+                        (Ops.footprintIn Policy.none scope (tree ()) [ op ]).ContentWrites
+                        "the content the base-aware footprint says the rewrite writes"
+
+                testCase "a payload's structural children are not read, so a lock below them does not refuse"
+                <| fun _ ->
+                    // s1 is a structural child of the rewritten sw, and s1k is keyed below s1
+                    for locked in [ "s1"; "s1k" ] do
+                        match gated [ locked ] (rewrite []) with
+                        | Ok after ->
+                            Expect.equal
+                                (Tree.tryFind (Tree.traversal knodew keyw) idw locked after)
+                                (Tree.tryFind (Tree.traversal knodew keyw) idw locked (tree ()))
+                                (locked + " is as it was")
+
+                            Expect.isNone
+                                (Tree.tryFind (Tree.traversal knodew keyw) idw "c1" after)
+                                "and the rewrite landed"
+                        | Error e -> failtestf "a lock on %s refused the rewrite: %A" locked e
+
+                testCase "a batch is refused at the rewrite, on the tree the steps before it left"
+                <| fun _ ->
+                    gated [ "c1" ] (Batch [ InsertChild("root", leaf "new"); Batch [ rewrite [] ] ])
+                    |> denied "c1" "c1" "a nested step"
+
+                    // the moved node is below the keyed child when the rewrite lands
+                    gated [ "a" ] (Batch [ MoveNode("other", "c1"); rewrite [] ])
+                    |> Result.isOk
+                    |> fun ok -> Expect.isTrue ok "a lock elsewhere does not refuse"
+
+                    gated [ "o1" ] (Batch [ MoveNode("other", "c1"); rewrite [] ])
+                    |> denied "o1" "o1" "o1 was moved below the keyed child the rewrite drops"
+
+                testCase "one rewrite cannot take a keyed node out of another holder"
+                <| fun _ ->
+                    let taking = rewrite [ "x", leaf "o1" ]
+                    gated [ "o1" ] taking |> denied "o1" "o1" "the payload names the locked node"
+
+                    Expect.equal
+                        (gated [] taking)
+                        (Error(GatedApplyFailure.Rejected(DuplicateId "o1")))
+                        "and with no lock the engine refuses the repeated id"
+
+                testCase "an allowance on the holder covers the keyed subtrees its rewrite replaces"
+                <| fun _ ->
+                    let decide gate =
+                        WriteGate.decide gate scope (rewrite [ c2 ]) (tree ())
+
+                    Expect.equal (decide (WriteGate.allowOnly [ "sw" ])) (Ok()) "the holder is allowed"
+
+                    Expect.equal
+                        (decide (WriteGate.allowOnly [ "c1" ]))
+                        (Error(WriteDenial.NotWritable("c2", [ "c1" ])))
+                        "an allowance on a keyed child does not reach its holder"
+
+                    Expect.equal
+                        (decide
+                            { WriteGate.allowOnly [ "sw" ] with
+                                Locked = Set.singleton "c1k" })
+                        (Error(WriteDenial.Locked("c1k", "c1k")))
+                        "a lock still wins inside the allowance"
+
+                testCase "moving an unlocked ancestor of a locked node is not a write of it"
+                <| fun _ ->
+                    match gated [ "c1k" ] (MoveNode("sw", "a")) with
+                    | Ok after ->
+                        Expect.equal
+                            (Tree.tryFind (Tree.traversal knodew keyw) idw "c1k" after)
+                            (Some(leaf "c1k"))
+                            "the locked subtree went with its ancestor, as it was"
+                    | Error e -> failtestf "the move was refused: %A" e ]
 
           testList
               "(b) the keyed diff sees below a keyed child (Phase 518)"

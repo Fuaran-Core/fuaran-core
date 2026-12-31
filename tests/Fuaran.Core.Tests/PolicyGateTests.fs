@@ -340,6 +340,65 @@ let tests =
                   (Set.ofList [ "body"; "p1" ])
                   "a removal's targets are its destroyed subtree"
 
+          testCase "where no keyed position is declared, the targets are the footprint's writes and a removal's subtree"
+          <| fun _ ->
+              // Phase 1015 adds the keyed subtrees a rewrite replaces; with none declared nothing is added.
+              // The expected set is stated here from the public footprint, over random ops.
+              let none: KeyedWitness<RNode, string> =
+                  { Surface = "no keyed position"
+                    KeyedChildren = fun _ -> []
+                    ReplaceKeyedChildren = fun n _ -> n
+                    PlaceKeyedChild = fun _ _ -> None
+                    IdsUnique = fun t -> Tree.isWellFormed nodew idw t }
+
+              let scopes =
+                  [ "plain", OpScope.plain nodew idw
+                    "contained", OpScope.contained (fun n -> n.Kind <> "para") nodew idw
+                    "keyed, declaring none", OpScope.keyed none (fun _ -> true) nodew idw ]
+
+              let rec expected scope (tree: RNode) op =
+                  match op with
+                  | Batch inner ->
+                      let step (acc, state) o =
+                          match state with
+                          | None -> acc, None
+                          | Some t ->
+                              Set.union acc (expected scope t o), Ops.apply Policy.none scope o t |> Result.toOption
+
+                      inner |> List.fold step (Set.empty, Some tree) |> fst
+                  | _ ->
+                      let fp = Ops.footprint Policy.none scope [ op ]
+
+                      let destroyed =
+                          match op with
+                          | RemoveNode x ->
+                              Tree.tryFind nodew idw x tree
+                              |> Option.map (Tree.ids nodew >> Set.ofList)
+                              |> Option.defaultValue Set.empty
+                          | _ -> Set.empty
+
+                      Set.unionMany [ fp.StructureWrites; fp.ContentWrites; fp.UnknownParentWrites; destroyed ]
+
+              let mutable rng = ConfRng.ofSeed 1015
+              let mutable rewrites = 0
+
+              for _ in 1..400 do
+                  let tree, r1 = ConformanceTests.opGen.Tree rng
+                  let op, r2 = LawKit.genOp nodew idw ConformanceTests.opGen tree r1
+                  rng <- r2
+
+                  match op with
+                  | UpdateNode _ -> rewrites <- rewrites + 1
+                  | _ -> ()
+
+                  for name, scope in scopes do
+                      Expect.equal
+                          (WriteGate.targetsOf scope op tree)
+                          (expected scope tree op)
+                          (sprintf "%s: %A" name op)
+
+              Expect.isGreaterThan rewrites 20 "the sample holds rewrites"
+
           testCase "a paged network query captures each page under its own key and replays it exactly"
           <| fun _ ->
               let q: Query =

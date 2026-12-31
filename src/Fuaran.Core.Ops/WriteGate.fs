@@ -9,10 +9,10 @@ namespace Fuaran.Core
 //  per-op `targets` function naming the ids an op writes. The targets are not a
 //  domain fact. They are what `Ops.footprint` already computes from the script —
 //  the parents whose child lists change, the nodes authored, destroyed, relocated
-//  or rewritten — plus the two things the pure script cannot name and the tree
-//  can: the subtree a removal destroys, and the ancestors a lock or an allowance
-//  reaches down through. So the gate is Core's, and only the two sets are the
-//  domain's.
+//  or rewritten — plus the three things the pure script cannot name and the tree
+//  can: the subtree a removal destroys, the keyed subtrees a rewrite replaces
+//  (Phase 1015), and the ancestors a lock or an allowance reaches down through.
+//  So the gate is Core's, and only the two sets are the domain's.
 //
 //  SUBTREE SEMANTICS. A lock on a node locks its subtree, and an allowance on a
 //  node allows its subtree: a target is locked when it or any ancestor is in
@@ -95,18 +95,24 @@ module WriteGate =
     /// (the nodes it authors, destroys, relocates or rewrites) and unknown-parent writes, the nodes of
     /// its slot writes, and — what the pure footprint cannot name, recorded as its pinned
     /// over-approximation (2) — the subtree a `RemoveNode` destroys, the subtree the view located.
-    /// Under a keyed scope the footprint and the destroyed subtree are the keyed walks (Phase 517).
+    /// Under a keyed scope the footprint and the destroyed subtree are the keyed walks (Phase 517), and
+    /// an `UpdateNode` also writes every id of the keyed subtrees the located node holds now: its
+    /// payload replaces them all, whether or not it carries any of them again (Phase 1015, D329).
     let private targetsOfOne (scope: OpScope<'Node, 'Id>) (v: OpView<'Node, 'Id>) : Set<string> =
         let fp = Ops.footprint Policy.none scope [ v.Op ]
+        let ids = OpScope.ids scope
+
+        let replaced =
+            match v.Op, v.Located, scope.Keyed with
+            | UpdateNode _, Some existing, Some keyw -> keyw.KeyedChildren existing |> List.collect ids
+            | _ -> []
 
         Set.unionMany
             [ fp.StructureWrites
               fp.ContentWrites
               fp.UnknownParentWrites
               Footprint.slotNodes fp.SlotWrites
-              Ops.destroyedBy (OpScope.ids scope) v
-              |> List.map scope.Ids.ToString
-              |> Set.ofList ]
+              Ops.destroyedBy ids v @ replaced |> List.map scope.Ids.ToString |> Set.ofList ]
 
     /// The chain a target's policy is read along, nearest first: the target, then its ancestors in
     /// `root` along the walk the scope locates through. For a node `op` creates — absent from
@@ -198,14 +204,15 @@ module WriteGate =
             root
 
     /// The ids `op` writes when it lands on `root` under `scope` (Phase 318; the scope, Phase 517) —
-    /// the targets the gate decides on: `Ops.footprint`'s structure, content and unknown-parent
-    /// writes and its slot writes' nodes, with the subtree a `RemoveNode` destroys added from the
-    /// tree. A `Batch` is taken op by op, each over the tree the ops before it produced, and stops at
-    /// the first op the scope's engine does not apply (the reducer refuses there, whatever its
-    /// targets). Every id an op creates, destroys, rewrites or whose child list it changes is a
-    /// target, except the SOURCE parent of a removed or moved node — a tree fact the footprint
-    /// records only as the target's unknown-parent write — whose lock reaches the target anyway,
-    /// because the target is in that parent's subtree.
+    /// the targets the gate decides on: `Ops.footprint`'s structure, content and unknown-parent writes
+    /// and its slot writes' nodes, with the subtree a `RemoveNode` destroys and, under a keyed scope,
+    /// the keyed subtrees an `UpdateNode` replaces added from the tree. A rewrite leaves its node's
+    /// structural children alone, so they are not targets. A `Batch` is taken op by op, each over the
+    /// tree the ops before it produced, and stops at the first op the scope's engine does not apply
+    /// (the reducer refuses there, whatever its targets). Every id an op creates, destroys, rewrites or
+    /// whose child list it changes is a target, except the SOURCE parent of a removed or moved node — a
+    /// tree fact the footprint records only as the target's unknown-parent write — whose lock reaches
+    /// the target anyway, because the target is in that parent's subtree.
     let targetsOf (scope: OpScope<'Node, 'Id>) (op: SkeletonOp<'Node, 'Id>) (root: 'Node) : Set<string> =
         let r = walk scope (fun v _ -> Ok(targetsOfOne scope v)) op root
 
@@ -220,7 +227,9 @@ module WriteGate =
     /// the first denial, `Ok ()` otherwise. A target is refused `Locked` when it or an ancestor is
     /// locked, and — under an allow-list — `NotWritable` when neither it nor any ancestor is on the
     /// list; the lock wins where both hold. The ancestors are read along the walk the scope locates
-    /// through, so under a keyed scope a lock on a holder covers its keyed subtree (Phase 517). A
+    /// through, so under a keyed scope a lock on a holder covers its keyed subtree (Phase 517), and a
+    /// lock on a node in a keyed position refuses every rewrite of its holder, one that carries the
+    /// node unchanged included: the gate has no equality over a domain's node (Phase 1015). A
     /// `Batch` is decided op by op over the trees the earlier ops produce, so an op inside it is
     /// judged where it actually lands; the first op that does not apply ends the decision (`Ok`),
     /// and the reducer refuses it.
