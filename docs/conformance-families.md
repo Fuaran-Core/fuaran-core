@@ -41,7 +41,7 @@ misses one stays green unless the family is guarded).
 **Package.** The package a family ships from. The families that read the dataframe layer ship
 from `Fuaran.Compute.Conformance` (DECISIONS.md D68, D66), whose own census lists them.
 
-97 families, across `Conformance`, `EncodingProfileVectors`, `FoldConfluence`, `ParityVectors`, `StoredIdentity`, `StringEscapeVectors`, `WireNullTolerance`, from `Fuaran.Core.Conformance`.
+98 families, across `Conformance`, `EncodingProfileVectors`, `FoldConfluence`, `ParityVectors`, `StoredIdentity`, `StringEscapeVectors`, `WireNullTolerance`, from `Fuaran.Core.Conformance`.
 
 | Family | Package | Run by | Why opt-in | Witness | Discharges | Cases | Adequacy | Refusal |
 |---|---|---|---|---|---|---|---|---|
@@ -137,6 +137,7 @@ from `Fuaran.Compute.Conformance` (DECISIONS.md D68, D66), whose own census list
 | `ParityVectors.lawsWith` | `Fuaran.Core.Conformance` | opt-in | `seam-not-every-domain-has` | — | — | 5 | `unconditional` | `none` |
 | `StoredIdentity.captureLaws` | `Fuaran.Core.Conformance` | opt-in | `seam-not-every-domain-has` | — | — | 8 | `unconditional` | `none` |
 | `StoredIdentity.dagLaws` | `Fuaran.Core.Conformance` | opt-in | `seam-not-every-domain-has` | `StreamWitness` | — | 12 | `unconditional` | `none` |
+| `StoredIdentity.keyedCaptureLaws` | `Fuaran.Core.Conformance` | opt-in | `seam-not-every-domain-has` | — | — | 8 | `unconditional` | `none` |
 | `StoredIdentity.linearLaws` | `Fuaran.Core.Conformance` | opt-in | `seam-not-every-domain-has` | `StreamWitness` | — | 12 | `unconditional` | `none` |
 | `StringEscapeVectors.laws` | `Fuaran.Core.Conformance` | opt-in | `seam-not-every-domain-has` | — | — | 40 | `unconditional` | `none` |
 | `StringEscapeVectors.lawsWith` | `Fuaran.Core.Conformance` | opt-in | `seam-not-every-domain-has` | — | — | 40 | `unconditional` | `none` |

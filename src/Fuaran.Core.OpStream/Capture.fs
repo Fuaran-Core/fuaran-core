@@ -288,6 +288,17 @@ type KeyedCaptureFault =
     /// Settling named an invocation that was already settled; an invocation settles once.
     | AlreadySettled of key: string * occurrence: int
 
+/// Why `KeyedCapture.rehash` refused to carry a journal to another encoding (Phase 761), in the order the
+/// checks run: the chain, then the pairing. Nothing is re-minted on either.
+[<RequireQualifiedAccess>]
+type KeyedRehashFault =
+    /// The source's chain does not verify under the config it was said to be written under: its first break.
+    | Unverified of ChainBreak
+    /// The source's chain is intact and its attempts and settlements do not pair: the first record, by its
+    /// `Seq`, that is an attempt out of its key's order or under the `deterministic` label, or a settlement
+    /// with no attempt before it, with another label than its attempt's, or of an invocation already settled.
+    | Unpaired of seq: int * key: string * occurrence: int
+
 /// The positional determinism-capture journal (Phase 27; the public module itself since Phase 516):
 /// journal an effect's value at its POSITION, replay it back in record order, and verify, write and read
 /// the journal. Each verb that hashes takes the config and hash the journal is chained under — the
@@ -493,11 +504,10 @@ module EffectCapture =
     let verifyCapturesAt (cfg: StreamConfig) (hashFn: HashFn) (head: string) (captures: EffectCapture list) : bool =
         verifyCaptures cfg hashFn captures && captureHead cfg captures = head
 
-    /// Re-mint a capture log from one profile to another (Phase 360): verify it under `fromProfile`
+    /// Re-mint a capture log from one config to another (Phase 360): verify it under `fromCfg`
     /// (`firstCaptureBreak`; a break is `Error`), then re-derive every `PrevHash` / `Hash` with
-    /// the tags spelled as `toProfile` spells them, from `cfg.Genesis`. `Ok(captures', ids)`, with `ids`
-    /// mapping every old capture hash to its new one. The values are carried byte for byte; the result
-    /// verifies under `toProfile`.
+    /// the tags spelled as `toCfg` spells them, from `toCfg.Genesis`. The values are carried byte for byte;
+    /// the result verifies under `toCfg`.
     let rehashCaptures
         (fromCfg: StreamConfig)
         (toCfg: StreamConfig)
@@ -781,7 +791,7 @@ module KeyedCapture =
                 // The attempt just appended is the one this settles, so its settlement is appended
                 // directly rather than looked up again (Phase 496). Over a journal whose pairing holds
                 // this is exactly what `settleEffectKeyed` writes. Over one already failing
-                // `keyedPairingHolds` (a settlement at this occurrence with no attempt before it) the
+                // the pairing check (a settlement at this occurrence with no attempt before it) the
                 // settlement is still written and the journal fails that check as it did before:
                 // total, and the malformation stays where `verifyKeyedCaptures` reports it.
                 let phase, value = settlementOf encode outcome
@@ -858,43 +868,75 @@ module KeyedCapture =
     let firstKeyedCaptureBreak (cfg: StreamConfig) (hashFn: HashFn) (captures: KeyedCapture list) : ChainBreak option =
         ChainShape.walk (keyedShape cfg) hashFn (Anchor.genesis cfg) captures
 
-    /// The journal's PAIRING is well formed: under each key the attempts carry occurrences 0, 1, …
-    /// in journal order, every settlement follows the attempt it settles, carries its label, and no
-    /// attempt is settled twice.
-    let private keyedPairingHolds (captures: KeyedCapture list) : bool =
-        let step
-            (ok: bool, attempts: Map<string, int>, settled: Set<string * int>, labels: Map<string * int, string>)
-            (c: KeyedCapture)
-            =
-            if not ok then
-                ok, attempts, settled, labels
-            else
+    /// The first record at which the journal's PAIRING is not well formed, or `None`: under each key the
+    /// attempts carry occurrences 0, 1, … in journal order, every settlement follows the attempt it settles
+    /// and carries its label, and no attempt is settled twice.
+    let private firstUnpaired (captures: KeyedCapture list) : KeyedCapture option =
+        let rec go (attempts: Map<string, int>) (settled: Set<string * int>) (labels: Map<string * int, string>) =
+            function
+            | [] -> None
+            | (c: KeyedCapture) :: rest ->
                 let held = attempts |> Map.tryFind c.Key |> Option.defaultValue 0
+                let ticket = c.Key, c.Occurrence
 
                 match c.Phase with
                 | CapturePhase.Attempted ->
-                    (c.Occurrence = held && c.Determinism <> EffectCapture.deterministicTag),
-                    Map.add c.Key (held + 1) attempts,
-                    settled,
-                    Map.add (c.Key, c.Occurrence) c.Determinism labels
+                    if c.Occurrence = held && c.Determinism <> EffectCapture.deterministicTag then
+                        go (Map.add c.Key (held + 1) attempts) settled (Map.add ticket c.Determinism labels) rest
+                    else
+                        Some c
                 | _ ->
-                    (c.Occurrence < held
-                     && not (settled.Contains(c.Key, c.Occurrence))
-                     && Map.tryFind (c.Key, c.Occurrence) labels = Some c.Determinism),
-                    attempts,
-                    settled.Add(c.Key, c.Occurrence),
-                    labels
+                    // a label is held for exactly the attempts already walked
+                    if Map.tryFind ticket labels = Some c.Determinism && not (settled.Contains ticket) then
+                        go attempts (settled.Add ticket) labels rest
+                    else
+                        Some c
 
-        let ok, _, _, _ = captures |> List.fold step (true, Map.empty, Set.empty, Map.empty)
-
-        ok
+        go Map.empty Set.empty Map.empty captures
 
     /// The journal is intact: its chain walks from `cfg.Genesis` (`firstKeyedCaptureBreak`) and its
     /// attempts and settlements pair. An attempt's identity is inside its record's hash, so an edited or
     /// removed one breaks the chain; whose identity it is, only a replay or `checkInvocation` asks.
     let verifyKeyedCaptures (cfg: StreamConfig) (hashFn: HashFn) (captures: KeyedCapture list) : bool =
         (firstKeyedCaptureBreak cfg hashFn captures).IsNone
-        && keyedPairingHolds captures
+        && (firstUnpaired captures).IsNone
+
+    /// Carry a journal from one encoding to another (Phase 761, DECISIONS.md D330): hold it to what
+    /// `verifyKeyedCaptures` holds it to under `fromCfg` — a broken chain is `KeyedRehashFault.Unverified`,
+    /// a broken pairing `Unpaired` — then re-derive every `PrevHash` / `Hash` under `toCfg`, from
+    /// `toCfg.Genesis`. The result verifies under `toCfg`, and the rehash back is the source.
+    ///
+    /// ONLY THE CHAIN MOVES. Every key, occurrence, label, phase and value is carried as it stands, an
+    /// attempt's identity included, and an attempt that carries none is given none. So every invocation
+    /// replays exactly as it did, provided the caller still spells it as it did when it was recorded. A
+    /// config is how the journal is hashed and never how an invocation is spelled: `Query`'s keys and
+    /// identities take no encoding, and a capability's take one only through its slot-tree arguments, by the
+    /// profile the caller reads them under (`CapabilityCodec.decodeArgsJsonIn`). A caller that moves its
+    /// journal goes on reading the arguments of a recorded invocation under the profile it recorded them
+    /// under. One that reads them under another may ask for another key, which is refused as
+    /// `KeyedCaptureFault.NoCapture` and never answered; running the effect on that refusal runs it a second time.
+    let rehash
+        (fromCfg: StreamConfig)
+        (toCfg: StreamConfig)
+        (hashFn: HashFn)
+        (captures: KeyedCapture list)
+        : Result<KeyedCapture list, KeyedRehashFault> =
+        match
+            ChainShape.rehash
+                (keyedShape fromCfg)
+                hashFn
+                (keyedShape toCfg)
+                hashFn
+                (Anchor.genesis fromCfg)
+                toCfg.Genesis
+                id
+                captures
+        with
+        | Error b -> Error(KeyedRehashFault.Unverified b)
+        | Ok moved ->
+            match firstUnpaired captures with
+            | Some c -> Error(KeyedRehashFault.Unpaired(c.Seq, c.Key, c.Occurrence))
+            | None -> Ok moved
 
     let private lineOf (c: KeyedCapture) (value: string) : string =
         Jsonl.linked (keyedPayload Jsonl.quote c.Seq c.Key c.Occurrence c.Determinism c.Phase value) c.PrevHash c.Hash

@@ -135,6 +135,18 @@ let private storedIdentityCaptures =
             |> snd)
         []
 
+let private storedIdentityKeyedCaptures =
+    (KeyedCapture.captureEffectKeyed
+        StreamConfig.canonical
+        OpStream.defaultHash
+        id
+        "network"
+        "x\ny"
+        "x\ny"
+        (fun () -> Some(Ok "\"v\""))
+        [])
+        .Journal
+
 /// The observer family's reference witness (Phase 298): an int metric, two flags. Shared by the
 /// `observerLawsAt` run and its obsolete forward's.
 let private observerWitness =
@@ -724,7 +736,11 @@ let private runs: Lazy<Map<LawKit.FamilyId, Run>> =
               run
                   "StoredIdentity.captureLaws"
                   2
-                  (StoredIdentity.captureLaws "v2" OpStream.defaultHash storedIdentityCaptures) ]
+                  (StoredIdentity.captureLaws "v2" OpStream.defaultHash storedIdentityCaptures)
+              run
+                  "StoredIdentity.keyedCaptureLaws"
+                  2
+                  (StoredIdentity.keyedCaptureLaws "v2" OpStream.defaultHash storedIdentityKeyedCaptures) ]
 
          match declared |> List.countBy fst |> List.filter (fun (_, n) -> n > 1) with
          | [] -> Map.ofList declared
@@ -1758,7 +1774,10 @@ let private zeroVectorRuns: (string * string * (unit -> LawResult list)) list =
       "StoredIdentity.dagLaws",
       "node",
       (fun () -> StoredIdentity.dagLaws "v2" OpStream.defaultHash storedIdentityWitness storedIdentityWitness Dag.empty)
-      "StoredIdentity.captureLaws", "capture", (fun () -> StoredIdentity.captureLaws "v2" OpStream.defaultHash []) ]
+      "StoredIdentity.captureLaws", "capture", (fun () -> StoredIdentity.captureLaws "v2" OpStream.defaultHash [])
+      "StoredIdentity.keyedCaptureLaws",
+      "keyed capture",
+      (fun () -> StoredIdentity.keyedCaptureLaws "v2" OpStream.defaultHash []) ]
 
 [<Tests>]
 let vectorFamilyTests =

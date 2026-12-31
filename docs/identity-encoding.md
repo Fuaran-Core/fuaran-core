@@ -17,7 +17,7 @@ names the entry each now has. Phase 764 ([D323](../DECISIONS.md)) has built the 
 config, `StreamConfig.ofProfile`, fixed the two canonical names, and named the cross-host and declared renderings
 (`Rendering.name`, `tryParse`); where the text below says these are missing or written twice, it describes
 `e7d6a7d1`. Phase 765 ([D326](../DECISIONS.md)) has built the attestation that names its encoding and its chain
-hash. The keyed rehash (fuaran-core#761) is not built.
+hash. Phase 761 ([D330](../DECISIONS.md)) has built the keyed rehash, `KeyedCapture.rehash`.
 
 ## The question
 
@@ -96,7 +96,7 @@ Each of these already has a route across a change of encoding. Nothing in this d
 | DAG rehash | `Dag.rehash`, `Dag.rehashLanes` (`src/Fuaran.Core.OpStream.Dag/DagOpStream.fs`) | two `Stream`s |
 | Capture chain rehash | `EffectCapture.rehashCaptures` (`src/Fuaran.Core.OpStream/Capture.fs`) | two `StreamConfig`s |
 | Content address | `ContentAddress.ofValue`, `ofCanonicalText` (`src/Fuaran.Core.ContentAddress/ContentAddress.fs`) | an `EncodingProfile` |
-| Keyed capture chain | `KeyedCapture` (`src/Fuaran.Core.OpStream/Capture.fs`) | **no rehash.** Its verbs take a `StreamConfig`, but a journal written under one cannot be re-minted under another. fuaran-core#761 adds it. |
+| Keyed capture chain | `KeyedCapture` (`src/Fuaran.Core.OpStream/Capture.fs`) | two `StreamConfig`s, through `KeyedCapture.rehash` (Phase 761, D330). At `e7d6a7d1` it had no rehash. |
 
 ### Paths that name the live rule
 
@@ -185,7 +185,7 @@ What follows for the phases that depend on this ruling, under D:
 | Phase | What it takes |
 |---|---|
 | fuaran-core#760 | `AttestationDescriptor.encode` and `attestationSubject` take a `StreamConfig`; `seal` passes its stream's. `Dag.firstBreakFrom` gains a `Stream`-taking form, as `Dag.firstBreak` has. Built as D299: `encodeIn`, `attestationSubjectIn`, `Dag.firstBreakFromIn`. |
-| fuaran-core#761 | The keyed rehash takes two `StreamConfig`s, as `EffectCapture.rehashCaptures` does. An attempt's identity is carried byte for byte (D325.7). |
+| fuaran-core#761 | The keyed rehash takes two `StreamConfig`s, as `EffectCapture.rehashCaptures` does. An attempt's identity is carried byte for byte (D325.7), and so is its key. Built as D330: `KeyedCapture.rehash`. |
 | fuaran-core#762 | `ContentPack.signatureFingerprint` and the slot-tree spelling take an `EncodingProfile`. The two registries take the journal's `StreamConfig` from the caller. Built as D300: `signatureFingerprintIn`, `packIn`, `CapabilityCodec.decodeArgsJsonIn` and `decodeArgsIn`, and the registries' `…In` verbs. |
 | fuaran-core#764 | The versioned constructor is `StreamConfig.ofProfile EncodingProfile.V2`, so no new name is minted. `StreamConfig.canonical` is defined as it and documented as fixed, `StreamConfig.legacyEscape` as `ofProfile V1`, and only `EncodingProfile.current` moves. Built as D323. |
 | fuaran-core#765 | The attestation record carries `EncodingProfile.name`. Verification reads it with `EncodingProfile.tryParse`, refuses `None` by a typed refusal, and computes the subject under `StreamConfig.ofProfile`. Built as D326: the record is `NamedAttestation`, and it names its chain hash too. |

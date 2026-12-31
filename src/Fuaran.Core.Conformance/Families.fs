@@ -692,6 +692,12 @@ module Families =
           none
               "reads a stored capture log; a rehash refusal is a red law about that store, not a sampled refused outcome",
           "EffectCapture.firstCaptureBreak EffectCapture.rehashCaptures"
+          ("StoredIdentity.keyedCaptureLaws", [], seam, []),
+          Unconditional
+              "the consumer's own stored keyed journal, walked whole: every hash is recomputed and round-trips, so there is no sample that could miss one",
+          none
+              "reads a stored keyed journal; a rehash refusal is a red law about that store, not a sampled refused outcome",
+          "KeyedCapture.firstKeyedCaptureBreak KeyedCapture.rehash"
           ("WireNullTolerance.laws", [], seam, []),
           Unconditional
               "a fixed vector corpus: every run evaluates every vector under both read policies, so there is no sample that could miss one",

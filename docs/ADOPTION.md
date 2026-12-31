@@ -89,7 +89,8 @@ The kit ships two kinds of family, and you run both the same way — **every ent
   every domain has, or one asking for a stronger promise than the base contract.
 - **Vector families** are enumerated: a runner over a fixed table (`WireNullTolerance`,
   `StringEscapeVectors`, `EncodingProfileVectors`, `ParityVectors`) or over YOUR store, walked whole
-  (`StoredIdentity.linearLaws` / `dagLaws` / `captureLaws`, `EncodingProfileVectors.storedCodecLawsAt`).
+  (`StoredIdentity.linearLaws` / `dagLaws` / `captureLaws` / `keyedCaptureLaws`,
+  `EncodingProfileVectors.storedCodecLawsAt`).
   Each answers `laws ()` over its committed corpus, and `lawsWith` over a vector set you hand it.
   Their vector-shaped entries (`run`, `check`, `lines ()`) stay for the hosts in other languages that
   diff them; `laws` is how the kit, and you, read them.

@@ -629,7 +629,8 @@ module EncodingProfileVectors =
     /// an unprofiled one; the capture
     /// pre-image each profile hashes; the attestation claim and seal over a string holding a line feed,
     /// and the checkpoint-rooted DAG each profile verifies from its checkpoint (Phase 760); the content
-    /// pack's fingerprint, a slot tree's spelling and a keyed record's key (Phase 762); the names of the
+    /// pack's fingerprint, a slot tree's spelling and a keyed record's key (Phase 762); a keyed journal
+    /// moved from each profile to the other (Phase 761); the names of the
     /// four renderings (Phase 764); and guard
     /// parity — the canonical writer refuses, under every profile, each value the other guarded
     /// renderers refuse (Phase 495).
@@ -741,6 +742,46 @@ module EncodingProfileVectors =
                        pass name
                    else
                        fail name (sprintf "firstBreakFrom %A; under v2 %A" unnamed (under EncodingProfile.V2)))
+
+          // Phase 761 — a keyed journal whose key holds a tab, moved between the profiles: it verifies under
+          // the one it was written under and not the other, and moved it is what the other would have written
+          for wp in EncodingProfile.all do
+              let other = otherOf wp
+              let tag = "keyed journal written under " + EncodingProfile.name wp
+
+              let under p =
+                  (KeyedCapture.captureEffectKeyed
+                      (StreamConfig.ofProfile p)
+                      OpStream.defaultHash
+                      id
+                      "network"
+                      "c\tx"
+                      "c\tx"
+                      (fun () -> Some(Ok "\"v\""))
+                      [])
+                      .Journal
+
+              let verifies p =
+                  KeyedCapture.verifyKeyedCaptures (StreamConfig.ofProfile p) OpStream.defaultHash (under wp)
+
+              (let name = tag + " / verifies under it alone"
+
+               if verifies wp && not (verifies other) then
+                   pass name
+               else
+                   fail name (sprintf "%A" [ verifies wp; verifies other ]))
+
+              (let name = tag + " / KeyedCapture.rehash to " + EncodingProfile.name other
+
+               match
+                   KeyedCapture.rehash
+                       (StreamConfig.ofProfile wp)
+                       (StreamConfig.ofProfile other)
+                       OpStream.defaultHash
+                       (under wp)
+               with
+               | Ok moved when moved = under other -> pass name
+               | r -> fail name (sprintf "%A" r))
 
           yield! hashedPathChecks ()
           // Phase 764 — the rendering names a record can declare, pinned as strings: each reads back as its

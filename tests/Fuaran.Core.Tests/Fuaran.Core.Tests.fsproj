@@ -599,6 +599,7 @@
          fingerprint, a slot tree's spelling and the registries' keyed journals, each pinned to the bytes
          of the commit it starts from. Appended (append-only). -->
     <Compile Include="HashedPathEncodingTests.fs" />
+    <Compile Include="KeyedRehashTests.fs" />
     <!-- Phase 877 - every generator entry takes a checked vocabulary. Appended (append-only). -->
     <Compile Include="IdlCheckedVocabularyTests.fs" />
     <!-- Phase 913 - Apache Arrow IPC zero-copy stream codec, LangSec decoder refusals and conformance vectors. Appended (append-only). -->

@@ -400,14 +400,14 @@ families credit are credited over nested batches as well as flat ones.
 | `Fuaran.Core.AiSurface` | 33 | 0 | 19 | 1 | 0 | 0 | 0 | 13 |
 | `Fuaran.Core.Column` | 134 | 50 | 53 | 3 | 0 | 0 | 0 | 28 |
 | `Fuaran.Core.Column.Arrow` | 13 | 0 | 0 | 0 | 0 | 0 | 0 | 13 |
-| `Fuaran.Core.Conformance` | 166 | 3 | 107 | 2 | 6 | 0 | 0 | 48 |
+| `Fuaran.Core.Conformance` | 167 | 3 | 108 | 2 | 6 | 0 | 0 | 48 |
 | `Fuaran.Core.ContentAddress` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `Fuaran.Core.Function` | 209 | 54 | 92 | 5 | 0 | 0 | 0 | 58 |
 | `Fuaran.Core.Idl` | 92 | 0 | 6 | 1 | 1 | 0 | 0 | 84 |
 | `Fuaran.Core.Idl.Cli` | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
 | `Fuaran.Core.Idl.Codegen` | 56 | 9 | 0 | 0 | 0 | 0 | 0 | 47 |
 | `Fuaran.Core.Observer` | 12 | 0 | 7 | 1 | 0 | 0 | 0 | 4 |
-| `Fuaran.Core.OpStream` | 149 | 38 | 39 | 3 | 2 | 0 | 2 | 65 |
+| `Fuaran.Core.OpStream` | 150 | 38 | 40 | 3 | 2 | 0 | 2 | 65 |
 | `Fuaran.Core.OpStream.Dag` | 90 | 38 | 26 | 0 | 0 | 0 | 0 | 26 |
 | `Fuaran.Core.Ops` | 63 | 21 | 12 | 14 | 0 | 0 | 0 | 16 |
 | `Fuaran.Core.Projection` | 13 | 0 | 8 | 0 | 0 | 0 | 0 | 5 |
@@ -419,7 +419,7 @@ families credit are credited over nested batches as well as flat ones.
 | `Fuaran.Core.Unit` | 9 | 8 | 0 | 1 | 0 | 0 | 0 | 0 |
 | `Fuaran.Core.Validator` | 65 | 0 | 25 | 3 | 0 | 0 | 0 | 37 |
 | `Fuaran.Core.Wire` | 193 | 116 | 11 | 3 | 4 | 0 | 0 | 59 |
-| **Total** | 1488 | 408 | 439 | 38 | 15 | 0 | 3 | 585 |
+| **Total** | 1490 | 408 | 441 | 38 | 15 | 0 | 3 | 585 |
 <!-- operation-coverage:end -->
 
 ## Exit criteria, with evidence

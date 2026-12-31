@@ -73,6 +73,9 @@ module StoredIdentity =
         /// A capture log chained from the `""` genesis, its effect and determinism tags spelled as the
         /// declared profile spells them.
         | Captures of captures: EffectCapture list
+        /// A keyed capture journal chained from the `""` genesis, its keys and tags spelled as the declared
+        /// profile spells them (Phase 761).
+        | KeyedCaptures of journal: KeyedCapture list
 
     /// One store kind's walk: the item it counts, its two laws' names, and the two questions asked of
     /// it under a profile — the first stored id that does not recompute, and the round trip.
@@ -87,50 +90,76 @@ module StoredIdentity =
             Home: EncodingProfile -> Result<bool * (unit -> string), string>
         }
 
+    /// The walk of a store that is one chain of records: a linear stream, or either capture journal (one body
+    /// since Phase 761). `there` carries it from a profile to the current one and `home` brings it back, each
+    /// refusal in words.
+    let private chainWalk
+        (item: string)
+        (roundTrip: string)
+        (hashOf: 'R -> string)
+        (firstBreak: EncodingProfile -> ChainBreak option)
+        (there: EncodingProfile -> 'R list -> Result<'R list, string>)
+        (home: EncodingProfile -> 'R list -> Result<'R list, string>)
+        (records: 'R list)
+        : Walk =
+        let hashes = List.map hashOf
+
+        { Item = item
+          Count = List.length records
+          Recompute = "every stored " + item + " hash recomputes under the declared profile"
+          RoundTrip = roundTrip
+          FirstBreak =
+            fun p ->
+                firstBreak p
+                |> Option.map (fun b ->
+                    fun () ->
+                        sprintf
+                            "%s %d: %s (expected %s, stored %s)"
+                            item
+                            b.Index
+                            (ChainBreakReason.toString b.Reason)
+                            b.Expected
+                            b.Got)
+          Home =
+            fun p ->
+                match there p records with
+                | Error why -> Error("the forward rehash refused at " + why)
+                | Ok migrated ->
+                    match home p migrated with
+                    | Error why -> Error("the rehash back refused at " + why)
+                    | Ok back ->
+                        let forward = Map.ofList (List.zip (hashes records) (hashes migrated))
+                        let backward = Map.ofList (List.zip (hashes migrated) (hashes back))
+
+                        Ok(
+                            hashes back = hashes records && firstStray forward backward = None,
+                            fun () ->
+                                sprintf
+                                    "the round trip changed a stored hash (first stray: %A)"
+                                    (firstStray forward backward)
+                        ) }
+
     let private walkOf (hashFn: HashFn) (store: Store<'Op, 'State, 'Rej>) : Walk =
+        let current = StreamConfig.ofProfile EncodingProfile.current
+
+        let refusedAt (item: string) =
+            Result.mapError (fun (b: ChainBreak) -> sprintf "%s %d" item b.Index)
+
         match store with
         | Linear(storeW, currentW, records) ->
-            { Item = "record"
-              Count = List.length records
-              Recompute = "every stored record hash recomputes under the declared profile"
-              RoundTrip = "the two-witness rehash to the current profile and back reproduces every stored hash"
-              FirstBreak =
-                fun p ->
-                    OpStream.firstChainBreak (OpStream.ofConfig (StreamConfig.ofProfile p) hashFn storeW) records
-                    |> Option.map (fun b ->
-                        fun () ->
-                            sprintf
-                                "record %d: %s (expected %s, stored %s)"
-                                b.Index
-                                (ChainBreakReason.toString b.Reason)
-                                b.Expected
-                                b.Got)
-              Home =
-                fun p ->
-                    let stored = OpStream.ofConfig (StreamConfig.ofProfile p) hashFn storeW
+            let stored p =
+                OpStream.ofConfig (StreamConfig.ofProfile p) hashFn storeW
 
-                    let current =
-                        OpStream.ofConfig (StreamConfig.ofProfile EncodingProfile.current) hashFn currentW
+            let now = OpStream.ofConfig current hashFn currentW
 
-                    let hashes (rs: OpRecord<'Op> list) = rs |> List.map (fun r -> r.Hash)
-
-                    match OpStream.rehash stored current records with
-                    | Error b -> Error(sprintf "the forward rehash refused at record %d" b.Index)
-                    | Ok migrated ->
-                        let there = Map.ofList (List.zip (hashes records) (hashes migrated))
-
-                        match OpStream.rehash current stored migrated with
-                        | Error b -> Error(sprintf "the rehash back refused at record %d" b.Index)
-                        | Ok back ->
-                            let home = Map.ofList (List.zip (hashes migrated) (hashes back))
-
-                            Ok(
-                                hashes back = hashes records && firstStray there home = None,
-                                fun () ->
-                                    sprintf
-                                        "the round trip changed a stored hash (first stray: %A)"
-                                        (firstStray there home)
-                            ) }
+            chainWalk
+                "record"
+                "the two-witness rehash to the current profile and back reproduces every stored hash"
+                (fun (r: OpRecord<'Op>) -> r.Hash)
+                (fun p -> OpStream.firstChainBreak (stored p) records)
+                (fun p -> OpStream.rehash (stored p) now >> refusedAt "record")
+                (fun p -> OpStream.rehash now (stored p) >> refusedAt "record")
+                records
         | Graph(storeW, currentW, dag) ->
             { Item = "node"
               Count = Map.count dag.Nodes
@@ -163,44 +192,33 @@ module StoredIdentity =
                                         (firstStray there home)
                             ) }
         | Captures captures ->
-            { Item = "capture"
-              Count = List.length captures
-              Recompute = "every stored capture hash recomputes under the declared profile"
-              RoundTrip = "the rehash to the current profile and back reproduces every stored capture hash"
-              FirstBreak =
-                fun p ->
-                    EffectCapture.firstCaptureBreak (StreamConfig.ofProfile p) hashFn captures
-                    |> Option.map (fun b ->
-                        fun () ->
-                            sprintf
-                                "capture %d: %s (expected %s, stored %s)"
-                                b.Index
-                                (ChainBreakReason.toString b.Reason)
-                                b.Expected
-                                b.Got)
-              Home =
-                fun p ->
-                    let stored = StreamConfig.ofProfile p
-                    let current = StreamConfig.ofProfile EncodingProfile.current
-                    let hashes (cs: EffectCapture list) = cs |> List.map (fun c -> c.Hash)
+            let stored = StreamConfig.ofProfile
 
-                    match EffectCapture.rehashCaptures stored current hashFn captures with
-                    | Error b -> Error(sprintf "the forward rehash refused at capture %d" b.Index)
-                    | Ok migrated ->
-                        let there = Map.ofList (List.zip (hashes captures) (hashes migrated))
+            chainWalk
+                "capture"
+                "the rehash to the current profile and back reproduces every stored capture hash"
+                (fun (c: EffectCapture) -> c.Hash)
+                (fun p -> EffectCapture.firstCaptureBreak (stored p) hashFn captures)
+                (fun p -> EffectCapture.rehashCaptures (stored p) current hashFn >> refusedAt "capture")
+                (fun p -> EffectCapture.rehashCaptures current (stored p) hashFn >> refusedAt "capture")
+                captures
+        | KeyedCaptures journal ->
+            let stored = StreamConfig.ofProfile
 
-                        match EffectCapture.rehashCaptures current stored hashFn migrated with
-                        | Error b -> Error(sprintf "the rehash back refused at capture %d" b.Index)
-                        | Ok back ->
-                            let home = Map.ofList (List.zip (hashes migrated) (hashes back))
+            let refused =
+                Result.mapError (function
+                    | KeyedRehashFault.Unverified b -> sprintf "keyed capture %d" b.Index
+                    | KeyedRehashFault.Unpaired(seq, key, occurrence) ->
+                        sprintf "keyed capture %d: occurrence %d of %A does not pair" seq occurrence key)
 
-                            Ok(
-                                hashes back = hashes captures && firstStray there home = None,
-                                fun () ->
-                                    sprintf
-                                        "the round trip changed a stored hash (first stray: %A)"
-                                        (firstStray there home)
-                            ) }
+            chainWalk
+                "keyed capture"
+                "the rehash to the current profile and back reproduces every stored keyed capture hash"
+                (fun (c: KeyedCapture) -> c.Hash)
+                (fun p -> KeyedCapture.firstKeyedCaptureBreak (stored p) hashFn journal)
+                (fun p -> KeyedCapture.rehash (stored p) current hashFn >> refused)
+                (fun p -> KeyedCapture.rehash current (stored p) hashFn >> refused)
+                journal
 
     /// A store's laws, whichever kind it is (Phase 508): the declaration names a profile this Core
     /// knows; every stored id recomputes under it; the rehash to the current profile and back
@@ -265,3 +283,11 @@ module StoredIdentity =
     let captureLaws (declared: string) (hashFn: HashFn) (captures: EffectCapture list) : LawResult list =
         storeLaws declared hashFn (Store<unit, unit, unit>.Captures captures)
         |> LawKit.labelAs "StoredIdentity.captureLaws"
+
+    /// The keyed capture journal's laws (Phase 761): `journal` was chained with `hashFn` from the `""`
+    /// genesis, its keys and tags spelled as the declared profile spells them. A journal whose attempts and
+    /// settlements do not pair is refused by the rehash, so its round trip is red. `storeLaws` over
+    /// `Store.KeyedCaptures`.
+    let keyedCaptureLaws (declared: string) (hashFn: HashFn) (journal: KeyedCapture list) : LawResult list =
+        storeLaws declared hashFn (Store<unit, unit, unit>.KeyedCaptures journal)
+        |> LawKit.labelAs "StoredIdentity.keyedCaptureLaws"
