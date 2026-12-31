@@ -372,14 +372,22 @@ module Query =
                let tag, payload = cellFields v
                [ n; tag; payload ]))
 
+    /// `grammarFields` behind the page triple (Phase 316): an empty name, the tag `p` that no cell's tag
+    /// is, and the token. `None` adds nothing. The page key hashes these and the page identity keeps them.
+    let private pageFields (q: Query) (args: (string * Cell) list) (pageToken: string option) : string list =
+        match pageToken with
+        | None -> grammarFields q args
+        | Some token -> [ ""; "p"; token ] @ grammarFields q args
+
     /// The effect-identity key the Phase 27 capture seam journals a non-deterministic query under:
     /// the query id + a hash of the canonical (name-sorted) pre-image, built by `Hash.keyedBy`
     /// (Phase 510) — three fields per binding (name, cell tag, cell payload). Same args
     /// replay the same captured rows. The pre-image is INJECTIVE (Phase 225,
     /// `invocation_key_injective` in `proofs/Query.fst`): distinct argument sets never share one,
     /// whatever their string cells contain. That two distinct pre-images hash apart is a property
-    /// of `Hash.fnv1a` and is not claimed. A consumer threads this as `EffectCapture.captureEffect`'s
-    /// `eff` argument (the `Capability.invocationKey` pattern).
+    /// of `Hash.fnv1a` and is not claimed: the key FINDS a capture, and what decides whose it is is the
+    /// pre-image (`invocationPreimagePage`, Phase 825), which the keyed journal binds an attempt to and
+    /// which a consumer of the positional journal threads as `EffectCapture.captureEffect`'s `eff`.
     ///
     /// Since Phase 398 the key also sees the declaration's `Where` and `OrderBy` (the paging
     /// precedent): a non-empty one adds three fields in front of the bindings — an empty name, the
@@ -401,9 +409,7 @@ module Query =
     /// distinct tokens give distinct pre-images. That two distinct pre-images hash apart is a property
     /// of `Hash.fnv1a` and is not claimed.
     let invocationKeyPage (q: AdmittedQuery) (args: (string * Cell) list) (pageToken: string option) : string =
-        match pageToken with
-        | None -> invocationKey q args
-        | Some token -> Hash.keyedBy q.Declaration.Id ([ ""; "p"; token ] @ grammarFields q.Declaration args)
+        Hash.keyedBy q.Declaration.Id (pageFields q.Declaration args pageToken)
 
     /// The IDENTITY of one read (Phase 638 stated it, Phase 651 names it) — what a `Grant` for a
     /// read is for: the query id, then the fields `invocationKey` hashes (the declaration's filter
@@ -415,6 +421,15 @@ module Query =
     /// ends in a 32-bit cache hash, so an approval is never bound to it.
     let invocationPreimage (q: AdmittedQuery) (args: (string * Cell) list) : string =
         Hash.canonicalFields (q.Declaration.Id :: grammarFields q.Declaration args)
+
+    /// The identity of ONE PAGE of a read (Phase 825, DECISIONS.md D325) — what a capture of the page is
+    /// bound to: the query id, then the fields `invocationKeyPage` hashes, as one canonical pre-image
+    /// with no hash taken. `None` is `invocationPreimage`, byte for byte. INJECTIVE over the arguments
+    /// and the token as the page key's own pre-image is (`invocation_key_page_injective` in
+    /// `proofs/Query.fst`), so two pages whose keys collide are still two pages. A grant is never bound
+    /// to it: a grant for a read covers every page (`invocationPreimage`).
+    let invocationPreimagePage (q: AdmittedQuery) (args: (string * Cell) list) (pageToken: string option) : string =
+        Hash.canonicalFields (q.Declaration.Id :: pageFields q.Declaration args pageToken)
 
     /// The grant for exactly this read of `q` (Phase 651): `Grant.ofInvocation` of its
     /// `invocationPreimage`. What a host mints when an approval is given for a previewed read.
@@ -513,7 +528,7 @@ module Query =
     /// (Phase 692: `Table.validate`'s reason, in the column layer's words). Deterministic queries
     /// re-evaluate freely; for a non-`Deterministic` query the caller journals the realized result
     /// (the `Ready` payload — `Pending` is not captured, replay re-issues) via
-    /// `EffectCapture.captureEffect` keyed by `invocationKey` + `determinismTag` (Phase 27), so the
+    /// `EffectCapture.captureEffect` under `invocationPreimage` + `determinismTag` (Phase 27), so the
     /// query replays exactly.
     ///
     /// The three outcomes, exhaustively: `Ok(Ready r)` settled, its rows ones `Table.validate`

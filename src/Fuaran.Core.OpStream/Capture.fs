@@ -20,8 +20,11 @@ type EffectCapture =
     {
         /// Zero-based position in the capture chain, independent of any op stream's `Seq`.
         Seq: int
-        /// The effect-identity key. Replay consumes captures in order and refuses one whose `Eff` is not
-        /// the effect requested.
+        /// The effect's identity. Replay consumes captures in order and refuses one whose `Eff` is not
+        /// the effect requested, so it tells apart exactly what this text does. For an invocation of a seam
+        /// it is the pre-image (`Capability.invocationPreimage`, `Query.invocationPreimage`,
+        /// `Query.invocationPreimagePage`), never the invocation KEY: a key ends in a 32-bit hash, and a
+        /// second invocation with one key would be answered with the first one's value (Phase 825).
         Eff: string
         /// The determinism label the value was captured under — never `deterministic`, which captures
         /// nothing. Strict replay compares it exactly with the label requested.
@@ -159,7 +162,7 @@ type CaptureReplayFault =
 /// answers, which for an asynchronous body is later than the attempt and may be never.
 [<RequireQualifiedAccess>]
 type CapturePhase =
-    /// The invocation was about to run its body. Its value is `null`.
+    /// The invocation was about to run its body. The capture's value is the invocation's identity.
     | Attempted
     /// The body answered a value; the capture's value is the domain codec's encoding of it.
     | Completed
@@ -170,8 +173,10 @@ type CapturePhase =
 /// an invocation under its invocation key rather than at its position. `Key` is the invocation key
 /// (`Capability.invocationKey`, `Query.invocationKey`, `Query.invocationKeyPage`); `Occurrence` is
 /// which invocation under that key this is, counting from 0 in the order the attempts were journalled,
-/// so a session that makes the same call twice has two attempts and replays both. Chained exactly as
-/// `EffectCapture` is: `Hash` is the hash of `PrevHash` and the record's pre-image.
+/// so a session that makes the same call twice has two attempts and replays both. The key FINDS an
+/// attempt and does not decide whose it is: the attempt's `Value` carries the invocation's identity
+/// (Phase 825, DECISIONS.md D325), and replay compares it. Chained exactly as `EffectCapture` is: `Hash`
+/// is the hash of `PrevHash` and the record's pre-image.
 type KeyedCapture =
     {
         /// Zero-based position in this journal's chain.
@@ -184,8 +189,9 @@ type KeyedCapture =
         Determinism: string
         /// The phase this record moves the invocation into.
         Phase: CapturePhase
-        /// Raw JSON: `null` for an attempt, the encoded value for a completion, the reason as a JSON
-        /// string for a refusal.
+        /// Raw JSON: for an attempt, the invocation's identity as a JSON string (the SHA-256 of its
+        /// pre-image, 64 lowercase hex digits), or `null` in a record written before `0.50.0`, which
+        /// carries none; the encoded value for a completion; the reason as a JSON string for a refusal.
         Value: string
         /// The previous record's `Hash`, or the genesis on the first record.
         PrevHash: string
@@ -207,7 +213,8 @@ type CapturedEffect<'v> =
     }
 
 /// Why the keyed capture journal refused a request (Phase 318). Each verb names the cases it can
-/// raise: `settleEffectKeyed` the last two, `replayEffectKeyed` the first five.
+/// raise: `settleEffectKeyed` the last two, `replayEffectKeyed` the first six, `checkInvocation`
+/// `IdentityMismatch`, `Undecodable` and `NotAttempted`.
 [<RequireQualifiedAccess>]
 type KeyedCaptureFault =
     /// Replay asked for a key the journal holds no record of at all — the invocation was never
@@ -219,9 +226,13 @@ type KeyedCaptureFault =
     /// The attempt was journalled under another determinism label: the label requested, and the one
     /// recorded. Compared exactly.
     | LabelMismatch of key: string * requested: string * recorded: string
+    /// The attempt is another invocation's, whose key is this one's (Phase 825): the identity
+    /// requested, and the one recorded, each the SHA-256 of an invocation's pre-image.
+    | IdentityMismatch of key: string * requested: string * recorded: string
     /// The requested label is not a canonical determinism label (`EffectCapture.isDeterminismLabel`).
     | LabelNotCanonical of label: string
-    /// The completed value did not decode: the domain codec's reason.
+    /// The completed value did not decode: the domain codec's reason. Or a recorded refusal's reason, or
+    /// an attempt's identity, is not a JSON string.
     | Undecodable of reason: string
     /// Settling named an invocation the journal holds no attempt for.
     | NotAttempted of key: string * occurrence: int
@@ -279,7 +290,10 @@ module EffectCapture =
     /// returned and nothing is captured (a deterministic effect is reproducible from its inputs).
     /// `encode` is a per-call parameter (GP2 — no new witness field), so one log can hold captures
     /// of heterogeneous value types side by side. `Eff` identifies the boundary for the
-    /// seed-injection helper.
+    /// seed-injection helper. A host capturing a seam's invocation threads its PRE-IMAGE as `eff`, not
+    /// its key (`EffectCapture.Eff` says why), and so has the binding the keyed journal has. The
+    /// pre-image spells the arguments, so they are in the journal; a journal recorded with the key as
+    /// `eff` replays with the key.
     let captureEffect
         (cfg: StreamConfig)
         (hashFn: HashFn)
@@ -582,16 +596,84 @@ module KeyedCapture =
         |> List.filter (fun c -> c.Key = key && c.Phase = CapturePhase.Attempted)
         |> List.length
 
-    /// `beginEffectKeyed` from `cfg.Genesis`.
+    /// The attempt journalled under `key` at `occurrence`.
+    let private attemptAt (key: string) (occurrence: int) (captures: KeyedCapture list) : KeyedCapture option =
+        captures
+        |> List.tryFind (fun c -> c.Key = key && c.Occurrence = occurrence && c.Phase = CapturePhase.Attempted)
+
+    /// The settlement journalled under `key` at `occurrence`.
+    let private settlementAt (key: string) (occurrence: int) (captures: KeyedCapture list) : KeyedCapture option =
+        captures
+        |> List.tryFind (fun c -> c.Key = key && c.Occurrence = occurrence && c.Phase <> CapturePhase.Attempted)
+
+    /// The value of an attempt that carries no identity: every one written before `0.50.0`.
+    [<Literal>]
+    let private Unbound = "null"
+
+    /// The identity an attempt carries (Phase 825, DECISIONS.md D325): the SHA-256 of the invocation's
+    /// pre-image in UTF-8, as lowercase hex. UTF-8 writes every unpaired surrogate as `U+FFFD`, so two
+    /// ill-formed pre-images could share that digest; one holding such a unit is digested as UTF-16LE
+    /// behind its byte-order mark instead, whose first byte `FF` begins no UTF-8 text.
+    let private identityOf (invocation: string) : string =
+        match Hash.trySha256Hex invocation with
+        | Ok hex -> hex
+        | Error _ ->
+            Array.init (2 * invocation.Length + 2) (fun i ->
+                let u = if i < 2 then 0xFEFF else int invocation[i / 2 - 1]
+                byte (if i % 2 = 0 then u &&& 0xFF else u >>> 8))
+            |> Hash.sha256HexOfBytes
+
+    /// Why `attempt` is not an attempt of `invocation`, or `None`: an attempt that carries no identity
+    /// is not checked.
+    let private identityFault (invocation: string) (attempt: KeyedCapture) : KeyedCaptureFault option =
+        if attempt.Value = Unbound then
+            None
+        else
+            match Jsonl.unquote attempt.Value with
+            | Error _ ->
+                Some(KeyedCaptureFault.Undecodable("an attempt's identity is not a JSON string: " + attempt.Value))
+            | Ok recorded ->
+                let requested = identityOf invocation
+
+                if recorded = requested then
+                    None
+                else
+                    Some(KeyedCaptureFault.IdentityMismatch(attempt.Key, requested, recorded))
+
+    /// Journal an ATTEMPT under `key` (Phase 318), chained under `cfg`, and answer the occurrence it was
+    /// journalled at. `invocation` is the invocation's PRE-IMAGE (Phase 825): the text that names it
+    /// exactly, no hash taken (`Capability.invocationPreimage`, `Query.invocationPreimagePage`). The
+    /// attempt carries its SHA-256, never the text, so the journal does not hold the arguments; replay
+    /// under the same key answers this invocation and refuses any other.
     let beginEffectKeyed
         (cfg: StreamConfig)
         (hashFn: HashFn)
         (det: string)
         (key: string)
+        (invocation: string)
         (captures: KeyedCapture list)
         : int * KeyedCapture list =
         let occ = attemptsOf key captures
-        occ, appendKeyed cfg hashFn key occ det CapturePhase.Attempted "null" captures
+
+        occ, appendKeyed cfg hashFn key occ det CapturePhase.Attempted (Jsonl.jstr (identityOf invocation)) captures
+
+    /// Is the attempt journalled under `key` at `occurrence` an attempt of `invocation` (Phase 825)?
+    /// `NotAttempted` when the journal holds no such attempt, `IdentityMismatch` when it is another
+    /// invocation's, `Undecodable` when its identity is not a JSON string. An attempt written before
+    /// `0.50.0` carries no identity and is `Ok`, unchecked. What a caller that holds an invocation and
+    /// a ticket asks before it settles the one with the answer of the other.
+    let checkInvocation
+        (key: string)
+        (occurrence: int)
+        (invocation: string)
+        (captures: KeyedCapture list)
+        : Result<unit, KeyedCaptureFault> =
+        match attemptAt key occurrence captures with
+        | None -> Error(KeyedCaptureFault.NotAttempted(key, occurrence))
+        | Some attempt ->
+            match identityFault invocation attempt with
+            | Some fault -> Error fault
+            | None -> Ok()
 
     /// A settlement's phase and value: `Ok v` is `Completed` with `encode v`, `Error reason` is
     /// `Refused` with the reason as a JSON string.
@@ -600,7 +682,9 @@ module KeyedCapture =
         | Ok v -> CapturePhase.Completed, encode v
         | Error reason -> CapturePhase.Refused, Jsonl.jstr reason
 
-    /// `settleEffectKeyed` from `cfg.Genesis`.
+    /// SETTLE the attempt journalled under `key` at `occurrence` (Phase 318) with its outcome, under the
+    /// attempt's own label. The ticket names one attempt, so no identity is asked for; a caller that also
+    /// holds the invocation checks the two agree with `checkInvocation`.
     let settleEffectKeyed
         (cfg: StreamConfig)
         (hashFn: HashFn)
@@ -610,25 +694,25 @@ module KeyedCapture =
         (outcome: Result<'v, string>)
         (captures: KeyedCapture list)
         : Result<KeyedCapture list, KeyedCaptureFault> =
-        let mine (c: KeyedCapture) =
-            c.Key = key && c.Occurrence = occurrence
-
-        match captures |> List.tryFind (fun c -> mine c && c.Phase = CapturePhase.Attempted) with
+        match attemptAt key occurrence captures with
         | None -> Error(KeyedCaptureFault.NotAttempted(key, occurrence))
         | Some attempt ->
-            if captures |> List.exists (fun c -> mine c && c.Phase <> CapturePhase.Attempted) then
+            if (settlementAt key occurrence captures).IsSome then
                 Error(KeyedCaptureFault.AlreadySettled(key, occurrence))
             else
                 let phase, value = settlementOf encode outcome
                 Ok(appendKeyed cfg hashFn key occurrence attempt.Determinism phase value captures)
 
-    /// `captureEffectKeyed` from `cfg.Genesis`.
+    /// Journal an invocation (Phase 318): the attempt under `key`, carrying the identity of `invocation`
+    /// (`beginEffectKeyed`), then `effect`, then the settlement when it answers. A `deterministic` label
+    /// runs `effect` and journals nothing.
     let captureEffectKeyed
         (cfg: StreamConfig)
         (hashFn: HashFn)
         (encode: 'v -> string)
         (det: string)
         (key: string)
+        (invocation: string)
         (effect: unit -> Result<'v, string> option)
         (captures: KeyedCapture list)
         : CapturedEffect<'v> =
@@ -637,7 +721,7 @@ module KeyedCapture =
               Occurrence = 0
               Journal = captures }
         else
-            let occ, attempted = beginEffectKeyed cfg hashFn det key captures
+            let occ, attempted = beginEffectKeyed cfg hashFn det key invocation captures
 
             match effect () with
             | None ->
@@ -667,10 +751,18 @@ module KeyedCapture =
     /// `LabelNotCanonical`, a value the codec refuses `Undecodable`; the live `effect` runs for the
     /// `deterministic` label only, which never journals. Replaying calls under DIFFERENT keys in any
     /// order answers each the same.
+    ///
+    /// `invocation` is the pre-image `beginEffectKeyed` was handed (Phase 825). The key finds the
+    /// attempt and the identity decides it: an attempt of another invocation under this key is
+    /// `IdentityMismatch`, after the label is compared and before any value is read, and the cursor does
+    /// not move. Two invocations sharing a key therefore replay in the order they were recorded and are
+    /// refused in any other. An attempt written before `0.50.0` carries no identity and is answered by
+    /// its key alone, as it always was.
     let replayEffectKeyed
         (decode: string -> Result<'v, string>)
         (det: string)
         (key: string)
+        (invocation: string)
         (effect: unit -> Result<'v, string> option)
         (cursor: Map<string, int>)
         (captures: KeyedCapture list)
@@ -686,32 +778,31 @@ module KeyedCapture =
             match mine with
             | [] -> Error(KeyedCaptureFault.NoCapture key)
             | _ ->
-                match
-                    mine
-                    |> List.tryFind (fun c -> c.Occurrence = occ && c.Phase = CapturePhase.Attempted)
-                with
-                | None -> Error(KeyedCaptureFault.Exhausted(key, attemptsOf key captures))
+                match attemptAt key occ mine with
+                | None -> Error(KeyedCaptureFault.Exhausted(key, attemptsOf key mine))
                 | Some attempt when attempt.Determinism <> det ->
                     Error(KeyedCaptureFault.LabelMismatch(key, det, attempt.Determinism))
-                | Some _ ->
-                    let next = Map.add key (occ + 1) cursor
+                | Some attempt ->
+                    match identityFault invocation attempt with
+                    | Some fault -> Error fault
+                    | None ->
+                        let next = Map.add key (occ + 1) cursor
 
-                    match
-                        mine
-                        |> List.tryFind (fun c -> c.Occurrence = occ && c.Phase <> CapturePhase.Attempted)
-                    with
-                    | None -> Ok(None, next)
-                    | Some c when c.Phase = CapturePhase.Completed ->
-                        match decode c.Value with
-                        | Ok v -> Ok(Some(Ok v), next)
-                        | Error reason -> Error(KeyedCaptureFault.Undecodable reason)
-                    | Some c ->
-                        // The scanner's own `unquote` (Phase 530): the value is ONE JSON string, read to its
-                        // last character, where a private copy wrapped it in an object and parsed a line.
-                        match Jsonl.unquote c.Value with
-                        | Ok reason -> Ok(Some(Error reason), next)
-                        | Error _ ->
-                            Error(KeyedCaptureFault.Undecodable("a refusal's reason is not a JSON string: " + c.Value))
+                        match settlementAt key occ mine with
+                        | None -> Ok(None, next)
+                        | Some c when c.Phase = CapturePhase.Completed ->
+                            match decode c.Value with
+                            | Ok v -> Ok(Some(Ok v), next)
+                            | Error reason -> Error(KeyedCaptureFault.Undecodable reason)
+                        | Some c ->
+                            // The scanner's own `unquote` (Phase 530): the value is ONE JSON string, read to
+                            // its last character, where a private copy wrapped it in an object and parsed a line.
+                            match Jsonl.unquote c.Value with
+                            | Ok reason -> Ok(Some(Error reason), next)
+                            | Error _ ->
+                                Error(
+                                    KeyedCaptureFault.Undecodable("a refusal's reason is not a JSON string: " + c.Value)
+                                )
 
     /// The first chain fault in a keyed journal, or `None` — through the one chain walker, from
     /// `cfg.Genesis`, so a keyed break localises exactly as an op break does.
@@ -749,7 +840,9 @@ module KeyedCapture =
 
         ok
 
-    /// `verifyKeyedCaptures` from `cfg.Genesis`.
+    /// The journal is intact: its chain walks from `cfg.Genesis` (`firstKeyedCaptureBreak`) and its
+    /// attempts and settlements pair. An attempt's identity is inside its record's hash, so an edited or
+    /// removed one breaks the chain; whose identity it is, only a replay or `checkInvocation` asks.
     let verifyKeyedCaptures (cfg: StreamConfig) (hashFn: HashFn) (captures: KeyedCapture list) : bool =
         (firstKeyedCaptureBreak cfg hashFn captures).IsNone
         && keyedPairingHolds captures

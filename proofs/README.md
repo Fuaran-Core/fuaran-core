@@ -9,7 +9,7 @@ written by `render proofs-readme` and held by the `Proofs.Ladder` family (Phase 
 by hand either: the line below is generated from the ladder.
 
 <!-- ladder-summary:begin — rendered from ../proofs.json by `render proofs-readme`; held by the Proofs.Ladder family -->
-**The ladder, counted:** 456 claims — 341 proved (340 across 52 models, 1 a host's own proof), 69 tested, 44 assumed (8 `domain-obligation`, 25 `model-bridge`, 6 `premise`, 5 `host-premise`, 0 `witness-obligation`), 2 policy.
+**The ladder, counted:** 457 claims — 342 proved (341 across 52 models, 1 a host's own proof), 69 tested, 44 assumed (8 `domain-obligation`, 25 `model-bridge`, 6 `premise`, 5 `host-premise`, 0 `witness-obligation`), 2 policy.
 <!-- ladder-summary:end -->
 
 **No schedule is kept for the `model-bridge` rows (Phase 400; Phase 537).** A bridge is `permanent` or
@@ -407,19 +407,19 @@ families credit are credited over nested batches as well as flat ones.
 | `Fuaran.Core.Idl.Cli` | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
 | `Fuaran.Core.Idl.Codegen` | 56 | 9 | 0 | 0 | 0 | 0 | 0 | 47 |
 | `Fuaran.Core.Observer` | 12 | 0 | 7 | 1 | 0 | 0 | 0 | 4 |
-| `Fuaran.Core.OpStream` | 137 | 38 | 36 | 3 | 2 | 0 | 2 | 56 |
+| `Fuaran.Core.OpStream` | 138 | 38 | 37 | 3 | 2 | 0 | 2 | 56 |
 | `Fuaran.Core.OpStream.Dag` | 88 | 38 | 26 | 0 | 0 | 0 | 0 | 24 |
 | `Fuaran.Core.Ops` | 63 | 21 | 12 | 14 | 0 | 0 | 0 | 16 |
 | `Fuaran.Core.Projection` | 13 | 0 | 8 | 0 | 0 | 0 | 0 | 5 |
 | `Fuaran.Core.Propagation` | 27 | 8 | 5 | 0 | 0 | 0 | 0 | 14 |
-| `Fuaran.Core.Query` | 69 | 33 | 16 | 0 | 0 | 0 | 0 | 20 |
+| `Fuaran.Core.Query` | 70 | 33 | 17 | 0 | 0 | 0 | 0 | 20 |
 | `Fuaran.Core.Relation` | 11 | 11 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `Fuaran.Core.Text` | 32 | 5 | 4 | 1 | 2 | 0 | 0 | 20 |
 | `Fuaran.Core.Tree` | 48 | 12 | 8 | 0 | 0 | 0 | 0 | 28 |
 | `Fuaran.Core.Unit` | 9 | 8 | 0 | 1 | 0 | 0 | 0 | 0 |
 | `Fuaran.Core.Validator` | 65 | 0 | 25 | 3 | 0 | 0 | 0 | 37 |
 | `Fuaran.Core.Wire` | 193 | 116 | 11 | 3 | 4 | 0 | 0 | 59 |
-| **Total** | 1472 | 407 | 436 | 38 | 15 | 0 | 3 | 573 |
+| **Total** | 1474 | 407 | 438 | 38 | 15 | 0 | 3 | 573 |
 <!-- operation-coverage:end -->
 
 ## Exit criteria, with evidence
@@ -1682,7 +1682,7 @@ parent is present;
 hash), and `OpStream.firstChainBreak` / `verifyChain` walk it checking the sequence, the
 prev-link, and the record's own recomputed hash.
 
-**Proved** (25)
+**Proved** (26)
 
 - <a id="row-chain-intact-verifies"></a>**`chain-intact-verifies`** — `intact_verifies` · fuaran-core#136
 
@@ -1818,9 +1818,15 @@ prev-link, and the record's own recomputed hash.
 
 - <a id="row-keyed-replay-by-key"></a>**`keyed-replay-by-key`** — `replay_skips_other_keys` · fuaran-core#318
 
-  KEYED REPLAY FINDS AN INVOCATION BY WHAT IT WAS, NOT WHEN. The model of `replayEffectKeyed` for a non-deterministic label, before the domain decode: a key the journal holds no record of is refused `NoCapture` and never answered (`missing_key_no_capture`); records of OTHER keys in front of an invocation's records change nothing about how it replays (`replay_skips_other_keys` — positional independence as an equation); and the first invocation of a recorded session whose key no later invocation reuses replays to exactly what it settled to — its value, its refusal, or nothing for an attempt its body never answered (`replay_answers_head`). Proved with no assume and no admit.
+  KEYED REPLAY FINDS AN INVOCATION BY WHAT IT WAS, NOT WHEN. The model of `replayEffectKeyed` for a non-deterministic label, before the domain decode: a key the journal holds no record of is refused `NoCapture` and never answered (`missing_key_no_capture`); records of OTHER keys in front of an invocation's records change nothing about how it replays (`replay_skips_other_keys` — positional independence as an equation); and the first invocation of a recorded session whose key no later invocation reuses replays to exactly what it settled to — its value, its refusal, or nothing for an attempt its body never answered (`replay_answers_head`). Each is stated for the identity the invocation asks with (`keyed-replay-binds-invocation`). Proved with no assume and no admit.
 
   _Boundary:_ Modelled before the domain decode, for a non-deterministic label. NOT claimed: that EVERY invocation of a session replays in any order across keys — the composition of the last two through a decomposition of the recorded journal this section does not state; `Conformance.keyedCaptureLaws` samples it, shuffling the calls across keys.
+
+- <a id="row-keyed-replay-binds-invocation"></a>**`keyed-replay-binds-invocation`** — `replay_answers_its_own` · fuaran-core#825
+
+  A CAPTURE ANSWERS THE INVOCATION IT WAS TAKEN FOR. A key finds an attempt and does not decide whose it is, since two invocations can share a key's 32-bit hash; an attempt carries its invocation's identity, and the model of `replayEffectKeyed` compares it after the label and before any settlement is read. The first invocation of a recorded session, replayed under its own key and label with another identity, is refused with both identities, whatever the rest of the session holds (`replay_refuses_another`); over ANY journal, recorded or edited, a replay that answers was answered from an attempt that carries the identity asked for or from one that carries none (`replay_answers_its_own`); and over an attempt that carries none, as every one written before `0.50.0` does, the identity asked for changes nothing (`unbound_replays_by_key`). Proved with no assume and no admit.
+
+  _Boundary:_ Two DIFFERENT IDENTITIES are refused; that two different invocations have different identities is a premise. The model takes the identity as the raw value the attempt holds; production's is the SHA-256 of the invocation's pre-image, so the claim about invocations rests on the pre-image being injective (`capability-invocation-key-injective`, `query-invocation-key-page-injective`) and on SHA-256 having no collision an attacker can find, which is not proved. An attempt whose value is no JSON string is `Undecodable` in production, and a digest respelled with escapes is read as the same digest; neither is modelled. `Conformance.keyedCaptureLaws` samples the check through both seams over keys that really collide, and `conformance/laws/keyed-capture-laws.json` pins it.
 
 - <a id="row-cas-append"></a>**`cas-append`** — `cas_append` · fuaran-core#868
 

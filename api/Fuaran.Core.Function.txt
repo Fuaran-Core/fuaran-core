@@ -31,7 +31,7 @@ ctor Fuaran.Core.PackedFunction..ctor(System.String, System.String, System.Strin
 ctor Fuaran.Core.PolicyDenial`2..ctor(System.String, !0, System.String, !1, Fuaran.Core.PolicyDecision)
 ctor Fuaran.Core.PolicyGate`3..ctor(System.String, Microsoft.FSharp.Core.FSharpFunc`2<!0, Microsoft.FSharp.Core.FSharpFunc`2<!1, Microsoft.FSharp.Core.FSharpFunc`2<!2, Fuaran.Core.PolicyDecision>>>)
 ctor Fuaran.Core.ReplayedDispatch`2..ctor(Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Deferred`1<!0>, Fuaran.Core.ReplayFailure`1<!1>>, Microsoft.FSharp.Collections.FSharpMap`2<System.String, System.Int32>)
-ctor Fuaran.Core.SeamCapture`3..ctor(Microsoft.FSharp.Core.FSharpFunc`2<!0, System.String>, Microsoft.FSharp.Core.FSharpFunc`2<!0, Microsoft.FSharp.Core.FSharpFunc`2<!1, System.String>>, Microsoft.FSharp.Core.FSharpFunc`2<!2, System.String>, Microsoft.FSharp.Core.FSharpFunc`2<System.String, !2>)
+ctor Fuaran.Core.SeamCapture`3..ctor(Microsoft.FSharp.Core.FSharpFunc`2<!0, System.String>, Microsoft.FSharp.Core.FSharpFunc`2<!0, Microsoft.FSharp.Core.FSharpFunc`2<!1, System.String>>, Microsoft.FSharp.Core.FSharpFunc`2<!0, Microsoft.FSharp.Core.FSharpFunc`2<!1, System.String>>, Microsoft.FSharp.Core.FSharpFunc`2<!2, System.String>, Microsoft.FSharp.Core.FSharpFunc`2<System.String, !2>)
 ctor Fuaran.Core.SeamVocabulary`3..ctor(Microsoft.FSharp.Core.FSharpFunc`2<!0, System.String>, Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpFunc`2<Microsoft.FSharp.Collections.FSharpList`1<System.String>, !2>>, Microsoft.FSharp.Core.FSharpFunc`2<System.String, !2>, Microsoft.FSharp.Core.FSharpFunc`2<!0, Microsoft.FSharp.Core.FSharpOption`1<!2>>, Microsoft.FSharp.Core.FSharpFunc`2<!0, Microsoft.FSharp.Core.FSharpFunc`2<!1, Microsoft.FSharp.Core.FSharpResult`2<Microsoft.FSharp.Core.Unit, !2>>>, Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpFunc`2<Fuaran.Core.RejectionGuidance, !2>>, Microsoft.FSharp.Core.FSharpFunc`2<System.String, !2>, Microsoft.FSharp.Core.FSharpFunc`2<!0, Microsoft.FSharp.Core.FSharpFunc`2<!1, System.String>>, Microsoft.FSharp.Core.FSharpFunc`2<!2, System.String>)
 ctor Fuaran.Core.SigEntry..ctor(System.String, System.String, Fuaran.Core.HoleKind, System.Boolean)
 ctor Fuaran.Core.Signature..ctor(System.String, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.SigEntry>, Fuaran.Core.EffectClass)
@@ -416,10 +416,11 @@ record-field Fuaran.Core.PolicyGate`3.Decide #1 : Microsoft.FSharp.Core.FSharpFu
 record-field Fuaran.Core.PolicyGate`3.Policy #0 : System.String
 record-field Fuaran.Core.ReplayedDispatch`2.Cursor #1 : Microsoft.FSharp.Collections.FSharpMap`2<System.String, System.Int32>
 record-field Fuaran.Core.ReplayedDispatch`2.Outcome #0 : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Deferred`1<!0>, Fuaran.Core.ReplayFailure`1<!1>>
+record-field Fuaran.Core.SeamCapture`3.Identity #2 : Microsoft.FSharp.Core.FSharpFunc`2<!0, Microsoft.FSharp.Core.FSharpFunc`2<!1, System.String>>
 record-field Fuaran.Core.SeamCapture`3.Key #1 : Microsoft.FSharp.Core.FSharpFunc`2<!0, Microsoft.FSharp.Core.FSharpFunc`2<!1, System.String>>
 record-field Fuaran.Core.SeamCapture`3.Label #0 : Microsoft.FSharp.Core.FSharpFunc`2<!0, System.String>
-record-field Fuaran.Core.SeamCapture`3.Read #3 : Microsoft.FSharp.Core.FSharpFunc`2<System.String, !2>
-record-field Fuaran.Core.SeamCapture`3.Record #2 : Microsoft.FSharp.Core.FSharpFunc`2<!2, System.String>
+record-field Fuaran.Core.SeamCapture`3.Read #4 : Microsoft.FSharp.Core.FSharpFunc`2<System.String, !2>
+record-field Fuaran.Core.SeamCapture`3.Record #3 : Microsoft.FSharp.Core.FSharpFunc`2<!2, System.String>
 record-field Fuaran.Core.SeamVocabulary`3.Admission #3 : Microsoft.FSharp.Core.FSharpFunc`2<!0, Microsoft.FSharp.Core.FSharpOption`1<!2>>
 record-field Fuaran.Core.SeamVocabulary`3.Approval #6 : Microsoft.FSharp.Core.FSharpFunc`2<System.String, !2>
 record-field Fuaran.Core.SeamVocabulary`3.Describe #8 : Microsoft.FSharp.Core.FSharpFunc`2<!2, System.String>

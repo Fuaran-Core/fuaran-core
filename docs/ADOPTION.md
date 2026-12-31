@@ -278,6 +278,8 @@ the tree by address. A declaration written before `0.45.0` whose names repeat, o
   `FunctionRegistry.addressed` before `Function.apply`.
 - `invocationKey` and `invocationPreimage` are computed over names. A capture journalled under a
   key minted before `0.45.0` is not found by the same call after it.
+- From `0.50.0` a host that journals through `EffectCapture` threads `invocationPreimage` as `eff`, not
+  `invocationKey`: two invocations can share a key.
 
 ## 5. If you want the theorems, not only the laws: pin the proof kit
 

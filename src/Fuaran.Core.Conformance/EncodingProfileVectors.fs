@@ -549,7 +549,10 @@ module EncodingProfileVectors =
         let attemptPayload p =
             "{\"capture\":\"keyed\",\"seq\":0,\"key\":"
             + column p ("\"c\\tx" + keySuffix + "\"") ("\"c\\u0009x" + keySuffix + "\"")
-            + ",\"occ\":0,\"det\":\"network\",\"phase\":\"attempted\",\"value\":null}"
+            + ",\"occ\":0,\"det\":\"network\",\"phase\":\"attempted\",\"value\":\""
+            // The identity is one digest whichever escape the journal is written under (Phase 825).
+            + Hash.sha256Hex (Capability.invocationPreimage tabbedCapability treeArgs)
+            + "\"}"
 
         let checkAttempt name p (r: Result<KeyedCapture, string>) =
             match r with

@@ -115,6 +115,7 @@ field Fuaran.Core.JsonlWriteFaultReason+Tags.NotTrimStable : System.Int32 (liter
 field Fuaran.Core.JsonlWriteFaultReason+Tags.Unreadable : System.Int32 (literal)
 field Fuaran.Core.KeyedCaptureFault+Tags.AlreadySettled : System.Int32 (literal)
 field Fuaran.Core.KeyedCaptureFault+Tags.Exhausted : System.Int32 (literal)
+field Fuaran.Core.KeyedCaptureFault+Tags.IdentityMismatch : System.Int32 (literal)
 field Fuaran.Core.KeyedCaptureFault+Tags.LabelMismatch : System.Int32 (literal)
 field Fuaran.Core.KeyedCaptureFault+Tags.LabelNotCanonical : System.Int32 (literal)
 field Fuaran.Core.KeyedCaptureFault+Tags.NoCapture : System.Int32 (literal)
@@ -225,11 +226,12 @@ method Fuaran.Core.JsonlWriteFaultModule.toString(Fuaran.Core.JsonlWriteFault) :
 method Fuaran.Core.KeyIndexModule.add(System.String, Fuaran.Core.EntryRef, Fuaran.Core.KeyIndex) : Fuaran.Core.KeyIndex
 method Fuaran.Core.KeyIndexModule.ofStream`1(Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.String>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.OpRecord`1<!!0>>) : Fuaran.Core.KeyIndex
 method Fuaran.Core.KeyIndexModule.tryFind(System.String, Fuaran.Core.KeyIndex) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.EntryRef>
-method Fuaran.Core.KeyedCaptureModule.beginEffectKeyed(Fuaran.Core.StreamConfig, Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpFunc`2<System.String, System.String>>, System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>) : System.Tuple`2<System.Int32, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>>
-method Fuaran.Core.KeyedCaptureModule.captureEffectKeyed`1(Fuaran.Core.StreamConfig, Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpFunc`2<System.String, System.String>>, Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.String>, System.String, System.String, Microsoft.FSharp.Core.FSharpFunc`2<Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1<Microsoft.FSharp.Core.FSharpResult`2<!!0, System.String>>>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>) : Fuaran.Core.CapturedEffect`1<!!0>
+method Fuaran.Core.KeyedCaptureModule.beginEffectKeyed(Fuaran.Core.StreamConfig, Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpFunc`2<System.String, System.String>>, System.String, System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>) : System.Tuple`2<System.Int32, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>>
+method Fuaran.Core.KeyedCaptureModule.captureEffectKeyed`1(Fuaran.Core.StreamConfig, Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpFunc`2<System.String, System.String>>, Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.String>, System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpFunc`2<Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1<Microsoft.FSharp.Core.FSharpResult`2<!!0, System.String>>>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>) : Fuaran.Core.CapturedEffect`1<!!0>
+method Fuaran.Core.KeyedCaptureModule.checkInvocation(System.String, System.Int32, System.String, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>) : Microsoft.FSharp.Core.FSharpResult`2<Microsoft.FSharp.Core.Unit, Fuaran.Core.KeyedCaptureFault>
 method Fuaran.Core.KeyedCaptureModule.firstKeyedCaptureBreak(Fuaran.Core.StreamConfig, Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpFunc`2<System.String, System.String>>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.ChainBreak>
 method Fuaran.Core.KeyedCaptureModule.ofJsonl(System.String) : Microsoft.FSharp.Core.FSharpResult`2<Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>, Fuaran.Core.JsonlFault>
-method Fuaran.Core.KeyedCaptureModule.replayEffectKeyed`1(Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpResult`2<!!0, System.String>>, System.String, System.String, Microsoft.FSharp.Core.FSharpFunc`2<Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1<Microsoft.FSharp.Core.FSharpResult`2<!!0, System.String>>>, Microsoft.FSharp.Collections.FSharpMap`2<System.String, System.Int32>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>) : Microsoft.FSharp.Core.FSharpResult`2<System.Tuple`2<Microsoft.FSharp.Core.FSharpOption`1<Microsoft.FSharp.Core.FSharpResult`2<!!0, System.String>>, Microsoft.FSharp.Collections.FSharpMap`2<System.String, System.Int32>>, Fuaran.Core.KeyedCaptureFault>
+method Fuaran.Core.KeyedCaptureModule.replayEffectKeyed`1(Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpResult`2<!!0, System.String>>, System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpFunc`2<Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1<Microsoft.FSharp.Core.FSharpResult`2<!!0, System.String>>>, Microsoft.FSharp.Collections.FSharpMap`2<System.String, System.Int32>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>) : Microsoft.FSharp.Core.FSharpResult`2<System.Tuple`2<Microsoft.FSharp.Core.FSharpOption`1<Microsoft.FSharp.Core.FSharpResult`2<!!0, System.String>>, Microsoft.FSharp.Collections.FSharpMap`2<System.String, System.Int32>>, Fuaran.Core.KeyedCaptureFault>
 method Fuaran.Core.KeyedCaptureModule.settleEffectKeyed`1(Fuaran.Core.StreamConfig, Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpFunc`2<System.String, System.String>>, Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.String>, System.String, System.Int32, Microsoft.FSharp.Core.FSharpResult`2<!!0, System.String>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>) : Microsoft.FSharp.Core.FSharpResult`2<Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>, Fuaran.Core.KeyedCaptureFault>
 method Fuaran.Core.KeyedCaptureModule.toJsonl(Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>) : System.String
 method Fuaran.Core.KeyedCaptureModule.tryToJsonl(Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>) : Microsoft.FSharp.Core.FSharpResult`2<System.String, Fuaran.Core.JsonlWriteFault>
@@ -448,6 +450,7 @@ type Fuaran.Core.KeyedCapture (record)
 type Fuaran.Core.KeyedCaptureFault (union)
 type Fuaran.Core.KeyedCaptureFault+AlreadySettled (type)
 type Fuaran.Core.KeyedCaptureFault+Exhausted (type)
+type Fuaran.Core.KeyedCaptureFault+IdentityMismatch (type)
 type Fuaran.Core.KeyedCaptureFault+LabelMismatch (type)
 type Fuaran.Core.KeyedCaptureFault+LabelNotCanonical (type)
 type Fuaran.Core.KeyedCaptureFault+NoCapture (type)
@@ -545,13 +548,14 @@ union-case Fuaran.Core.JsonlFaultReason.UnterminatedString #7()
 union-case Fuaran.Core.JsonlWriteFaultReason.NewMultiLine #0(position: System.Int32)
 union-case Fuaran.Core.JsonlWriteFaultReason.NewUnreadable #2(reason: Fuaran.Core.JsonlFaultReason)
 union-case Fuaran.Core.JsonlWriteFaultReason.NotTrimStable #1()
-union-case Fuaran.Core.KeyedCaptureFault.NewAlreadySettled #6(key: System.String, occurrence: System.Int32)
+union-case Fuaran.Core.KeyedCaptureFault.NewAlreadySettled #7(key: System.String, occurrence: System.Int32)
 union-case Fuaran.Core.KeyedCaptureFault.NewExhausted #1(key: System.String, recorded: System.Int32)
+union-case Fuaran.Core.KeyedCaptureFault.NewIdentityMismatch #3(key: System.String, requested: System.String, recorded: System.String)
 union-case Fuaran.Core.KeyedCaptureFault.NewLabelMismatch #2(key: System.String, requested: System.String, recorded: System.String)
-union-case Fuaran.Core.KeyedCaptureFault.NewLabelNotCanonical #3(label: System.String)
+union-case Fuaran.Core.KeyedCaptureFault.NewLabelNotCanonical #4(label: System.String)
 union-case Fuaran.Core.KeyedCaptureFault.NewNoCapture #0(key: System.String)
-union-case Fuaran.Core.KeyedCaptureFault.NewNotAttempted #5(key: System.String, occurrence: System.Int32)
-union-case Fuaran.Core.KeyedCaptureFault.NewUndecodable #4(reason: System.String)
+union-case Fuaran.Core.KeyedCaptureFault.NewNotAttempted #6(key: System.String, occurrence: System.Int32)
+union-case Fuaran.Core.KeyedCaptureFault.NewUndecodable #5(reason: System.String)
 union-case Fuaran.Core.SnapshotBreak.NewSnapshotHash #0(expected: System.String, got: System.String)
 union-case Fuaran.Core.SnapshotBreak.NewTail #1(Item: Fuaran.Core.ChainBreak)
 union-case Fuaran.Core.SnapshotFault`1.NewPrefixRejected #1(index: System.Int32, reject: !0)

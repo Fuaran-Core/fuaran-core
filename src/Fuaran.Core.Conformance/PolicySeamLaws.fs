@@ -1292,6 +1292,174 @@ module internal PolicySeamLaws =
 
     // ---- the keyed capture journal (Phase 318) ----
 
+    /// The seams' half of the binding law (Phase 825), over invocations whose keys REALLY collide: a key
+    /// ends in a 32-bit hash, and each second member below was found from the first by a meet in the
+    /// middle over the key's pre-image. Each pair is held to share its key first, so a key that moved
+    /// fails here instead of leaving nothing to refuse. Nothing is drawn.
+    let private collidingInvocationsRefused () : bool =
+        let hashFn = OpStream.defaultHash
+
+        let network =
+            { Effect.pureDeterministic with
+                Determinism = Effect.network }
+
+        let enc (s: string) = JsonString.quote s
+
+        let dec (s: string) =
+            Jsonl.unquote s |> Result.mapError (sprintf "%A")
+
+        let mismatched (outcome: Result<Deferred<'v>, ReplayFailure<'e>>) =
+            match outcome with
+            | Error(ReplayFailure.Unanswered(KeyedCaptureFault.IdentityMismatch _)) -> true
+            | _ -> false
+
+        let lookup =
+            Capability.create
+                "lookup"
+                { Name = "lookup"
+                  Holes =
+                    [ { Addr = "q"
+                        Name = "q"
+                        Kind = ValueHole AnyString
+                        Required = true } ]
+                  Effect = network }
+                Server
+                (Returns.Value AnyString)
+
+        let capability =
+            match CapabilityRegistry.register lookup CapabilityRegistry.empty with
+            | Error _ -> false
+            | Ok reg ->
+                let mine, other = [ "q", "account-alice" ], [ "q", "acct-h7UbhB" ]
+
+                let journal =
+                    (CapabilityRegistry.dispatchCaptured
+                        hashFn
+                        enc
+                        reg
+                        ()
+                        None
+                        "lookup"
+                        mine
+                        (fun _ () -> Ready "mine")
+                        [])
+                        .Journal
+
+                let replay args =
+                    (CapabilityRegistry.dispatchReplayed
+                        dec
+                        reg
+                        ()
+                        None
+                        "lookup"
+                        args
+                        (fun _ () -> Ready "live")
+                        Map.empty
+                        journal)
+                        .Outcome
+
+                Capability.invocationKey lookup mine = Capability.invocationKey lookup other
+                && replay mine = Ok(Ready "mine")
+                && mismatched (replay other)
+
+        let query (id: string) (ps: QueryParam list) : Query =
+            { Id = id
+              Params = ps
+              ResultSchema = [ Field.create "n" IntType ]
+              Effect = network
+              Source = Ref id
+              TimeoutMs = None
+              PageSize = PositiveInt.tryCreate 1
+              Where = []
+              OrderBy = [] }
+
+        let rows (n: int) : QueryResult =
+            { Rows = { Schema = []; Columns = [] }
+              PageNum = n
+              TotalRowCount = None
+              NextPageToken = None }
+
+        let read =
+            query
+                "lookup"
+                [ { Name = "q"
+                    Type = StringType
+                    Required = true } ]
+
+        let queries
+            (q: Query)
+            (mine: (string * Cell) list * string option)
+            (other: (string * Cell) list * string option)
+            =
+            match QueryRegistry.register q QueryRegistry.empty with
+            | Error _ -> false
+            | Ok reg ->
+                match QueryRegistry.tryFind q.Id reg with
+                | None -> false
+                | Some admitted ->
+                    let capture answer =
+                        QueryRegistry.dispatchPageCaptured
+                            hashFn
+                            QueryCodec.encodeResult
+                            reg
+                            ()
+                            None
+                            q.Id
+                            (fst mine)
+                            (snd mine)
+                            (fun _ _ -> answer)
+                            []
+
+                    let settled = capture (Ready(rows 1))
+                    let pending = capture Pending
+
+                    let replay (args, token) =
+                        (QueryRegistry.dispatchReplayed
+                            QueryCodec.decodeResult
+                            reg
+                            ()
+                            None
+                            q.Id
+                            args
+                            token
+                            (fun _ _ -> Ready(rows 2))
+                            Map.empty
+                            settled.Journal)
+                            .Outcome
+
+                    let settle (args, token) =
+                        match pending.Ticket with
+                        | None -> None
+                        | Some ticket ->
+                            Some(
+                                QueryRegistry.settleCaptured
+                                    hashFn
+                                    QueryCodec.encodeResult
+                                    admitted
+                                    args
+                                    token
+                                    ticket
+                                    (Ok(rows 1))
+                                    pending.Journal
+                            )
+
+                    let key (args, token) =
+                        Query.invocationKeyPage admitted args token
+
+                    key mine = key other
+                    && replay mine = Ok(Ready(rows 1))
+                    && mismatched (replay other)
+                    && (match settle mine with
+                        | Some(Ok _) -> true
+                        | _ -> false)
+                    && (match settle other with
+                        | Some(Error _) -> true
+                        | _ -> false)
+
+        capability
+        && queries read ([ "q", Str "account-alice" ], None) ([ "q", Str "acct-009mAe" ], None)
+        && queries (query "feed" []) ([], Some "page-2") ([], Some "page-BIZhUJ")
+
     /// The keyed-capture laws (Phase 318). Self-contained: it records sessions of invocations under
     /// drawn keys and outcomes — some settled, some failed, some left pending — and certifies:
     ///
@@ -1299,6 +1467,12 @@ module internal PolicySeamLaws =
     ///  - **replay is by key** — the invocations replayed in a SHUFFLED order across keys (each key's
     ///    own calls kept in order) answer exactly what each settled to: a value, the same failure, or
     ///    `None` for one left pending; the live effect is never consulted;
+    ///  - **a capture answers the invocation it was taken for** (Phase 825) — another invocation under
+    ///    the same key is `IdentityMismatch`, naming both identities, to `replayEffectKeyed` and to
+    ///    `checkInvocation`; an attempt whose identity was edited or removed fails verification; an
+    ///    attempt recorded without one replays by its key; and through the capability seam, the query
+    ///    seam and a page of it, a second invocation whose key IS the first one's (a real collision of
+    ///    the 32-bit key hash) is refused on replay, and refused a settlement with the other's ticket;
     ///  - **a miss refuses** — a key with no record is `NoCapture`, a call past the recorded ones is
     ///    `Exhausted`, an invocation settles once (`AlreadySettled`) and only after its attempt
     ///    (`NotAttempted`);
@@ -1317,6 +1491,10 @@ module internal PolicySeamLaws =
 
         let byKey =
             LawKit.LawCell "replay in any order across keys answers each invocation exactly what it settled to"
+
+        let binds =
+            LawKit.LawCell
+                "an attempt answers only the invocation it was taken for: another under its key is IdentityMismatch, and one that carries no identity is answered by key"
 
         let refuses =
             LawKit.LawCell
@@ -1356,6 +1534,8 @@ module internal PolicySeamLaws =
                 Server
                 (Returns.Value AnyString)
 
+        let collisionsRefused = lazy (collidingInvocationsRefused ())
+
         LawKit.run (runner.Fork 3182) iterations (fun rng _ at ->
             let n = 1 + rng.IntBelow 6
 
@@ -1369,12 +1549,13 @@ module internal PolicySeamLaws =
                           | 1 -> None
                           | _ -> Some(Ok(rng.IntBelow 100))
 
-                      key, outcome ]
+                      // the invocation the call is, which its key does not say
+                      key, key + "/" + string i, outcome ]
 
             let journal, tickets =
                 calls
                 |> List.fold
-                    (fun (j, ts) (key, outcome) ->
+                    (fun (j, ts) (key, invocation, outcome) ->
                         let captured =
                             KeyedCapture.captureEffectKeyed
                                 StreamConfig.canonical
@@ -1382,10 +1563,11 @@ module internal PolicySeamLaws =
                                 enc
                                 "network"
                                 key
+                                invocation
                                 (fun () -> outcome)
                                 j
 
-                        captured.Journal, ts @ [ key, captured.Occurrence, outcome ])
+                        captured.Journal, ts @ [ key, invocation, captured.Occurrence, outcome ])
                     ([], [])
 
             verifies.Check(
@@ -1395,14 +1577,24 @@ module internal PolicySeamLaws =
 
             // shuffle across keys, keeping each key's own order
             let order =
-                tickets |> List.groupBy (fun (k, _, _) -> k) |> rng.Shuffle |> List.collect snd
+                tickets
+                |> List.groupBy (fun (k, _, _, _) -> k)
+                |> rng.Shuffle
+                |> List.collect snd
 
             let replayedRight =
                 order
                 |> List.fold
-                    (fun (cursor, ok) (key, _, outcome) ->
+                    (fun (cursor, ok) (key, invocation, _, outcome) ->
                         match
-                            KeyedCapture.replayEffectKeyed dec "network" key (fun () -> Some(Ok -1)) cursor journal
+                            KeyedCapture.replayEffectKeyed
+                                dec
+                                "network"
+                                key
+                                invocation
+                                (fun () -> Some(Ok -1))
+                                cursor
+                                journal
                         with
                         | Ok(answer, cursor') -> cursor', ok && answer = outcome
                         | Error _ -> cursor, false)
@@ -1411,26 +1603,76 @@ module internal PolicySeamLaws =
 
             byKey.Check(replayedRight, fun () -> at (sprintf "keyed replay of %A disagreed with the record" calls))
 
+            let firstKey, firstInvocation, _, firstOutcome = List.head tickets
+
+            // another invocation under the first call's key, and the journal as it was recorded before an
+            // attempt carried an identity
+            let other = firstKey + "/another"
+
+            let revalued (value: KeyedCapture -> string) =
+                journal
+                |> List.map (fun c ->
+                    if c.Phase = CapturePhase.Attempted then
+                        { c with Value = value c }
+                    else
+                        c)
+
+            let unbound = revalued (fun _ -> "null")
+
+            let replayFirst invocation captures =
+                KeyedCapture.replayEffectKeyed
+                    dec
+                    "network"
+                    firstKey
+                    invocation
+                    (fun () -> Some(Ok -1))
+                    Map.empty
+                    captures
+
+            let answered = Ok(firstOutcome, Map.ofList [ firstKey, 1 ])
+
+            let mismatch =
+                KeyedCaptureFault.IdentityMismatch(firstKey, Hash.sha256Hex other, Hash.sha256Hex firstInvocation)
+
+            let intact = KeyedCapture.verifyKeyedCaptures StreamConfig.canonical hashFn
+
+            binds.Check(
+                replayFirst firstInvocation journal = answered
+                && replayFirst other journal = Error mismatch
+                && KeyedCapture.checkInvocation firstKey 0 firstInvocation journal = Ok()
+                && KeyedCapture.checkInvocation firstKey 0 other journal = Error mismatch
+                && not (intact (revalued (fun _ -> "\"" + Hash.sha256Hex other + "\"")))
+                && not (intact unbound)
+                && replayFirst firstInvocation unbound = answered
+                && replayFirst other unbound = answered
+                && KeyedCapture.checkInvocation firstKey 0 other unbound = Ok()
+                && (match replayFirst firstInvocation (revalued (fun _ -> "7")) with
+                    | Error(KeyedCaptureFault.Undecodable _) -> true
+                    | _ -> false)
+                && collisionsRefused.Value,
+                fun () -> at (sprintf "a capture answered an invocation it was not taken for, over %A" calls)
+            )
+
             // misses
             let missing =
-                KeyedCapture.replayEffectKeyed dec "network" "absent" (fun () -> None) Map.empty journal
+                KeyedCapture.replayEffectKeyed dec "network" "absent" other (fun () -> None) Map.empty journal
 
-            let firstKey, _, _ = List.head tickets
-
-            let recorded = tickets |> List.filter (fun (k, _, _) -> k = firstKey) |> List.length
+            let recorded =
+                tickets |> List.filter (fun (k, _, _, _) -> k = firstKey) |> List.length
 
             let past =
                 KeyedCapture.replayEffectKeyed
                     dec
                     "network"
                     firstKey
+                    firstInvocation
                     (fun () -> None)
                     (Map.ofList [ firstKey, recorded ])
                     journal
 
             let twice =
-                match tickets |> List.tryFind (fun (_, _, o) -> Option.isSome o) with
-                | Some(k, occ, _) ->
+                match tickets |> List.tryFind (fun (_, _, _, o) -> Option.isSome o) with
+                | Some(k, _, occ, _) ->
                     KeyedCapture.settleEffectKeyed StreamConfig.canonical hashFn enc k occ (Ok 1) journal = Error(
                         KeyedCaptureFault.AlreadySettled(k, occ)
                     )
@@ -1478,6 +1720,7 @@ module internal PolicySeamLaws =
                     enc
                     "network"
                     orphanKey
+                    orphanKey
                     (fun () -> Some(Ok 1))
                     journal)
                     .Journal
@@ -1489,6 +1732,7 @@ module internal PolicySeamLaws =
                     hashFn
                     enc
                     "network"
+                    orphanKey
                     orphanKey
                     (fun () -> Some(Ok 2))
                     orphaned
@@ -1557,4 +1801,4 @@ module internal PolicySeamLaws =
                 fun () -> at (sprintf "the seam did not replay exactly: %A" replay)
             ))
 
-        LawKit.results [ verifies; byKey; refuses; tamper; total; seam ]
+        LawKit.results [ verifies; byKey; binds; refuses; tamper; total; seam ]

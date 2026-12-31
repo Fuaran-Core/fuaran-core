@@ -5412,11 +5412,23 @@
     {
       "id": "keyed-replay-by-key",
       "level": "proved",
-      "statement": "KEYED REPLAY FINDS AN INVOCATION BY WHAT IT WAS, NOT WHEN. The model of `replayEffectKeyed` for a non-deterministic label, before the domain decode: a key the journal holds no record of is refused `NoCapture` and never answered (`missing_key_no_capture`); records of OTHER keys in front of an invocation's records change nothing about how it replays (`replay_skips_other_keys` — positional independence as an equation); and the first invocation of a recorded session whose key no later invocation reuses replays to exactly what it settled to — its value, its refusal, or nothing for an attempt its body never answered (`replay_answers_head`). Proved with no assume and no admit.",
+      "statement": "KEYED REPLAY FINDS AN INVOCATION BY WHAT IT WAS, NOT WHEN. The model of `replayEffectKeyed` for a non-deterministic label, before the domain decode: a key the journal holds no record of is refused `NoCapture` and never answered (`missing_key_no_capture`); records of OTHER keys in front of an invocation's records change nothing about how it replays (`replay_skips_other_keys` — positional independence as an equation); and the first invocation of a recorded session whose key no later invocation reuses replays to exactly what it settled to — its value, its refusal, or nothing for an attempt its body never answered (`replay_answers_head`). Each is stated for the identity the invocation asks with (`keyed-replay-binds-invocation`). Proved with no assume and no admit.",
       "boundary": "Modelled before the domain decode, for a non-deterministic label. NOT claimed: that EVERY invocation of a session replays in any order across keys — the composition of the last two through a decomposition of the recorded journal this section does not state; `Conformance.keyedCaptureLaws` samples it, shuffling the calls across keys.",
       "phase": "fuaran-core#318",
       "evidence": {
         "theorem": "replay_skips_other_keys",
+        "model": "proofs/Chain.fst",
+        "prover": "proofs/fstar-pin.json"
+      }
+    },
+    {
+      "id": "keyed-replay-binds-invocation",
+      "level": "proved",
+      "statement": "A CAPTURE ANSWERS THE INVOCATION IT WAS TAKEN FOR. A key finds an attempt and does not decide whose it is, since two invocations can share a key's 32-bit hash; an attempt carries its invocation's identity, and the model of `replayEffectKeyed` compares it after the label and before any settlement is read. The first invocation of a recorded session, replayed under its own key and label with another identity, is refused with both identities, whatever the rest of the session holds (`replay_refuses_another`); over ANY journal, recorded or edited, a replay that answers was answered from an attempt that carries the identity asked for or from one that carries none (`replay_answers_its_own`); and over an attempt that carries none, as every one written before `0.50.0` does, the identity asked for changes nothing (`unbound_replays_by_key`). Proved with no assume and no admit.",
+      "boundary": "Two DIFFERENT IDENTITIES are refused; that two different invocations have different identities is a premise. The model takes the identity as the raw value the attempt holds; production's is the SHA-256 of the invocation's pre-image, so the claim about invocations rests on the pre-image being injective (`capability-invocation-key-injective`, `query-invocation-key-page-injective`) and on SHA-256 having no collision an attacker can find, which is not proved. An attempt whose value is no JSON string is `Undecodable` in production, and a digest respelled with escapes is read as the same digest; neither is modelled. `Conformance.keyedCaptureLaws` samples the check through both seams over keys that really collide, and `conformance/laws/keyed-capture-laws.json` pins it.",
+      "phase": "fuaran-core#825",
+      "evidence": {
+        "theorem": "replay_answers_its_own",
         "model": "proofs/Chain.fst",
         "prover": "proofs/fstar-pin.json"
       }

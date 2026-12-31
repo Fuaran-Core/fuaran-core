@@ -2920,6 +2920,212 @@ module LawVectorExport =
         let render () : string = renderAt (kitVersion ())
 
     // -----------------------------------------------------------------------
+    //  the keyed capture journal's binding family (Phase 825)
+    // -----------------------------------------------------------------------
+    //  Phase 825 bound an attempt of the keyed capture journal to its invocation (DECISIONS.md D325). A
+    //  port that replays a keyed journal certifies the identity an attempt carries, and which attempts
+    //  it may answer from, against these vectors. The journals are written by the kit at render, but
+    //  for the one recorded before the phase, whose lines are the bytes 0.49.2 wrote. Every `expected`
+    //  is computed by CALLING the kit. No model answers these: the chain model holds an identity as an
+    //  opaque value and takes no hash. No seed: nothing is drawn.
+
+    module KeyedCaptures =
+
+        let fileName = "keyed-capture-laws.json"
+
+        let private lookup: Capability =
+            Capability.create
+                "lookup"
+                { Name = "lookup"
+                  Holes =
+                    [ { Addr = "q"
+                        Name = "q"
+                        Kind = ValueHole AnyString
+                        Required = true } ]
+                  Effect =
+                    { Effect.pureDeterministic with
+                        Determinism = Effect.network } }
+                Server
+                (Returns.Value AnyString)
+
+        let private feed: AdmittedQuery =
+            QuerySeamLaws.admitted
+                { Id = "feed"
+                  Params = []
+                  ResultSchema = [ Field.create "n" IntType ]
+                  Effect =
+                    { Effect.pureDeterministic with
+                        Determinism = Effect.network }
+                  Source = Ref "feed"
+                  TimeoutMs = None
+                  PageSize = PositiveInt.tryCreate 1
+                  Where = []
+                  OrderBy = [] }
+
+        /// An invocation as the journal sees one: its key, and the pre-image that names it.
+        type private Call = { Key: string; Invocation: string }
+
+        let private lookupOf (q: string) : Call =
+            { Key = Capability.invocationKey lookup [ "q", q ]
+              Invocation = Capability.invocationPreimage lookup [ "q", q ] }
+
+        let private pageOf (token: string) : Call =
+            { Key = Query.invocationKeyPage feed [] (Some token)
+              Invocation = Query.invocationPreimagePage feed [] (Some token) }
+
+        /// Two invocations of one capability whose keys are one: the second was found from the first.
+        let private alice = lookupOf "account-alice"
+        let private aliceTwin = lookupOf "acct-h7UbhB"
+
+        /// Two pages of one query whose keys are one.
+        let private page = pageOf "page-2"
+        let private pageTwin = pageOf "page-BIZhUJ"
+
+        let private capture (call: Call) (outcome: Result<string, string> option) (journal: KeyedCapture list) =
+            (KeyedCapture.captureEffectKeyed
+                StreamConfig.canonical
+                OpStream.defaultHash
+                JsonString.quote
+                "network"
+                call.Key
+                call.Invocation
+                (fun () -> outcome)
+                journal)
+                .Journal
+
+        let private own = capture alice (Some(Ok "1000")) []
+
+        /// Both colliding invocations, one after the other, then a failure and an attempt left open.
+        let private session =
+            own
+            |> capture aliceTwin (Some(Ok "7"))
+            |> capture alice (Some(Error "down"))
+            |> capture aliceTwin None
+
+        /// A journal 0.49.2 wrote: `lookup` captured once, its attempt's value `null`.
+        let private before: KeyedCapture list =
+            let lines =
+                "{\"capture\":\"keyed\",\"seq\":0,\"key\":\"lookup#4359b30a\",\"occ\":0,\"det\":\"network\",\"phase\":\"attempted\",\"value\":null,\"prevHash\":\"\",\"hash\":\"797ffb2c\"}\n"
+                + "{\"capture\":\"keyed\",\"seq\":1,\"key\":\"lookup#4359b30a\",\"occ\":0,\"det\":\"network\",\"phase\":\"completed\",\"value\":\"alice-balance-1000\",\"prevHash\":\"797ffb2c\",\"hash\":\"0519cd4c\"}"
+
+            match KeyedCapture.ofJsonl lines with
+            | Ok j -> j
+            | Error e -> failwithf "the pinned journal does not read: %A" e
+
+        let private identity (id: string) (invocation: string) : Vector =
+            let _, attempted =
+                KeyedCapture.beginEffectKeyed StreamConfig.canonical OpStream.defaultHash "network" "k" invocation []
+
+            { Id = id
+              Case = "attemptIdentity"
+              Model = None
+              Input = [ "invocation", jstr invocation ]
+              Expected = [ "value", jstr (List.head attempted).Value ] }
+
+        let private answerJson (answer: Result<Result<string, string> option, KeyedCaptureFault>) =
+            match answer with
+            | Ok(Some(Ok v)) -> [ "answer", jstr "completed"; "value", jstr v ]
+            | Ok(Some(Error reason)) -> [ "answer", jstr "refused"; "reason", jstr reason ]
+            | Ok None -> [ "answer", jstr "pending" ]
+            | Error fault ->
+                match fault with
+                | KeyedCaptureFault.NoCapture _ -> [ "fault", jstr "noCapture" ]
+                | KeyedCaptureFault.Exhausted(_, n) -> [ "fault", jstr "exhausted"; "recorded", jint n ]
+                | KeyedCaptureFault.LabelMismatch(_, requested, recorded) ->
+                    [ "fault", jstr "labelMismatch"
+                      "requested", jstr requested
+                      "recorded", jstr recorded ]
+                | KeyedCaptureFault.IdentityMismatch(_, requested, recorded) ->
+                    [ "fault", jstr "identityMismatch"
+                      "requested", jstr requested
+                      "recorded", jstr recorded ]
+                | KeyedCaptureFault.Undecodable _ -> [ "fault", jstr "undecodable" ]
+                | KeyedCaptureFault.LabelNotCanonical _
+                | KeyedCaptureFault.NotAttempted _
+                | KeyedCaptureFault.AlreadySettled _ -> failwithf "no vector asks for %A" fault
+
+        let private replayAs
+            (label: string)
+            (id: string)
+            (call: Call)
+            (occurrence: int)
+            (journal: KeyedCapture list)
+            : Vector =
+            let answer =
+                KeyedCapture.replayEffectKeyed
+                    Ok
+                    label
+                    call.Key
+                    call.Invocation
+                    (fun () -> None)
+                    (Map.ofList [ call.Key, occurrence ])
+                    journal
+                |> Result.map fst
+
+            { Id = id
+              Case = "replay"
+              Model = None
+              Input =
+                [ "label", jstr label
+                  "key", jstr call.Key
+                  "invocation", jstr call.Invocation
+                  "occurrence", jint occurrence
+                  "journal", jarr ((KeyedCapture.toJsonl journal).Split '\n' |> Array.map jstr |> List.ofArray) ]
+              Expected = answerJson answer }
+
+        let private replay = replayAs "network"
+
+        let internal allVectors () : Vector list =
+            let bent =
+                own
+                |> List.map (fun c ->
+                    if c.Phase = CapturePhase.Attempted then
+                        { c with Value = "7" }
+                    else
+                        c)
+
+            [ identity "keyed-identity-a-capability-invocation" alice.Invocation
+              identity "keyed-identity-its-colliding-twin" aliceTwin.Invocation
+              identity "keyed-identity-a-page" page.Invocation
+              identity "keyed-identity-beyond-ascii" (lookupOf "caf\u00e9 \U0001F600").Invocation
+              replay "keyed-replay-own" alice 0 own
+              replay "keyed-replay-a-colliding-invocation" aliceTwin 0 own
+              replay "keyed-replay-a-colliding-page" pageTwin 0 (capture page (Some(Ok "rows")) [])
+              replay "keyed-replay-the-twin-at-its-own-occurrence" aliceTwin 1 session
+              replay "keyed-replay-the-twin-at-the-first-ones-failure" aliceTwin 2 session
+              replay "keyed-replay-a-recorded-failure" alice 2 session
+              replay "keyed-replay-an-attempt-left-open" aliceTwin 3 session
+              replay "keyed-replay-anothers-open-attempt" alice 3 session
+              replay "keyed-replay-no-identity" alice 0 before
+              replay "keyed-replay-no-identity-is-not-checked" aliceTwin 0 before
+              replayAs "clock" "keyed-replay-the-label-is-judged-first" aliceTwin 0 own
+              replay "keyed-replay-an-identity-that-is-no-string" alice 0 bent
+              replay "keyed-replay-past-the-recorded" aliceTwin 1 own
+              replay "keyed-replay-a-key-never-captured" (lookupOf "account-bob") 0 own ]
+
+        let private description =
+            "The keyed capture journal binds an attempt to its invocation (Phase 825, DECISIONS.md D325). Authored inputs, each `expected` computed by calling the pinned kit; no seed. "
+            + "An invocation has a key, which finds its captures, and a pre-image, which names it: two invocations can share a key, whose last part is a 32-bit hash. "
+            + "`attemptIdentity` vectors expect the raw JSON an attempt of `invocation` carries as its value: the SHA-256 of the pre-image's UTF-8 bytes, 64 lowercase hex digits, as a JSON string. "
+            + "(A pre-image that is not well-formed UTF-16, which no vector here holds, is digested as UTF-16LE behind the bytes FF FE instead.) "
+            + "`replay` vectors hand a journal (its JSONL lines, in order), a determinism label, the invocation's key and pre-image, and the key's cursor (`occurrence`, how many of the key's attempts were already replayed), and expect either the "
+            + "`answer` (`completed` with the raw JSON `value`, `refused` with the `reason`, or `pending`) or the `fault`. In order: no record under the key is `noCapture`; no attempt at the occurrence is `exhausted`, with the attempts `recorded`; "
+            + "an attempt under another label is `labelMismatch`; an attempt whose value is `null` carries no identity, was written before the phase, and is answered by its key; one whose value is not a JSON string is `undecodable`; one whose identity "
+            + "is not the requested invocation's is `identityMismatch`, with both digests. A refused replay moves no cursor. The journal's hashes are the chain's and no vector asks for them."
+
+        /// Rendered with an explicit `kitVersion`, as every law file is (Phase 560).
+        let renderAt (stamp: string) : string =
+            CorpusFile.render
+                { Head =
+                    [ "family", jstr "keyedCaptureLaws"
+                      "kitVersion", jstr stamp
+                      "description", jstr description ]
+                  Items = "vectors"
+                  Rows = allVectors () |> List.map renderVector }
+
+        let render () : string = renderAt (kitVersion ())
+
+    // -----------------------------------------------------------------------
     //  writing
     // -----------------------------------------------------------------------
 
@@ -2961,6 +3167,9 @@ module LawVectorExport =
     let queryDeclarationPath (corpusDir: string) : string =
         Path.Combine(familyDir corpusDir, QueryDeclarations.fileName)
 
+    let keyedCapturePath (corpusDir: string) : string =
+        Path.Combine(familyDir corpusDir, KeyedCaptures.fileName)
+
     /// Every law file under `corpusDir`, rendered with `stamp` as its `kitVersion` (Phase 560): opening
     /// a version slot stamps the version it opens, which is not yet the version this kit was built at.
     let emittedAt (stamp: string) (corpusDir: string) : (string * string) list =
@@ -2975,7 +3184,8 @@ module LawVectorExport =
           queryGrantPath corpusDir, QueryGrants.renderAt stamp
           queryDeclarationPath corpusDir, QueryDeclarations.renderAt stamp
           // Phase 893 — appended, so every earlier file keeps its place.
-          int64Path corpusDir, Int64s.renderAt stamp ]
+          int64Path corpusDir, Int64s.renderAt stamp
+          keyedCapturePath corpusDir, KeyedCaptures.renderAt stamp ]
 
     /// Every law file under `corpusDir`, stamped with this kit's own version.
     let emitted (corpusDir: string) : (string * string) list = emittedAt (kitVersion ()) corpusDir

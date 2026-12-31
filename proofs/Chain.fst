@@ -3272,14 +3272,22 @@ let capture_value_tamper_detected
    answered stays an open attempt. The occurrence is the number of earlier attempts under the
    same key. Replay finds an invocation by KEY and occurrence, never by position.
 
-   Four results: a journal recorded from its genesis verifies (`intact_keyed_verify`); a key the
+   The key finds an attempt and does not decide whose it is: a key ends in a 32-bit hash, so two
+   invocations can share one (Phase 825). An attempt therefore carries its invocation's identity as
+   its value, and replay compares it.
+
+   Seven results: a journal recorded from its genesis verifies (`intact_keyed_verify`); a key the
    journal holds no record of is refused `NoCapture` and never answered (`missing_key_no_capture`);
    replay under a key is blind to every record of OTHER keys in front of it
    (`replay_skips_other_keys` — what "keyed, not positional" means as an equation); and the first
    invocation of a session whose key no later invocation reuses is answered exactly what it
-   settled to — its value, its refusal, or nothing for an open attempt (`replay_answers_head`).
+   settled to — its value, its refusal, or nothing for an open attempt (`replay_answers_head`); a
+   recorded invocation is never answered to another that shares its key (`replay_refuses_another`),
+   and over any journal an answer comes from an attempt with the identity asked for or with none
+   (`replay_answers_its_own`); and an attempt with none replays by its key alone
+   (`unbound_replays_by_key`).
    What is NOT proved here and is sampled by `Conformance.keyedCaptureLaws` instead: that EVERY
-   invocation of a session is answered, in any order across keys — the composition of the last two
+   invocation of a session is answered, in any order across keys — the composition of the third and fourth
    through a decomposition of the recorded journal that this section does not state. *)
 
 [@@ noextract_to "FSharp"]
@@ -3345,10 +3353,18 @@ let verify_kcaps
   | Missing -> true
   | Found _ -> false
 
-(* One invocation of a session: its key, its label, what its body settled to (`KAttempted` for a
-   body that never answered) and the settled value's encoding. *)
+(* One invocation of a session: its key, its label, the identity its attempt carries as its value
+   (Phase 825), what its body settled to (`KAttempted` for a body that never answered) and the
+   settled value's encoding. The identity is the raw JSON the attempt holds: production's is the
+   SHA-256 of the invocation's pre-image as a JSON string, and the model takes it as given.
+   `unbound` is the value of an attempt that carries none, which every journal written before Phase
+   825 holds throughout. *)
 [@@ noextract_to "FSharp"]
-type kreq = { rkey: string; rdet: string; rphase: kphase; rval: string }
+type kreq = { rkey: string; rdet: string; rinv: string; rphase: kphase; rval: string }
+
+(* F#: `KeyedCapture.Unbound`. *)
+[@@ noextract_to "FSharp"]
+let unbound: string = "null"
 
 (* The occurrence an attempt is journalled under: the earlier attempts under its key. *)
 [@@ noextract_to "FSharp"]
@@ -3373,8 +3389,8 @@ let rec record_keyed
   | [] -> []
   | q :: t ->
     let o = occ_in q.rkey seen in
-    let ah = h prev (kcap_payload show esc i q.rkey o q.rdet KAttempted "null") in
-    let a = { kseq = i; kkey = q.rkey; kocc = o; kdet = q.rdet; kphase = KAttempted; kval = "null"; kprev = prev;
+    let ah = h prev (kcap_payload show esc i q.rkey o q.rdet KAttempted q.rinv) in
+    let a = { kseq = i; kkey = q.rkey; kocc = o; kdet = q.rdet; kphase = KAttempted; kval = q.rinv; kprev = prev;
               khash = ah } in
     match q.rphase with
     | KAttempted -> a :: record_keyed h show esc ah (PSucc i) (q.rkey :: seen) t
@@ -3398,7 +3414,7 @@ let rec intact_keyed_from
   | [] -> ()
   | q :: t ->
     let o = occ_in q.rkey seen in
-    let ah = h prev (kcap_payload show esc i q.rkey o q.rdet KAttempted "null") in
+    let ah = h prev (kcap_payload show esc i q.rkey o q.rdet KAttempted q.rinv) in
     match q.rphase with
     | KAttempted -> intact_keyed_from h show esc ah (PSucc i) (q.rkey :: seen) t
     | p ->
@@ -3438,13 +3454,16 @@ type kstep =
   | KNoCapture : string -> kstep
   | KExhausted : string -> kstep
   | KLabel : string -> string -> kstep
+  | KIdentity : string -> string -> kstep
   | KAnswer : found (kphase & string) -> kstep
 
 (* F#: `replayEffectKeyed` for a non-deterministic label, before the domain decode: a key with no
    record is `NoCapture`, an occurrence with no attempt `Exhausted`, an attempt under another
-   label `LabelMismatch`, and otherwise the settlement — or `Missing` for an open attempt. *)
+   label `LabelMismatch`, an attempt that carries another identity than `inv` `IdentityMismatch`
+   (Phase 825), and otherwise the settlement — or `Missing` for an open attempt. An `unbound`
+   attempt is not compared. *)
 [@@ noextract_to "FSharp"]
-let replay_keyed (k: string) (d: string) (o: pos) (cs: list kcap) : Tot kstep =
+let replay_keyed (k: string) (d: string) (inv: string) (o: pos) (cs: list kcap) : Tot kstep =
   if not (has_key k cs)
   then KNoCapture k
   else
@@ -3453,14 +3472,16 @@ let replay_keyed (k: string) (d: string) (o: pos) (cs: list kcap) : Tot kstep =
     | Found a ->
       if not (a.kdet = d)
       then KLabel d a.kdet
+      else if not (a.kval = unbound) && not (a.kval = inv)
+      then KIdentity inv a.kval
       else
         match find_settle k o cs with
         | Missing -> KAnswer Missing
         | Found s -> KAnswer (Found (s.kphase, s.kval))
 
 (* THEOREM (Phase 318). A key the journal holds no record of is refused, never answered. *)
-let missing_key_no_capture (k: string) (d: string) (o: pos) (cs: list kcap)
-  : Lemma (requires not (has_key k cs)) (ensures replay_keyed k d o cs == KNoCapture k) =
+let missing_key_no_capture (k: string) (d: string) (inv: string) (o: pos) (cs: list kcap)
+  : Lemma (requires not (has_key k cs)) (ensures replay_keyed k d inv o cs == KNoCapture k) =
   ()
 
 let rec has_key_app (k: string) (xs ys: list kcap)
@@ -3485,8 +3506,8 @@ let rec find_settle_app (k: string) (o: pos) (xs ys: list kcap)
 
 (* THEOREM (Phase 318) — replay is KEYED, not positional: records of other keys in front of an
    invocation's records change nothing about how it replays. *)
-let replay_skips_other_keys (k: string) (d: string) (o: pos) (xs ys: list kcap)
-  : Lemma (requires not (has_key k xs)) (ensures replay_keyed k d o (app xs ys) == replay_keyed k d o ys) =
+let replay_skips_other_keys (k: string) (d: string) (inv: string) (o: pos) (xs ys: list kcap)
+  : Lemma (requires not (has_key k xs)) (ensures replay_keyed k d inv o (app xs ys) == replay_keyed k d inv o ys) =
   has_key_app k xs ys;
   find_attempt_app k o xs ys;
   find_settle_app k o xs ys
@@ -3512,7 +3533,7 @@ let rec record_avoids_key
   | [] -> ()
   | q :: t ->
     let o = occ_in q.rkey seen in
-    let ah = h prev (kcap_payload show esc i q.rkey o q.rdet KAttempted "null") in
+    let ah = h prev (kcap_payload show esc i q.rkey o q.rdet KAttempted q.rinv) in
     match q.rphase with
     | KAttempted -> record_avoids_key h show esc ah (PSucc i) (q.rkey :: seen) k t
     | p ->
@@ -3543,13 +3564,54 @@ let replay_answers_head
   (q: kreq)
   (t: list kreq)
   : Lemma (requires not (reuses q.rkey t))
-    (ensures replay_keyed q.rkey q.rdet PZero (record_keyed h show esc genesis PZero [] (q :: t)) == KAnswer (kexpected q)) =
-  let ah = h genesis (kcap_payload show esc PZero q.rkey PZero q.rdet KAttempted "null") in
+    (ensures
+      replay_keyed q.rkey q.rdet q.rinv PZero (record_keyed h show esc genesis PZero [] (q :: t)) == KAnswer (kexpected q)) =
+  let ah = h genesis (kcap_payload show esc PZero q.rkey PZero q.rdet KAttempted q.rinv) in
   match q.rphase with
   | KAttempted ->
     record_avoids_key h show esc ah (PSucc PZero) [ q.rkey ] q.rkey t;
     find_settle_none q.rkey PZero (record_keyed h show esc ah (PSucc PZero) [ q.rkey ] t)
   | p -> ()
+
+(* THEOREM (Phase 825) — a recorded attempt answers only the invocation it was taken for. The first
+   invocation of a session, replayed under its own key and label with ANOTHER identity, is refused
+   with both identities, whatever the rest of the session holds: a second invocation whose key is the
+   first one's is never handed the first one's value. *)
+let replay_refuses_another
+  (h: string -> string -> string)
+  (show: pos -> string)
+  (esc: string -> string)
+  (genesis: string)
+  (q: kreq)
+  (t: list kreq)
+  (inv: string)
+  : Lemma (requires not (q.rinv = unbound) /\ not (q.rinv = inv))
+    (ensures
+      replay_keyed q.rkey q.rdet inv PZero (record_keyed h show esc genesis PZero [] (q :: t)) == KIdentity inv q.rinv) =
+  match q.rphase with
+  | KAttempted -> ()
+  | p -> ()
+
+(* THEOREM (Phase 825) — over ANY journal, recorded or edited, a replay that answers was answered from
+   an attempt that carries the identity asked for, or from one that carries none. *)
+let replay_answers_its_own (k: string) (d: string) (inv: string) (o: pos) (cs: list kcap)
+  : Lemma (requires KAnswer? (replay_keyed k d inv o cs))
+    (ensures
+      (match find_attempt k o cs with
+       | Missing -> False
+       | Found a -> a.kval = inv \/ a.kval = unbound)) =
+  ()
+
+(* THEOREM (Phase 825) — a journal written before the identity replays as it did: over an attempt that
+   carries none, the identity asked for changes nothing. *)
+let unbound_replays_by_key (k: string) (d: string) (inv inv': string) (o: pos) (cs: list kcap)
+  : Lemma
+    (requires
+      (match find_attempt k o cs with
+       | Missing -> True
+       | Found a -> a.kval = unbound))
+    (ensures replay_keyed k d inv o cs == replay_keyed k d inv' o cs) =
+  ()
 
 (* ======================================================================================
    8. The signed head (Phase 193; F#: `Attestation`, `IAttestationSink`, `OpStream.head`,

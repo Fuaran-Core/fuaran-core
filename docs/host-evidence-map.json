@@ -322,6 +322,7 @@
     {"id":"replay-record","level":"proved","model":"Chain","families":[{"family":"skeletonChain","file":"conformance/chain/skeleton-chain.json","cases":16},{"family":"skeletonDag","file":"conformance/dag/skeleton-dag.json","cases":4}],"oracle":["chain.verify"]},
     {"id":"keyed-capture-chain","level":"proved","model":"Chain","families":[{"family":"skeletonChain","file":"conformance/chain/skeleton-chain.json","cases":16},{"family":"skeletonDag","file":"conformance/dag/skeleton-dag.json","cases":4}],"oracle":["chain.verify"]},
     {"id":"keyed-replay-by-key","level":"proved","model":"Chain","families":[{"family":"skeletonChain","file":"conformance/chain/skeleton-chain.json","cases":16},{"family":"skeletonDag","file":"conformance/dag/skeleton-dag.json","cases":4}],"oracle":["chain.verify"]},
+    {"id":"keyed-replay-binds-invocation","level":"proved","model":"Chain","families":[{"family":"skeletonChain","file":"conformance/chain/skeleton-chain.json","cases":16},{"family":"skeletonDag","file":"conformance/dag/skeleton-dag.json","cases":4}],"oracle":["chain.verify"]},
     {"id":"compacted-stream-differential","level":"tested","model":"Chain","families":[{"family":"skeletonChain","file":"conformance/chain/skeleton-chain.json","cases":16},{"family":"skeletonDag","file":"conformance/dag/skeleton-dag.json","cases":4}],"oracle":["chain.verify"]},
     {"id":"cas-append","level":"proved","model":"Chain","families":[{"family":"skeletonChain","file":"conformance/chain/skeleton-chain.json","cases":16},{"family":"skeletonDag","file":"conformance/dag/skeleton-dag.json","cases":4}],"oracle":["chain.verify"]},
     {"id":"cas-no-lost-update","level":"proved","model":"Chain","families":[{"family":"skeletonChain","file":"conformance/chain/skeleton-chain.json","cases":16},{"family":"skeletonDag","file":"conformance/dag/skeleton-dag.json","cases":4}],"oracle":["chain.verify"]},
@@ -509,6 +510,7 @@
     {"family":"idlWiderUniverse","file":"conformance/idl/wider-universe.json","cases":49},
     {"family":"canonicalFormLaws","file":"conformance/laws/canonical-form-laws.json","cases":42},
     {"family":"capabilityArgumentLaws","file":"conformance/laws/capability-argument-laws.json","cases":22},
+    {"family":"keyedCaptureLaws","file":"conformance/laws/keyed-capture-laws.json","cases":18},
     {"family":"premiseFloatDigits","file":"conformance/premises/float-digits.json","cases":163},
     {"family":"premiseSha256","file":"conformance/premises/sha256.json","cases":17}
   ]

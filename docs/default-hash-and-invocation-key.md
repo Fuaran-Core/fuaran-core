@@ -381,7 +381,8 @@ because no attestation or seal writer found runs under the default and K2 moves 
    an injective hash can have one.
 3. **The keyed journal binds the invocation** (K2): the attempt record's identity, the replay refusal, the seam
    verbs that pass the identity, and a keyed-capture vector for the refusal; the positional journal's guidance
-   says to thread `invocationPreimage`, not the key, as `eff`. Breaking.
+   says to thread `invocationPreimage`, not the key, as `eff`. Breaking. Built as D325 (fuaran-core#825): the
+   identity is the SHA-256 digest, carried in the attempt's value, and a paged read binds its page as well.
 
 ## Found while checking, outside this design
 
@@ -390,7 +391,8 @@ because no attestation or seal writer found runs under the default and K2 moves 
   Corrected by D324.6: it does not hold under that premise either.
 - `PipelineSeamLaws` holds a pipeline's node keys distinct by sampling a domain's generator, so "the per-node
   capture journal cannot hand one node another's recorded value". Nothing refuses a colliding pair at run time.
-  Candidate 3 above closes the journal half.
+  Candidate 3 above closes the journal half for the keyed journal. A pipeline's nodes are captured in the positional
+  one under `nodeInvocationKey`, which has no unhashed form yet to thread instead (D325.8).
 - `STABILITY.md` lists what `verifyChain` / `verifyDag` detect (reordering, a dropped link, a bit flip) and says
   nothing about a cycle. Candidate 1's posture text is where that sentence is corrected. Corrected by D324, with the
   check itself.
