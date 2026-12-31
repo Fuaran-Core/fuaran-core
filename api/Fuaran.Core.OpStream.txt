@@ -267,6 +267,7 @@ method Fuaran.Core.Snapshots.take`3(Fuaran.Core.SnapshotMode, Fuaran.Core.Stream
 method Fuaran.Core.Snapshots.toJsonl`1(Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.String>, Fuaran.Core.Snapshot`1<!!0>) : System.String
 method Fuaran.Core.Snapshots.tryToJsonl`1(Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.String>, Fuaran.Core.Snapshot`1<!!0>) : Microsoft.FSharp.Core.FSharpResult`2<System.String, Fuaran.Core.JsonlWriteFault>
 method Fuaran.Core.Snapshots.verify`3(Fuaran.Core.Stream`3<!!0, !!1, !!2>, Microsoft.FSharp.Core.FSharpFunc`2<!!1, System.String>, Fuaran.Core.Snapshot`1<!!1>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.OpRecord`1<!!0>>) : System.Boolean
+method Fuaran.Core.StreamConfigModule.ofProfile(Fuaran.Core.EncodingProfile) : Fuaran.Core.StreamConfig
 method Fuaran.Core.StreamConfigModule.spellActor(Fuaran.Core.StreamConfig, Fuaran.Core.Actor) : System.String
 method Fuaran.Core.StreamLoadFaultModule.siteText(Fuaran.Core.UndecodableOp) : System.String
 method Fuaran.Core.StreamLoadFaultModule.toString(Fuaran.Core.StreamLoadFault`1<Fuaran.Core.ChainBreak>) : System.String

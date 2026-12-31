@@ -168,25 +168,19 @@ module EncodingProfileVectors =
             V1 = """{"kind":"human","id":"\u0000"}"""
             V2 = """{"kind":"human","id":"\u0000"}""" } ]
 
-    /// The op stream's config each profile names (Phase 516: the op stream carries no profile type of
-    /// its own; its profiles are the config constructors), in table order.
-    let private configOf (p: EncodingProfile) : StreamConfig =
-        match p with
-        | EncodingProfile.V1 -> StreamConfig.legacyEscape
-        | EncodingProfile.V2 -> StreamConfig.canonical
-
     /// A hash function that hashes nothing: the id it mints IS the pre-image, so a check can read the
     /// bytes a node id or a capture hash is computed over.
     let private reveal: HashFn = fun prev payload -> prev + "#" + payload
 
-    /// A stream whose op encodes as `{}`, so a node id's pre-image is the actor's and the parents'.
+    /// A witness whose op encodes as `{}`, so a node id's pre-image is the actor's and the parents'.
+    let private bareWitness: StreamWitness<unit, unit, unit> =
+        { Apply = fun () s -> Ok s
+          Encode = fun () -> "{}"
+          Decode = fun _ -> Ok() }
+
+    /// The stream over `bareWitness` whose hashes are their own pre-images.
     let private bareStream (cfg: StreamConfig) : Stream<unit, unit, unit> =
-        OpStream.ofConfig
-            cfg
-            reveal
-            { Apply = fun () s -> Ok s
-              Encode = fun () -> "{}"
-              Decode = fun _ -> Ok() }
+        OpStream.ofConfig cfg reveal bareWitness
 
     /// The column of a vector a profile reads.
     let private column (p: EncodingProfile) (v1: string) (v2: string) : string =
@@ -357,14 +351,47 @@ module EncodingProfileVectors =
            else
                fail name (sprintf "columns differ: %b; carries LF/CR/TAB: %b" (v.V1 <> v.V2) (carriesShortForm v.Value))) ]
 
+    /// The checks that hold the two names a store passes, `StreamConfig.canonical` and `OpStream.canonical`,
+    /// to the `V2` column (Phase 764, DECISIONS.md D323), each failing under the name that moved. The names
+    /// are handed in so a test can hand the checks one that has moved; the family hands them the real two.
+    let internal canonicalNamesAreV2
+        (config: StreamConfig)
+        (stream: HashFn -> StreamWitness<unit, unit, unit> -> Stream<unit, unit, unit>)
+        (a: ActorVector)
+        : Corpus.Outcome list =
+        let s = stream reveal bareWitness
+
+        [ expect
+              (a.Name + " / StreamConfig.canonical payload is V2")
+              "StreamConfig.canonical.Payload"
+              (payload a.V2)
+              (config.Payload 0 a.Actor "{}")
+          expect
+              (a.Name + " / StreamConfig.canonical spelling is V2")
+              "StreamConfig.canonical.Quote"
+              a.V2
+              (StreamConfig.spellActor config a.Actor)
+          expect (a.Name + " / StreamConfig.canonical genesis is V2") "StreamConfig.canonical.Genesis" "" config.Genesis
+          (let name = a.Name + " / OpStream.canonical chained record is V2"
+
+           match OpStream.append s a.Actor () () OpStream.empty with
+           | Ok(_, [ r ]) -> expect name "OpStream.append" ("#" + payload a.V2) r.Hash
+           | other -> fail name (sprintf "%A" other))
+          expect
+              (a.Name + " / OpStream.canonical node id is V2")
+              "Dag.nodeId"
+              (nodePreimage a.V2)
+              (Dag.nodeId s [] a.Actor ()) ]
+
     /// Every check one actor vector makes: the actor's spelling, the chain payload the profile's config
     /// builds around it, the node id `Dag.nodeId` folds it into over that config, and the attestation
-    /// subject and claim encoding that spell it as a party (Phase 760), under each profile.
+    /// subject and claim encoding that spell it as a party (Phase 760), under each profile; then the two
+    /// canonical names, held to `V2` (Phase 764).
     let private runActor (a: ActorVector) : Corpus.Outcome list =
         [ for wp in EncodingProfile.all do
               let tag = a.Name + " / " + EncodingProfile.name wp
               let expected = column wp a.V1 a.V2
-              let cfg = configOf wp
+              let cfg = StreamConfig.ofProfile wp
 
               expect (tag + " / StreamConfig.spellActor") "spellActor" expected (StreamConfig.spellActor cfg a.Actor)
 
@@ -392,6 +419,14 @@ module EncodingProfileVectors =
                   "AttestationDescriptor.encodeIn"
                   (claimText expected "\"pass\"")
                   (AttestationDescriptor.encodeIn cfg (claimBy a.Actor "pass"))
+          yield! canonicalNamesAreV2 StreamConfig.canonical OpStream.canonical a
+
+          expect
+              (a.Name + " / StreamConfig.legacyEscape payload is V1")
+              "StreamConfig.legacyEscape.Payload"
+              (payload a.V1)
+              (StreamConfig.legacyEscape.Payload 0 a.Actor "{}")
+
           expect (a.Name + " / Actor.encode is V2") "Actor.encode" a.V2 (Actor.encode a.Actor)
           // the entries that name no encoding write the V2 bytes, as at the commit Phase 760 starts from
           expect
@@ -409,13 +444,13 @@ module EncodingProfileVectors =
     /// `bareStream` under the default chain hash: a DAG write refuses a parent id holding a comma, and
     /// an id `reveal` mints holds the actor's object.
     let private hashedStream (cfg: StreamConfig) : Stream<unit, unit, unit> =
-        OpStream.ofConfig cfg OpStream.defaultHash (bareStream cfg).Witness
+        OpStream.ofConfig cfg OpStream.defaultHash bareWitness
 
     /// A checkpoint-rooted DAG written under `wp`'s config (Phase 760): genesis and one child, each by
     /// an actor holding a line feed, compacted at the child. `None` when a write or the compaction is
     /// refused, which the caller reports.
     let private checkpointedUnder (wp: EncodingProfile) : (Dag.Checkpoint<unit> * Dag.T<unit>) option =
-        let s = hashedStream (configOf wp)
+        let s = hashedStream (StreamConfig.ofProfile wp)
         let actor = Human "a\nb"
 
         Dag.append s actor () "" Dag.empty
@@ -547,7 +582,7 @@ module EncodingProfileVectors =
                   wp
                   (journalled (fun reg ->
                       (CapabilityRegistry.dispatchCapturedIn
-                          (configOf wp)
+                          (StreamConfig.ofProfile wp)
                           reveal
                           enc
                           reg
@@ -600,7 +635,7 @@ module EncodingProfileVectors =
                   ("merge pre-image / " + EncodingProfile.name wp)
                   "nodeId"
                   ("p1,p2" + nodePreimage """{"kind":"human","id":"alice"}""")
-                  (Dag.nodeId (bareStream (configOf wp)) [ "p2"; "p1" ] (Human "alice") ())
+                  (Dag.nodeId (bareStream (StreamConfig.ofProfile wp)) [ "p2"; "p1" ] (Human "alice") ())
           for wp in EncodingProfile.all do
               let expected = capturePreimage wp
 
@@ -614,7 +649,7 @@ module EncodingProfileVectors =
 
               let name = "capture pre-image / " + EncodingProfile.name wp
 
-              match EffectCapture.firstCaptureBreak (configOf wp) reveal [ capture ] with
+              match EffectCapture.firstCaptureBreak (StreamConfig.ofProfile wp) reveal [ capture ] with
               | None -> pass name
               | Some b -> fail name (sprintf "the capture did not recompute: %A" b)
           // Phase 760 — a string of the attestation claim holding a line feed: the claim's encoding and
@@ -630,13 +665,14 @@ module EncodingProfileVectors =
                   (tag + " / AttestationDescriptor.encodeIn")
                   "encodeIn"
                   text
-                  (AttestationDescriptor.encodeIn (configOf wp) claim)
+                  (AttestationDescriptor.encodeIn (StreamConfig.ofProfile wp) claim)
 
               expect
                   (tag + " / AttestationDescriptor.seal pre-image")
                   "AttestationDescriptor.seal"
                   ("p#{\"attestation\":1,\"seq\":1,\"claim\":" + text + "}")
-                  (AttestationDescriptor.seal (bareStream (configOf wp)) { Seq = 1; PrevHash = "p" } claim).Seal
+                  (AttestationDescriptor.seal (bareStream (StreamConfig.ofProfile wp)) { Seq = 1; PrevHash = "p" } claim)
+                      .Seal
 
           expect
               "attestation claim with LF in a verdict / AttestationDescriptor.encode is V2"
@@ -650,15 +686,15 @@ module EncodingProfileVectors =
               let other = otherOf wp
 
               let tag = "checkpoint-rooted DAG written under " + EncodingProfile.name wp
-              let w = (hashedStream (configOf wp)).Witness
 
               match checkpointedUnder wp with
               | None -> fail tag "the DAG was not written and compacted"
               | Some(cp, dag) ->
                   let under p =
-                      Dag.firstBreakFromIn (hashedStream (configOf p)) (fun () -> "null") cp dag
+                      Dag.firstBreakFromIn (hashedStream (StreamConfig.ofProfile p)) (fun () -> "null") cp dag
 
-                  let unnamed = Dag.firstBreakFrom OpStream.defaultHash (fun () -> "null") w cp dag
+                  let unnamed =
+                      Dag.firstBreakFrom OpStream.defaultHash (fun () -> "null") bareWitness cp dag
 
                   (let name =
                       tag + " / Dag.firstBreakFromIn verifies it under " + EncodingProfile.name wp

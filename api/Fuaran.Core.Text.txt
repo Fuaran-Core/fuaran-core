@@ -64,7 +64,9 @@ method Fuaran.Core.JsonSyntax.isNumber(System.String) : System.Boolean
 method Fuaran.Core.JsonSyntax.isWhitespace(System.Char) : System.Boolean
 method Fuaran.Core.JsonSyntax.readString(System.String, System.Int32, System.Int32, System.Text.StringBuilder) : Microsoft.FSharp.Core.FSharpResult`2<System.ValueTuple`2<System.String, System.Int32>, Fuaran.Core.JsonStringRefusal>
 method Fuaran.Core.JsonSyntax.skipString(System.String, System.Int32, System.Int32) : Microsoft.FSharp.Core.FSharpResult`2<System.Int32, Fuaran.Core.JsonStringRefusal>
+method Fuaran.Core.RenderingModule.name(Fuaran.Core.Rendering) : Microsoft.FSharp.Core.FSharpOption`1<System.String>
 method Fuaran.Core.RenderingModule.ofProfile(Fuaran.Core.EncodingProfile) : Fuaran.Core.Rendering
+method Fuaran.Core.RenderingModule.tryParse(System.String) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.Rendering>
 property Fuaran.Core.Digest.Algorithm : Fuaran.Core.DigestAlgorithm { get }
 property Fuaran.Core.Digest.Hex : System.String { get }
 property Fuaran.Core.EncodingProfileModule.all : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.EncodingProfile> { get }

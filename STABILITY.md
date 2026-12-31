@@ -114,6 +114,13 @@ each, the route a store takes across it; and the change ships as a NEW `Encoding
 store holds one" is not a bound this document accepts: Phase 287 wrote it, and a downstream store
 whose payload strings carried a newline could not verify its ids on the next release. **Since `0.39.0` every byte rule is a named `Rendering` (Phase 520, D188, breaking):** `V1`, `V2`, `CrossHost` (`Canon.render`'s bytes) and `Declared` (`Canon.renderOrdered`'s), written, guarded and recognised by `Canonical.write` / `tryWrite` / `isCanonical`, one guard (`Json.firstRenderFault`) under every guarded writer; `Canon` is removed and no rendered byte moved (`EncodingProfileVectors`' column per rendering). **Since `0.47.2` the content pack's fingerprint, a slot tree's spelling and the registries' keyed journals take the encoding they hash under (Phase 762, additive, DECISIONS.md D300):** `ContentPack.signatureFingerprintIn` / `packIn` and `CapabilityCodec.decodeArgsJsonIn` / `decodeArgsIn` take an `EncodingProfile`, and every captured registry verb's `…In` twin a `StreamConfig`; each entry that names none is its twin under a literal `V2` or `StreamConfig.canonical`. A pack names a non-`v2` encoding in `BaseSignatureVersion` (`v1:<fingerprint>`), and `load` reads no name, or one it does not know, as `v2`; changing that spelling or that default is breaking.
 
+**`StreamConfig.canonical` and `OpStream.canonical` are `V2`'s bytes and do not move again (Phase 764, additive, DECISIONS.md D323).**
+A store that passes either by name keeps verifying whatever the live rule does. A later rule is a new
+`EncodingProfile` case with its config from `StreamConfig.ofProfile`, and only `EncodingProfile.current` moves to
+it. `EncodingProfileVectors` holds both names to the `V2` column, so a change that moved one fails by name; there
+is no class under which such a change ships. The names a record can declare a rendering by, `v1`, `v2`,
+`cross-host` and `declared` (`Rendering.name` / `tryParse`), are as fixed as the bytes they name.
+
 ## Public-surface baselines — the class of a move is a gate output, not an argument (Phase 183)
 
 Every packable package carries a committed baseline of its public contract at

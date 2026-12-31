@@ -29,13 +29,6 @@ module StoredIdentity =
     let private declaredCell () =
         LawKit.LawCell "the store declares an encoding profile this Core knows"
 
-    /// The chain config a profile names (Phase 516: the op stream's profiles are its config
-    /// constructors) — `StreamConfig.legacyEscape` for `V1`, `StreamConfig.canonical` for `V2`.
-    let private configOf (profile: EncodingProfile) : StreamConfig =
-        match profile with
-        | EncodingProfile.V1 -> StreamConfig.legacyEscape
-        | EncodingProfile.V2 -> StreamConfig.canonical
-
     /// The declared profile, with the first law's verdict recorded in `cell`.
     let private parseDeclared (cell: LawKit.LawCell) (declared: string) : EncodingProfile option =
         let p = EncodingProfile.tryParse declared
@@ -103,7 +96,7 @@ module StoredIdentity =
               RoundTrip = "the two-witness rehash to the current profile and back reproduces every stored hash"
               FirstBreak =
                 fun p ->
-                    OpStream.firstChainBreak (OpStream.ofConfig (configOf p) hashFn storeW) records
+                    OpStream.firstChainBreak (OpStream.ofConfig (StreamConfig.ofProfile p) hashFn storeW) records
                     |> Option.map (fun b ->
                         fun () ->
                             sprintf
@@ -114,8 +107,11 @@ module StoredIdentity =
                                 b.Got)
               Home =
                 fun p ->
-                    let stored = OpStream.ofConfig (configOf p) hashFn storeW
-                    let current = OpStream.ofConfig (configOf EncodingProfile.current) hashFn currentW
+                    let stored = OpStream.ofConfig (StreamConfig.ofProfile p) hashFn storeW
+
+                    let current =
+                        OpStream.ofConfig (StreamConfig.ofProfile EncodingProfile.current) hashFn currentW
+
                     let hashes (rs: OpRecord<'Op> list) = rs |> List.map (fun r -> r.Hash)
 
                     match OpStream.rehash stored current records with
@@ -142,13 +138,15 @@ module StoredIdentity =
               RoundTrip = "the two-witness rehash to the current profile and back reproduces every stored id"
               FirstBreak =
                 fun p ->
-                    Dag.firstBreak (OpStream.ofConfig (configOf p) hashFn storeW) dag
+                    Dag.firstBreak (OpStream.ofConfig (StreamConfig.ofProfile p) hashFn storeW) dag
                     |> Option.map (fun b ->
                         fun () -> sprintf "node %s: %A (expected %s, got %s)" b.NodeId b.Reason b.Expected b.Got)
               Home =
                 fun p ->
-                    let stored = OpStream.ofConfig (configOf p) hashFn storeW
-                    let current = OpStream.ofConfig (configOf EncodingProfile.current) hashFn currentW
+                    let stored = OpStream.ofConfig (StreamConfig.ofProfile p) hashFn storeW
+
+                    let current =
+                        OpStream.ofConfig (StreamConfig.ofProfile EncodingProfile.current) hashFn currentW
 
                     match Dag.rehash stored current dag with
                     | Error f -> Error(sprintf "the forward rehash refused: %A" f)
@@ -171,7 +169,7 @@ module StoredIdentity =
               RoundTrip = "the rehash to the current profile and back reproduces every stored capture hash"
               FirstBreak =
                 fun p ->
-                    EffectCapture.firstCaptureBreak (configOf p) hashFn captures
+                    EffectCapture.firstCaptureBreak (StreamConfig.ofProfile p) hashFn captures
                     |> Option.map (fun b ->
                         fun () ->
                             sprintf
@@ -182,8 +180,8 @@ module StoredIdentity =
                                 b.Got)
               Home =
                 fun p ->
-                    let stored = configOf p
-                    let current = configOf EncodingProfile.current
+                    let stored = StreamConfig.ofProfile p
+                    let current = StreamConfig.ofProfile EncodingProfile.current
                     let hashes (cs: EffectCapture list) = cs |> List.map (fun c -> c.Hash)
 
                     match EffectCapture.rehashCaptures stored current hashFn captures with

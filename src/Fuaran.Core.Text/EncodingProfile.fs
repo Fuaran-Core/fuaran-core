@@ -12,11 +12,10 @@ namespace Fuaran.Core
 /// order and whitespace are the same under both. Since Phase 520 each profile names a `Rendering`
 /// (`Rendering.ofProfile`), and the cross-host form is a named rendering too (`Rendering.CrossHost`).
 ///
-/// `Fuaran.Core.OpStream` names the same two profiles for the pre-images it builds itself as config
-/// constructors (`StreamConfig.legacyEscape` is `V1`, `StreamConfig.canonical` `V2`, since Phase 516).
-/// Since DECISIONS.md D199 this type is carried once, here in the text kernel below `Wire` and
-/// `OpStream`, and both reference it; `OpStream` carries no mapping from it, so a consumer maps a
-/// profile to its config in a two-case match (`EncodingProfileVectors` does).
+/// `Fuaran.Core.OpStream` maps a profile to the config of the pre-images it builds itself,
+/// `StreamConfig.ofProfile` (Phase 764); `StreamConfig.canonical` is `V2`'s config for good and does not
+/// follow `EncodingProfile.current`. Since DECISIONS.md D199 this type is carried once, here in the text
+/// kernel below `Wire` and `OpStream`, and both reference it.
 [<RequireQualifiedAccess>]
 type EncodingProfile =
     /// The rendering of `0.30.0` through `0.32.0`: `\n`, `\r` and `\t` as the short escapes, every
@@ -33,7 +32,8 @@ type EncodingProfile =
 module EncodingProfile =
 
     /// The profile `Json.render` renders under — `V2` since `0.33.0`. It moves only when the
-    /// spine's rendering does, and a store pinned to a named profile does not move with it.
+    /// spine's rendering does, and a store pinned to a named profile does not move with it. Nor do
+    /// `StreamConfig.canonical` and `OpStream.canonical`, which are `V2`'s (Phase 764).
     let current: EncodingProfile = EncodingProfile.V2
 
     /// Every profile, oldest first.
@@ -138,11 +138,30 @@ module Rendering =
           Order = MemberOrder.Authored
           Floats = FloatRule.Canonical }
 
-    /// Every named rendering, in the order above.
-    let all: Rendering list = [ V1; V2; CrossHost; Declared ]
-
     /// The rendering a content-addressed store's declared `EncodingProfile` names: `V1` or `V2`.
     let ofProfile (profile: EncodingProfile) : Rendering =
         match profile with
         | EncodingProfile.V1 -> V1
         | EncodingProfile.V2 -> V2
+
+    /// Every named rendering beside its canonical name: a store profile's rendering under the profile's
+    /// own name, then the two no store profile names.
+    let private named: (string * Rendering) list =
+        [ for p in EncodingProfile.all do
+              EncodingProfile.name p, ofProfile p
+          "cross-host", CrossHost
+          "declared", Declared ]
+
+    /// Every named rendering, in the order above.
+    let all: Rendering list = List.map snd named
+
+    /// The canonical name of a rendering (Phase 764, DECISIONS.md D296.2): `v1`, `v2`, `cross-host` or
+    /// `declared`, and `None` for a combination of the axes nobody named. One vocabulary with the store
+    /// profiles: `name (ofProfile p)` is `Some (EncodingProfile.name p)`.
+    let name (rendering: Rendering) : string option =
+        named |> List.tryPick (fun (n, r) -> if r = rendering then Some n else None)
+
+    /// The rendering a canonical name declares, or `None` for any other string (case-sensitive). It reads
+    /// every name `EncodingProfile.tryParse` reads, and the two that name no store profile.
+    let tryParse (name: string) : Rendering option =
+        named |> List.tryPick (fun (n, r) -> if n = name then Some r else None)

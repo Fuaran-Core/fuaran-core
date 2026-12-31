@@ -13,8 +13,11 @@ as `src/<path>.fs` and the symbol; a line number is a reading aid and goes stale
 
 **Built since.** Phase 760 ([D299](../DECISIONS.md)) and Phase 762 ([D300](../DECISIONS.md)) have given each
 path in [the live-rule table](#paths-that-name-the-live-rule) the rule it hashes under; the column "Built" there
-names the entry each now has. The keyed rehash (fuaran-core#761), the versioned constructor (fuaran-core#764) and
-the attestation that names its encoding (fuaran-core#765) are not built.
+names the entry each now has. Phase 764 ([D323](../DECISIONS.md)) has built the map from a name to the op stream's
+config, `StreamConfig.ofProfile`, fixed the two canonical names, and named the cross-host and declared renderings
+(`Rendering.name`, `tryParse`); where the text below says these are missing or written twice, it describes
+`e7d6a7d1`. The keyed rehash (fuaran-core#761) and the attestation that names its encoding (fuaran-core#765) are not
+built.
 
 ## The question
 
@@ -184,7 +187,7 @@ What follows for the phases that depend on this ruling, under D:
 | fuaran-core#760 | `AttestationDescriptor.encode` and `attestationSubject` take a `StreamConfig`; `seal` passes its stream's. `Dag.firstBreakFrom` gains a `Stream`-taking form, as `Dag.firstBreak` has. Built as D299: `encodeIn`, `attestationSubjectIn`, `Dag.firstBreakFromIn`. |
 | fuaran-core#761 | The keyed rehash takes two `StreamConfig`s, as `EffectCapture.rehashCaptures` does. |
 | fuaran-core#762 | `ContentPack.signatureFingerprint` and the slot-tree spelling take an `EncodingProfile`. The two registries take the journal's `StreamConfig` from the caller. Built as D300: `signatureFingerprintIn`, `packIn`, `CapabilityCodec.decodeArgsJsonIn` and `decodeArgsIn`, and the registries' `…In` verbs. |
-| fuaran-core#764 | The versioned constructor is `StreamConfig.ofProfile EncodingProfile.V2`, so no new name is minted. `StreamConfig.canonical` is defined as it and documented as fixed, `StreamConfig.legacyEscape` as `ofProfile V1`, and only `EncodingProfile.current` moves. |
+| fuaran-core#764 | The versioned constructor is `StreamConfig.ofProfile EncodingProfile.V2`, so no new name is minted. `StreamConfig.canonical` is defined as it and documented as fixed, `StreamConfig.legacyEscape` as `ofProfile V1`, and only `EncodingProfile.current` moves. Built as D323. |
 | fuaran-core#765 | The attestation record carries `EncodingProfile.name`. Verification reads it with `EncodingProfile.tryParse`, refuses `None` by a typed refusal, and computes the subject under `StreamConfig.ofProfile`. |
 
 ### 2. Which names are in force, and whether the cross-host forms get one

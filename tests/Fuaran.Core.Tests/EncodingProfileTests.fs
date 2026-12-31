@@ -46,10 +46,9 @@ let internal v1Witness: StreamWitness<JVal, unit, string> =
         Encode = Json.renderWith EncodingProfile.V1 }
 
 let private h = OpStream.defaultHash
-/// The op stream's profiles are its config constructors (Phase 516): `V1` is `StreamConfig.legacyEscape`,
-/// `V2` `StreamConfig.canonical`.
-let private pV1 = StreamConfig.legacyEscape
-let private pV2 = StreamConfig.canonical
+/// The op stream's config for each profile, by the one map (Phase 764).
+let private pV1 = StreamConfig.ofProfile EncodingProfile.V1
+let private pV2 = StreamConfig.ofProfile EncodingProfile.V2
 
 let private ok (r: Result<'a, 'e>) : 'a =
     match r with
@@ -174,6 +173,57 @@ let tests =
 
               Expect.isGreaterThan (EncodingProfileVectors.run ()).Length 250 "every vector through every check"
               allGreen "EncodingProfileVectors.laws" (EncodingProfileVectors.laws ())
+
+          testCase "every profile's rendering is named as the profile is"
+          <| fun _ ->
+              for p in EncodingProfile.all do
+                  Expect.equal
+                      (Rendering.name (Rendering.ofProfile p))
+                      (Some(EncodingProfile.name p))
+                      "one string names the profile and its rendering"
+
+          testCase "every named rendering round-trips through its name, and no other string or rendering has one"
+          <| fun _ ->
+              Expect.equal
+                  (Rendering.all |> List.map Rendering.name)
+                  [ Some "v1"; Some "v2"; Some "cross-host"; Some "declared" ]
+                  "the vocabulary, in order"
+
+              for r in Rendering.all do
+                  Expect.equal (Rendering.name r |> Option.bind Rendering.tryParse) (Some r) "name >> tryParse is Some"
+
+              for other in [ ""; "V1"; "Cross-Host"; "crosshost"; "v3"; " v2" ] do
+                  Expect.isNone (Rendering.tryParse other) (sprintf "%A names no rendering" other)
+
+              Expect.isNone
+                  (Rendering.name
+                      { Rendering.V1 with
+                          Order = MemberOrder.Sorted })
+                  "a combination of the axes nobody named has no name"
+
+              for name in [ "cross-host"; "declared" ] do
+                  Expect.isNone (EncodingProfile.tryParse name) "a rendering's name is not a store profile"
+
+          testCase "the vectors fail by name when StreamConfig.canonical or OpStream.canonical moves off V2"
+          <| fun _ ->
+              let failing config stream =
+                  EncodingProfileVectors.actorVectors
+                  |> List.collect (EncodingProfileVectors.canonicalNamesAreV2 config stream)
+                  |> List.filter (fun o -> not o.Passed)
+                  |> List.map _.Name
+
+              Expect.isEmpty (failing StreamConfig.canonical OpStream.canonical) "the committed names write V2"
+
+              let onlyNaming (name: string) (failures: string list) =
+                  Expect.isNonEmpty failures (name + " moved, and a vector failed")
+
+                  for f in failures do
+                      Expect.stringContains f (name + " ") "the failing vector names what moved"
+
+              onlyNaming "StreamConfig.canonical" (failing pV1 OpStream.canonical)
+              onlyNaming "OpStream.canonical" (failing StreamConfig.canonical (OpStream.ofConfig pV1))
+
+              onlyNaming "StreamConfig.canonical" (failing { pV2 with Genesis = "g" } OpStream.canonical)
 
           testCase "the vector family can go red: a row claiming V1 spells a line feed as V2 does is refused"
           <| fun _ ->

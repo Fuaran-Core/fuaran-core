@@ -323,15 +323,28 @@ module StreamConfig =
         + opJson
         + "}"
 
-    /// The canonical config — the `{seq,actor,op}` envelope over the typed actor, the `""` genesis, and
-    /// every control character in a pre-image's strings spelled `\u00xx` (the spelling since `0.33.0`,
-    /// `Wire`'s `EncodingProfile.V2`). What `OpStream.canonical` builds a stream over.
-    let canonical: StreamConfig =
-        { Payload = payloadAs JsonString.quote
-          Genesis = ""
-          Quote = JsonString.quote }
+    /// The config an encoding profile names (Phase 764, DECISIONS.md D296.1) — the one map from the name a
+    /// store declares to the bytes its chain hashes: the `{seq,actor,op}` envelope over the typed actor, the
+    /// `""` genesis, and the pre-image's strings spelled as the profile spells them. What a profile's config
+    /// writes never moves: a new rule is a new `EncodingProfile` case, answered here by a new config.
+    let ofProfile (profile: EncodingProfile) : StreamConfig =
+        let quote =
+            match profile with
+            | EncodingProfile.V1 -> JsonString.quoteLegacy
+            | EncodingProfile.V2 -> JsonString.quote
 
-    /// The **pre-Phase-287** config (`0.30.0` through `0.32.0`; `Wire`'s `EncodingProfile.V1`) — the
+        { Payload = payloadAs quote
+          Genesis = ""
+          Quote = quote }
+
+    /// The canonical config: `ofProfile EncodingProfile.V2`, every control character in a pre-image's
+    /// strings spelled `\u00xx`. **It is `V2`'s bytes for good (Phase 764, DECISIONS.md D323): it does not
+    /// follow `EncodingProfile.current`,** so a store that passes it by name keeps verifying when the live
+    /// rule moves. A store that wants a later rule names that profile through `ofProfile`. What
+    /// `OpStream.canonical` builds a stream over, and `EncodingProfileVectors` pins both names.
+    let canonical: StreamConfig = ofProfile EncodingProfile.V2
+
+    /// The **pre-Phase-287** config (`0.30.0` through `0.32.0`), `ofProfile EncodingProfile.V1` — the
     /// same `{seq,actor,op}` envelope over the same typed `Actor` object, but with `\n`, `\r` and `\t`
     /// inside the strings it spells written as the short escapes rather than `\u000a` / `\u000d` /
     /// `\u0009`, in the actor of the chain payload, the actor of a DAG node id and a capture's tags
@@ -342,10 +355,7 @@ module StreamConfig =
     /// such a stream the rehash is a no-op that reproduces every hash — which is the case for every
     /// store this package's own tests and consumers have written. The rehash proves that rather than
     /// assuming it: verifying an unmigrated control-free store under `canonical` already passes.
-    let legacyEscape: StreamConfig =
-        { Payload = payloadAs JsonString.quoteLegacy
-          Genesis = ""
-          Quote = JsonString.quoteLegacy }
+    let legacyEscape: StreamConfig = ofProfile EncodingProfile.V1
 
     /// The **pre-fuaran#320** config — it folded the actor as a *bare JSON string* (`"actor":"alice"`)
     /// rather than the typed object. The `from` stream of a migration for a store persisted before the
@@ -530,7 +540,8 @@ module OpStream =
           Witness = w }
 
     /// The canonical stream (Phase 516): `w` hashed by `hashFn` under `StreamConfig.canonical` — what
-    /// every stream a host writes today is.
+    /// every stream a host writes today is. Like that config it is `V2`'s bytes for good (Phase 764); a
+    /// stream under another profile is `ofConfig (StreamConfig.ofProfile p)`.
     let canonical (hashFn: HashFn) (w: StreamWitness<'Op, 'State, 'Rej>) : Stream<'Op, 'State, 'Rej> =
         ofConfig StreamConfig.canonical hashFn w
 
