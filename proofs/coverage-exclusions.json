@@ -1570,6 +1570,24 @@
     },
     {
       "members": [
+        "Attestation.namesOf",
+        "Attestation.namesOfAcceptingLegacyHash",
+        "Attestation.verifyNamedAcceptingLegacyHash",
+        "Attestation.verifyNamedAs",
+        "Attestation.verifyNamedAsAcceptingLegacyHash",
+        "Attestation.verifyNamedDescriptorAcceptingLegacyHash",
+        "ChainHash.hashFn",
+        "ChainHash.name",
+        "ChainHash.tryParse",
+        "Dag.verifyNamed",
+        "Dag.verifyNamedAcceptingLegacyHash"
+      ],
+      "class": "measured-elsewhere",
+      "reason": "The named attestation (Phase 765, DECISIONS.md D326): the closed chain-hash names and the verbs that read an attestation by the names it carries. `Conformance.attestationLawsAt` samples `verifyNamed` and `verifyNamedDescriptor` at a host's sink. The stand-in names each refusal for a node and a descriptor and the legacy twins' acceptance; `conformance/laws/named-attestation-laws.json` pins the names, the mints and the chain verbs, each vector answered by production and by a reader of the file's own description.",
+      "standIn": "tests/Fuaran.Core.Tests/NamedAttestationTests.fs"
+    },
+    {
+      "members": [
         "OpStream.chainHashOf"
       ],
       "class": "measured-elsewhere",

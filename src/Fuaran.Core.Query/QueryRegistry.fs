@@ -279,14 +279,14 @@ module QueryRegistry =
     // query-error document (a journal written before 0.36.0 recorded `QueryError.describe`'s
     // sentence) replays as `ExecutionFailed(reason, [])`, as it always did.
 
-    /// How the query seam journals one invocation (Phase 509; the shape since Phase 318): under the
-    /// query's determinism label and `key`, a resolver's refusal recorded as its wire document and
-    /// read back as the `QueryError` it records.
-    let private capture
-        (key: Query -> (string * Cell) list -> string)
-        : SeamCapture<Query, (string * Cell) list, QueryError> =
+    /// How the query seam journals one invocation (Phase 509; the shape since Phase 318), at the page
+    /// `pageToken`: under the query's determinism label and `Query.invocationKeyPage` (which for `None`
+    /// is `Query.invocationKey`), bound to `Query.invocationPreimagePage` (Phase 825), a resolver's
+    /// refusal recorded as its wire document and read back as the `QueryError` it records.
+    let private paged (pageToken: string option) : SeamCapture<Query, (string * Cell) list, QueryError> =
         { Label = Query.determinismTag
-          Key = key
+          Key = fun q args -> Query.invocationKeyPage (Admitted q) args pageToken
+          Identity = fun q args -> Query.invocationPreimagePage (Admitted q) args pageToken
           Record = QueryErrorWire.render
           Read =
             fun reason ->
@@ -294,23 +294,20 @@ module QueryRegistry =
                 | Some e -> e
                 | None -> ExecutionFailed(reason, []) }
 
-    /// Journalled under `Query.invocationKey`.
-    let private unpaged = capture (fun q args -> Query.invocationKey (Admitted q) args)
-
-    /// Journalled under `Query.invocationKeyPage` for the page `pageToken`.
-    let private paged (pageToken: string option) =
-        capture (fun q args -> Query.invocationKeyPage (Admitted q) args pageToken)
+    /// Journalled as an unpaged invocation is: its first page.
+    let private unpaged = paged None
 
     /// `dispatch`, journalling the invocation in the KEYED capture journal under
-    /// `Query.invocationKey` (Phase 318): the attempt after the id resolved, the parameters validated
-    /// and the policy admitted it, before the resolver runs; a `Ready` result settles it `Completed`
-    /// (through `encode`, `QueryCodec.encodeResult` for the canonical form), a refusal from the
-    /// resolver settles it `Refused` with the refusal's wire document (`QueryCodec.encodeQueryError`;
-    /// `QueryError.describe`'s sentence before Phase 385), and `Pending` leaves it open with the
-    /// returned `Ticket`. Rows `Table.validate` refuses are the resolver's fault, refused before
-    /// anything is settled (Phase 692), so they are journalled as that refusal and never as a
-    /// completion whose text reads back as other rows. A capture left open is settled later with
-    /// `settleCaptured`, which puts the settled answer through the same step (Phase 695):
+    /// `Query.invocationKey` (Phase 318), bound to the invocation (Phase 825): the attempt after the
+    /// id resolved, the parameters validated and the policy admitted it, before the resolver runs; a
+    /// `Ready` result settles it `Completed` (through `encode`, `QueryCodec.encodeResult` for the
+    /// canonical form), a refusal from the resolver settles it `Refused` with the refusal's wire
+    /// document (`QueryCodec.encodeQueryError`; `QueryError.describe`'s sentence before Phase 385),
+    /// and `Pending` leaves it open with the returned `Ticket`. Rows `Table.validate` refuses are the
+    /// resolver's fault, refused before anything is settled (Phase 692), so they are journalled as
+    /// that refusal and never as a completion whose text reads back as other rows. A capture left open
+    /// is settled later with `settleCaptured`, which puts the settled answer through the same step
+    /// (Phase 695):
     /// `KeyedCapture.settleEffectKeyed` used directly on a query's ticket runs no step, so what it
     /// journals is under the result writers' contract (rows `Table.validate` refuses may replay as other
     /// rows or be `Unanswered`), and a reason it journals replays as whatever query-error document its
@@ -516,10 +513,12 @@ module QueryRegistry =
     /// invocation's (`Query.invocationKeyPage`), when the arguments do not validate against the declaration
     /// (`Query.validateParams`: the key does not cover the declaration's parameters, and a dispatch refuses
     /// such arguments before the attempt), or when the declaration is labelled `deterministic` (its
-    /// dispatch journals nothing); then `KeyedCapture.settleEffectKeyed`'s `NotAttempted` for an
-    /// occurrence with no attempt and `AlreadySettled` for one already settled. Everything that reads the
-    /// ticket is in this verb. `KeyedCapture.settleEffectKeyed` used directly on a query's ticket runs no
-    /// step: what it journals is under the result writers' contract (`QueryCodec.encodeResult`).
+    /// dispatch journals nothing); then `NotAttempted` for an occurrence with no attempt,
+    /// `IdentityMismatch` when the attempt is another invocation's with the same key
+    /// (`KeyedCapture.checkInvocation`, Phase 825), and `AlreadySettled` for one already settled.
+    /// Everything that reads the ticket is in this verb. `KeyedCapture.settleEffectKeyed` used
+    /// directly on a query's ticket runs no step: what it journals is under the result writers'
+    /// contract (`QueryCodec.encodeResult`).
     let settleCapturedIn
         (cfg: StreamConfig)
         (hashFn: HashFn)
@@ -562,7 +561,8 @@ module QueryRegistry =
                       Ticket = Some ticket
                       Journal = journal }
             | Some s ->
-                KeyedCapture.settleEffectKeyed cfg hashFn encode key occurrence s journal
+                KeyedCapture.checkInvocation key occurrence (c.Identity q args) journal
+                |> Result.bind (fun () -> KeyedCapture.settleEffectKeyed cfg hashFn encode key occurrence s journal)
                 |> Result.map (fun j ->
                     { Outcome = outcome
                       Ticket = Some ticket
@@ -593,9 +593,10 @@ module QueryRegistry =
     /// captured dispatch or `settleCaptured` settled holds no rows that read back as others, and a
     /// recorded refusal is one a dispatch of the invocation answers (Phase 695); an entry settled
     /// through the generic `KeyedCapture.settleEffectKeyed` is under the writers' contract. A journal that cannot
-    /// answer is `ReplayFailure.Unanswered` with the `KeyedCaptureFault`, never a live fetch; every
-    /// refusal of the seam, live or recorded, is `ReplayFailure.Refused`. A `ReplayedDispatch` since
-    /// Phase 391 (a nested `Result` before `0.37.0`).
+    /// answer, or whose capture under the key is another invocation's or another page's (Phase 825,
+    /// `IdentityMismatch`), is `ReplayFailure.Unanswered` with the `KeyedCaptureFault`, never a live
+    /// fetch; every refusal of the seam, live or recorded, is `ReplayFailure.Refused`. A
+    /// `ReplayedDispatch` since Phase 391 (a nested `Result` before `0.37.0`).
     let dispatchReplayed
         (decode: string -> Result<QueryResult, string>)
         (r: QueryRegistry<'Ctx>)

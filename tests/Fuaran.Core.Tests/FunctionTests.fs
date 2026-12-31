@@ -2587,6 +2587,42 @@ let internal journalLines528 (j: KeyedCapture list) : string list =
     |> List.map (fun k ->
         sprintf "%d|%s|%d|%s|%A|%s|%s|%s" k.Seq k.Key k.Occurrence k.Determinism k.Phase k.Value k.PrevHash k.Hash)
 
+/// The journal as it was recorded before Phase 825 bound an attempt to its invocation: every attempt's
+/// identity put back to `null` and the chain walked again, so the pins taken before it still say that
+/// nothing else a captured dispatch writes has moved. `invocations` are the attempts' pre-images, in
+/// order, and each identity is held to its own first.
+let internal beforeIdentities825 (invocations: string list) (j: KeyedCapture list) : KeyedCapture list =
+    Expect.equal
+        (j |> List.filter (fun c -> c.Phase = CapturePhase.Attempted) |> List.map _.Value)
+        (invocations |> List.map (fun i -> JsonString.quote (Hash.sha256Hex i)))
+        "each attempt carries its invocation's identity"
+
+    j
+    |> List.fold
+        (fun (prev, acc) c ->
+            let bare =
+                { c with
+                    Value = (if c.Phase = CapturePhase.Attempted then "null" else c.Value)
+                    PrevHash = prev }
+
+            let line = KeyedCapture.toJsonl [ bare ]
+
+            let payload =
+                line.Substring(0, line.LastIndexOf(",\"prevHash\":", System.StringComparison.Ordinal))
+                + "}"
+
+            let hashed =
+                { bare with
+                    Hash = OpStream.defaultHash prev payload }
+
+            hashed.Hash, hashed :: acc)
+        ((match j with
+          | c :: _ -> c.PrevHash
+          | [] -> ""),
+         [])
+    |> snd
+    |> List.rev
+
 /// The inverse of `journalLines528`: a journal read back from its pinned lines, as a journal written
 /// before this phase is read by a replay after it. The value sits between the first five fields and
 /// the two hashes, so a value holding `|` reads back whole.
@@ -2753,7 +2789,13 @@ let seamBaselineTests528 =
                   |> dispatch "2" (fun _ () -> Failed "down")
                   |> dispatch "3" (fun _ () -> Pending)
 
-              Expect.equal (journalLines528 journal) capabilityJournal528 "the journal, byte for byte"
+              let c = CapabilityRegistry.tryFind "net" netReg528 |> Option.get
+
+              let before =
+                  journal
+                  |> beforeIdentities825 [ for n in [ "1"; "2"; "3" ] -> Capability.invocationPreimage c [ "n", n ] ]
+
+              Expect.equal (journalLines528 before) capabilityJournal528 "all but the identities, byte for byte"
 
           testCase "a journal written before this phase replays to the same answers and the same refusal"
           <| fun _ ->

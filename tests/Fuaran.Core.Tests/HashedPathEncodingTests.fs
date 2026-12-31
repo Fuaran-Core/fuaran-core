@@ -461,7 +461,14 @@ let tests =
                                 body
                                 j)
 
-                    Expect.equal (hashesOf j) capabilityJournalPin "hashes"
+                    let c = CapabilityRegistry.tryFind "net\tx" tabbedReg |> Option.get
+
+                    let before =
+                        j
+                        |> FunctionTests.beforeIdentities825
+                            [ for n in [ "1"; "2"; "3" ] -> Capability.invocationPreimage c [ "n", n ] ]
+
+                    Expect.equal (hashesOf before) capabilityJournalPin "hashes, all but the identities"
 
                 testCase "CapabilityRegistry.dispatchCapturedIn chains under the config it is handed"
                 <| fun _ ->
@@ -515,10 +522,20 @@ let tests =
 
                 testCase "the query journals' hashes are the starting commit's"
                 <| fun _ ->
-                    for name, _, run in queryForms None do
-                        Expect.equal (hashesOf (run []).Journal) (lookup name queryJournalPins) name
+                    let admitted = QueryRegistry.tryFind "rows" rowsReg |> Option.get
 
-                    Expect.equal (hashesOf (settledQuery None)) (lookup "settleCaptured" queryJournalPins) "settle"
+                    let hashesBefore token j =
+                        j
+                        |> FunctionTests.beforeIdentities825 [ Query.invocationPreimagePage admitted [] token ]
+                        |> hashesOf
+
+                    for name, token, run in queryForms None do
+                        Expect.equal (hashesBefore token (run []).Journal) (lookup name queryJournalPins) name
+
+                    Expect.equal
+                        (hashesBefore None (settledQuery None))
+                        (lookup "settleCaptured" queryJournalPins)
+                        "settle"
 
                 testCase "every captured query verb and settleCapturedIn chain under the config they are handed"
                 <| fun _ ->

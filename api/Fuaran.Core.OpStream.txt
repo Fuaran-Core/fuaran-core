@@ -9,6 +9,7 @@ attribute Fuaran.Core.ActorModule RequireQualifiedAccess
 attribute Fuaran.Core.AnchorModule RequireQualifiedAccess
 attribute Fuaran.Core.AppendOutcome`2 RequireQualifiedAccess
 attribute Fuaran.Core.AppendRejection`1 RequireQualifiedAccess
+attribute Fuaran.Core.AttestRefusal RequireQualifiedAccess
 attribute Fuaran.Core.AttestationDescriptorModule RequireQualifiedAccess
 attribute Fuaran.Core.AttestationFault RequireQualifiedAccess
 attribute Fuaran.Core.AttestationModule RequireQualifiedAccess
@@ -16,6 +17,8 @@ attribute Fuaran.Core.AttributedModule RequireQualifiedAccess
 attribute Fuaran.Core.CapturePhase RequireQualifiedAccess
 attribute Fuaran.Core.CaptureReplayFault RequireQualifiedAccess
 attribute Fuaran.Core.ChainBreakReason RequireQualifiedAccess
+attribute Fuaran.Core.ChainHash RequireQualifiedAccess
+attribute Fuaran.Core.ChainHashModule RequireQualifiedAccess
 attribute Fuaran.Core.ChainShapeModule RequireQualifiedAccess
 attribute Fuaran.Core.CompactedModule RequireQualifiedAccess
 attribute Fuaran.Core.CompactedOutcome`2 RequireQualifiedAccess
@@ -27,6 +30,7 @@ attribute Fuaran.Core.JsonlWriteFaultReason RequireQualifiedAccess
 attribute Fuaran.Core.KeyIndexModule RequireQualifiedAccess
 attribute Fuaran.Core.KeyedCaptureFault RequireQualifiedAccess
 attribute Fuaran.Core.KeyedCaptureModule RequireQualifiedAccess
+attribute Fuaran.Core.NamedAttestationFault RequireQualifiedAccess
 attribute Fuaran.Core.SealedModule RequireQualifiedAccess
 attribute Fuaran.Core.SnapshotBreak RequireQualifiedAccess
 attribute Fuaran.Core.SnapshotFault`1 RequireQualifiedAccess
@@ -48,6 +52,7 @@ ctor Fuaran.Core.JsonlFault..ctor(System.Int32, System.Int32, Fuaran.Core.JsonlF
 ctor Fuaran.Core.JsonlWriteFault..ctor(System.Int32, System.String, Fuaran.Core.JsonlWriteFaultReason)
 ctor Fuaran.Core.KeyIndex..ctor(Microsoft.FSharp.Collections.FSharpMap`2<System.String, Fuaran.Core.EntryRef>)
 ctor Fuaran.Core.KeyedCapture..ctor(System.Int32, System.String, System.Int32, System.String, Fuaran.Core.CapturePhase, System.String, System.String, System.String)
+ctor Fuaran.Core.NamedAttestation..ctor(Fuaran.Core.Attestation, Microsoft.FSharp.Core.FSharpOption`1<System.String>, Microsoft.FSharp.Core.FSharpOption`1<System.String>)
 ctor Fuaran.Core.OpRecord`1..ctor(System.Int32, Fuaran.Core.Actor, !0, System.String, System.String)
 ctor Fuaran.Core.Sealed`1..ctor(Fuaran.Core.Anchor, !0, Fuaran.Core.SnapshotMode, System.String)
 ctor Fuaran.Core.Snapshot`1..ctor(System.Int32, !0, System.String, System.String, Fuaran.Core.SnapshotMode)
@@ -61,6 +66,8 @@ field Fuaran.Core.AppendOutcome`2+Tags.Appended : System.Int32 (literal)
 field Fuaran.Core.AppendOutcome`2+Tags.Duplicate : System.Int32 (literal)
 field Fuaran.Core.AppendRejection`1+Tags.Domain : System.Int32 (literal)
 field Fuaran.Core.AppendRejection`1+Tags.StaleHead : System.Int32 (literal)
+field Fuaran.Core.AttestRefusal+Tags.LegacyChainHash : System.Int32 (literal)
+field Fuaran.Core.AttestRefusal+Tags.NotUnderNames : System.Int32 (literal)
 field Fuaran.Core.AttestationFault+Tags.Descriptor : System.Int32 (literal)
 field Fuaran.Core.AttestationFault+Tags.KeyMismatch : System.Int32 (literal)
 field Fuaran.Core.AttestationFault+Tags.NotThisSeal : System.Int32 (literal)
@@ -77,6 +84,8 @@ field Fuaran.Core.ChainBreakReason+Tags.HashMismatch : System.Int32 (literal)
 field Fuaran.Core.ChainBreakReason+Tags.PrevHashLinkBroken : System.Int32 (literal)
 field Fuaran.Core.ChainBreakReason+Tags.SequenceMismatch : System.Int32 (literal)
 field Fuaran.Core.ChainBreakReason+Tags.Unrecognised : System.Int32 (literal)
+field Fuaran.Core.ChainHash+Tags.Fnv1a32 : System.Int32 (literal)
+field Fuaran.Core.ChainHash+Tags.Sha256 : System.Int32 (literal)
 field Fuaran.Core.CompactedOutcome`2+Tags.Appended : System.Int32 (literal)
 field Fuaran.Core.CompactedOutcome`2+Tags.Duplicate : System.Int32 (literal)
 field Fuaran.Core.DescriptorFault+Tags.Broken : System.Int32 (literal)
@@ -115,11 +124,19 @@ field Fuaran.Core.JsonlWriteFaultReason+Tags.NotTrimStable : System.Int32 (liter
 field Fuaran.Core.JsonlWriteFaultReason+Tags.Unreadable : System.Int32 (literal)
 field Fuaran.Core.KeyedCaptureFault+Tags.AlreadySettled : System.Int32 (literal)
 field Fuaran.Core.KeyedCaptureFault+Tags.Exhausted : System.Int32 (literal)
+field Fuaran.Core.KeyedCaptureFault+Tags.IdentityMismatch : System.Int32 (literal)
 field Fuaran.Core.KeyedCaptureFault+Tags.LabelMismatch : System.Int32 (literal)
 field Fuaran.Core.KeyedCaptureFault+Tags.LabelNotCanonical : System.Int32 (literal)
 field Fuaran.Core.KeyedCaptureFault+Tags.NoCapture : System.Int32 (literal)
 field Fuaran.Core.KeyedCaptureFault+Tags.NotAttempted : System.Int32 (literal)
 field Fuaran.Core.KeyedCaptureFault+Tags.Undecodable : System.Int32 (literal)
+field Fuaran.Core.NamedAttestationFault+Tags.Descriptor : System.Int32 (literal)
+field Fuaran.Core.NamedAttestationFault+Tags.LegacyChainHash : System.Int32 (literal)
+field Fuaran.Core.NamedAttestationFault+Tags.NotThisSubject : System.Int32 (literal)
+field Fuaran.Core.NamedAttestationFault+Tags.NotUnderNames : System.Int32 (literal)
+field Fuaran.Core.NamedAttestationFault+Tags.SignatureRefused : System.Int32 (literal)
+field Fuaran.Core.NamedAttestationFault+Tags.UnknownChainHash : System.Int32 (literal)
+field Fuaran.Core.NamedAttestationFault+Tags.UnknownEncoding : System.Int32 (literal)
 field Fuaran.Core.SnapshotBreak+Tags.SnapshotHash : System.Int32 (literal)
 field Fuaran.Core.SnapshotBreak+Tags.Tail : System.Int32 (literal)
 field Fuaran.Core.SnapshotFault`1+Tags.PrefixRejected : System.Int32 (literal)
@@ -145,15 +162,23 @@ method Fuaran.Core.AnchorModule.genesis(Fuaran.Core.StreamConfig) : Fuaran.Core.
 method Fuaran.Core.AttestationDescriptorModule.encode(Fuaran.Core.AttestationClaim) : System.String
 method Fuaran.Core.AttestationDescriptorModule.encodeIn(Fuaran.Core.StreamConfig, Fuaran.Core.AttestationClaim) : System.String
 method Fuaran.Core.AttestationDescriptorModule.firstFault`3(Fuaran.Core.Stream`3<!!0, !!1, !!2>, Fuaran.Core.Sealed`1<Fuaran.Core.AttestationClaim>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.OpRecord`1<!!0>>) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.DescriptorFault>
-method Fuaran.Core.AttestationDescriptorModule.seal`3(Fuaran.Core.Stream`3<!!0, !!1, !!2>, Fuaran.Core.Anchor, Fuaran.Core.AttestationClaim) : Fuaran.Core.Sealed`1<Fuaran.Core.AttestationClaim>
-method Fuaran.Core.AttestationModule.attestHeadAs`1(Fuaran.Core.IAttestationSink, Fuaran.Core.StreamConfig, Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpFunc`2<System.String, System.String>>, Fuaran.Core.Actor, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.OpRecord`1<!!0>>) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.Attestation>
-method Fuaran.Core.AttestationModule.attestHead`1(Fuaran.Core.IAttestationSink, Fuaran.Core.StreamConfig, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.OpRecord`1<!!0>>) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.Attestation>
+method Fuaran.Core.AttestationDescriptorModule.seal(Fuaran.Core.EncodingProfile, Fuaran.Core.ChainHash, Fuaran.Core.Anchor, Fuaran.Core.AttestationClaim) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Sealed`1<Fuaran.Core.AttestationClaim>, Fuaran.Core.AttestRefusal>
+method Fuaran.Core.AttestationModule.attestHeadAs`1(Fuaran.Core.IAttestationSink, Fuaran.Core.EncodingProfile, Fuaran.Core.ChainHash, Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.String>, Fuaran.Core.Actor, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.OpRecord`1<!!0>>) : Microsoft.FSharp.Core.FSharpResult`2<Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.NamedAttestation>, Fuaran.Core.AttestRefusal>
+method Fuaran.Core.AttestationModule.attestHead`1(Fuaran.Core.IAttestationSink, Fuaran.Core.EncodingProfile, Fuaran.Core.ChainHash, Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.String>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.OpRecord`1<!!0>>) : Microsoft.FSharp.Core.FSharpResult`2<Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.NamedAttestation>, Fuaran.Core.AttestRefusal>
 method Fuaran.Core.AttestationModule.attestationSubject(Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpFunc`2<System.String, System.String>>, Fuaran.Core.Actor, System.String) : System.String
 method Fuaran.Core.AttestationModule.attestationSubjectIn(Fuaran.Core.StreamConfig, Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpFunc`2<System.String, System.String>>, Fuaran.Core.Actor, System.String) : System.String
-method Fuaran.Core.AttestationModule.ofDescriptor(Fuaran.Core.IAttestationSink, Fuaran.Core.Sealed`1<Fuaran.Core.AttestationClaim>) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.Attestation>
+method Fuaran.Core.AttestationModule.namesOf(Fuaran.Core.NamedAttestation) : Microsoft.FSharp.Core.FSharpResult`2<System.Tuple`2<Fuaran.Core.EncodingProfile, Fuaran.Core.ChainHash>, Fuaran.Core.NamedAttestationFault>
+method Fuaran.Core.AttestationModule.namesOfAcceptingLegacyHash(Fuaran.Core.NamedAttestation) : Microsoft.FSharp.Core.FSharpResult`2<System.Tuple`2<Fuaran.Core.EncodingProfile, Fuaran.Core.ChainHash>, Fuaran.Core.NamedAttestationFault>
+method Fuaran.Core.AttestationModule.ofDescriptor(Fuaran.Core.IAttestationSink, Fuaran.Core.EncodingProfile, Fuaran.Core.ChainHash, Fuaran.Core.Sealed`1<Fuaran.Core.AttestationClaim>) : Microsoft.FSharp.Core.FSharpResult`2<Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.NamedAttestation>, Fuaran.Core.AttestRefusal>
 method Fuaran.Core.AttestationModule.verifyAttestationAs`1(Fuaran.Core.IAttestationSink, Fuaran.Core.StreamConfig, Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpFunc`2<System.String, System.String>>, Fuaran.Core.Actor, Fuaran.Core.Attestation, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.OpRecord`1<!!0>>) : System.Boolean
 method Fuaran.Core.AttestationModule.verifyAttestation`1(Fuaran.Core.IAttestationSink, Fuaran.Core.StreamConfig, Fuaran.Core.Attestation, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.OpRecord`1<!!0>>) : System.Boolean
 method Fuaran.Core.AttestationModule.verifyDescriptor`3(Fuaran.Core.IAttestationSink, Fuaran.Core.Stream`3<!!0, !!1, !!2>, Fuaran.Core.Attestation, Fuaran.Core.Sealed`1<Fuaran.Core.AttestationClaim>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.OpRecord`1<!!0>>) : Microsoft.FSharp.Core.FSharpResult`2<Microsoft.FSharp.Core.Unit, Fuaran.Core.AttestationFault>
+method Fuaran.Core.AttestationModule.verifyNamedAcceptingLegacyHash`1(Fuaran.Core.IAttestationSink, Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.String>, Fuaran.Core.NamedAttestation, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.OpRecord`1<!!0>>) : Microsoft.FSharp.Core.FSharpResult`2<Microsoft.FSharp.Core.Unit, Fuaran.Core.NamedAttestationFault>
+method Fuaran.Core.AttestationModule.verifyNamedAsAcceptingLegacyHash`1(Fuaran.Core.IAttestationSink, Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.String>, Fuaran.Core.Actor, Fuaran.Core.NamedAttestation, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.OpRecord`1<!!0>>) : Microsoft.FSharp.Core.FSharpResult`2<Microsoft.FSharp.Core.Unit, Fuaran.Core.NamedAttestationFault>
+method Fuaran.Core.AttestationModule.verifyNamedAs`1(Fuaran.Core.IAttestationSink, Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.String>, Fuaran.Core.Actor, Fuaran.Core.NamedAttestation, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.OpRecord`1<!!0>>) : Microsoft.FSharp.Core.FSharpResult`2<Microsoft.FSharp.Core.Unit, Fuaran.Core.NamedAttestationFault>
+method Fuaran.Core.AttestationModule.verifyNamedDescriptorAcceptingLegacyHash`1(Fuaran.Core.IAttestationSink, Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.String>, Fuaran.Core.NamedAttestation, Fuaran.Core.Sealed`1<Fuaran.Core.AttestationClaim>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.OpRecord`1<!!0>>) : Microsoft.FSharp.Core.FSharpResult`2<Microsoft.FSharp.Core.Unit, Fuaran.Core.NamedAttestationFault>
+method Fuaran.Core.AttestationModule.verifyNamedDescriptor`1(Fuaran.Core.IAttestationSink, Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.String>, Fuaran.Core.NamedAttestation, Fuaran.Core.Sealed`1<Fuaran.Core.AttestationClaim>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.OpRecord`1<!!0>>) : Microsoft.FSharp.Core.FSharpResult`2<Microsoft.FSharp.Core.Unit, Fuaran.Core.NamedAttestationFault>
+method Fuaran.Core.AttestationModule.verifyNamed`1(Fuaran.Core.IAttestationSink, Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.String>, Fuaran.Core.NamedAttestation, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.OpRecord`1<!!0>>) : Microsoft.FSharp.Core.FSharpResult`2<Microsoft.FSharp.Core.Unit, Fuaran.Core.NamedAttestationFault>
 method Fuaran.Core.AttributedModule.byActor`1(Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.OpRecord`1<Fuaran.Core.Attributed`1<!!0>>>) : Microsoft.FSharp.Collections.FSharpMap`2<System.String, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.OpRecord`1<Fuaran.Core.Attributed`1<!!0>>>>
 method Fuaran.Core.AttributedModule.bySession`1(Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.OpRecord`1<Fuaran.Core.Attributed`1<!!0>>>) : Microsoft.FSharp.Collections.FSharpMap`2<System.String, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.OpRecord`1<Fuaran.Core.Attributed`1<!!0>>>>
 method Fuaran.Core.AttributedModule.decodeEnvelope`1(Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpResult`2<!!0, System.String>>, System.String) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Attributed`1<!!0>, System.String>
@@ -161,6 +186,9 @@ method Fuaran.Core.AttributedModule.encodeEnvelope`1(Microsoft.FSharp.Core.FShar
 method Fuaran.Core.AttributedModule.liftWitness`3(Fuaran.Core.StreamWitness`3<!!0, !!1, !!2>) : Fuaran.Core.StreamWitness`3<Fuaran.Core.Attributed`1<!!0>, !!1, !!2>
 method Fuaran.Core.ChainBreakReasonModule.ofString(System.String) : Fuaran.Core.ChainBreakReason
 method Fuaran.Core.ChainBreakReasonModule.toString(Fuaran.Core.ChainBreakReason) : System.String
+method Fuaran.Core.ChainHashModule.hashFn(Fuaran.Core.ChainHash, System.String, System.String) : System.String
+method Fuaran.Core.ChainHashModule.name(Fuaran.Core.ChainHash) : System.String
+method Fuaran.Core.ChainHashModule.tryParse(System.String) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.ChainHash>
 method Fuaran.Core.ChainShapeModule.append`1(Fuaran.Core.ChainShape`1<!!0>, Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpFunc`2<System.String, System.String>>, Fuaran.Core.Anchor, Microsoft.FSharp.Core.FSharpFunc`2<System.Int32, !!0>, Microsoft.FSharp.Collections.FSharpList`1<!!0>) : Microsoft.FSharp.Collections.FSharpList`1<!!0>
 method Fuaran.Core.ChainShapeModule.linkAt`1(Fuaran.Core.ChainShape`1<!!0>, Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpFunc`2<System.String, System.String>>, Fuaran.Core.Anchor, !!0) : !!0
 method Fuaran.Core.ChainShapeModule.records`1(Fuaran.Core.StreamConfig, Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.String>) : Fuaran.Core.ChainShape`1<Fuaran.Core.OpRecord`1<!!0>>
@@ -225,11 +253,12 @@ method Fuaran.Core.JsonlWriteFaultModule.toString(Fuaran.Core.JsonlWriteFault) :
 method Fuaran.Core.KeyIndexModule.add(System.String, Fuaran.Core.EntryRef, Fuaran.Core.KeyIndex) : Fuaran.Core.KeyIndex
 method Fuaran.Core.KeyIndexModule.ofStream`1(Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.String>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.OpRecord`1<!!0>>) : Fuaran.Core.KeyIndex
 method Fuaran.Core.KeyIndexModule.tryFind(System.String, Fuaran.Core.KeyIndex) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.EntryRef>
-method Fuaran.Core.KeyedCaptureModule.beginEffectKeyed(Fuaran.Core.StreamConfig, Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpFunc`2<System.String, System.String>>, System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>) : System.Tuple`2<System.Int32, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>>
-method Fuaran.Core.KeyedCaptureModule.captureEffectKeyed`1(Fuaran.Core.StreamConfig, Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpFunc`2<System.String, System.String>>, Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.String>, System.String, System.String, Microsoft.FSharp.Core.FSharpFunc`2<Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1<Microsoft.FSharp.Core.FSharpResult`2<!!0, System.String>>>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>) : Fuaran.Core.CapturedEffect`1<!!0>
+method Fuaran.Core.KeyedCaptureModule.beginEffectKeyed(Fuaran.Core.StreamConfig, Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpFunc`2<System.String, System.String>>, System.String, System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>) : System.Tuple`2<System.Int32, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>>
+method Fuaran.Core.KeyedCaptureModule.captureEffectKeyed`1(Fuaran.Core.StreamConfig, Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpFunc`2<System.String, System.String>>, Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.String>, System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpFunc`2<Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1<Microsoft.FSharp.Core.FSharpResult`2<!!0, System.String>>>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>) : Fuaran.Core.CapturedEffect`1<!!0>
+method Fuaran.Core.KeyedCaptureModule.checkInvocation(System.String, System.Int32, System.String, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>) : Microsoft.FSharp.Core.FSharpResult`2<Microsoft.FSharp.Core.Unit, Fuaran.Core.KeyedCaptureFault>
 method Fuaran.Core.KeyedCaptureModule.firstKeyedCaptureBreak(Fuaran.Core.StreamConfig, Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpFunc`2<System.String, System.String>>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.ChainBreak>
 method Fuaran.Core.KeyedCaptureModule.ofJsonl(System.String) : Microsoft.FSharp.Core.FSharpResult`2<Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>, Fuaran.Core.JsonlFault>
-method Fuaran.Core.KeyedCaptureModule.replayEffectKeyed`1(Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpResult`2<!!0, System.String>>, System.String, System.String, Microsoft.FSharp.Core.FSharpFunc`2<Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1<Microsoft.FSharp.Core.FSharpResult`2<!!0, System.String>>>, Microsoft.FSharp.Collections.FSharpMap`2<System.String, System.Int32>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>) : Microsoft.FSharp.Core.FSharpResult`2<System.Tuple`2<Microsoft.FSharp.Core.FSharpOption`1<Microsoft.FSharp.Core.FSharpResult`2<!!0, System.String>>, Microsoft.FSharp.Collections.FSharpMap`2<System.String, System.Int32>>, Fuaran.Core.KeyedCaptureFault>
+method Fuaran.Core.KeyedCaptureModule.replayEffectKeyed`1(Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpResult`2<!!0, System.String>>, System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpFunc`2<Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1<Microsoft.FSharp.Core.FSharpResult`2<!!0, System.String>>>, Microsoft.FSharp.Collections.FSharpMap`2<System.String, System.Int32>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>) : Microsoft.FSharp.Core.FSharpResult`2<System.Tuple`2<Microsoft.FSharp.Core.FSharpOption`1<Microsoft.FSharp.Core.FSharpResult`2<!!0, System.String>>, Microsoft.FSharp.Collections.FSharpMap`2<System.String, System.Int32>>, Fuaran.Core.KeyedCaptureFault>
 method Fuaran.Core.KeyedCaptureModule.settleEffectKeyed`1(Fuaran.Core.StreamConfig, Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpFunc`2<System.String, System.String>>, Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.String>, System.String, System.Int32, Microsoft.FSharp.Core.FSharpResult`2<!!0, System.String>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>) : Microsoft.FSharp.Core.FSharpResult`2<Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>, Fuaran.Core.KeyedCaptureFault>
 method Fuaran.Core.KeyedCaptureModule.toJsonl(Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>) : System.String
 method Fuaran.Core.KeyedCaptureModule.tryToJsonl(Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>) : Microsoft.FSharp.Core.FSharpResult`2<System.String, Fuaran.Core.JsonlWriteFault>
@@ -273,6 +302,7 @@ method Fuaran.Core.StreamLoadFaultModule.siteText(Fuaran.Core.UndecodableOp) : S
 method Fuaran.Core.StreamLoadFaultModule.toString(Fuaran.Core.StreamLoadFault`1<Fuaran.Core.ChainBreak>) : System.String
 method Fuaran.Core.StreamLoadFaultModule.toStringWith`1(Microsoft.FSharp.Core.FSharpFunc`2<!!0, System.String>, Fuaran.Core.StreamLoadFault`1<!!0>) : System.String
 property Fuaran.Core.AttestationModule.noAttestation : Fuaran.Core.IAttestationSink { get }
+property Fuaran.Core.ChainHashModule.all : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.ChainHash> { get }
 property Fuaran.Core.KeyIndexModule.empty : Fuaran.Core.KeyIndex { get }
 property Fuaran.Core.StreamConfigModule.canonical : Fuaran.Core.StreamConfig { get }
 property Fuaran.Core.StreamConfigModule.legacyActor : Fuaran.Core.StreamConfig { get }
@@ -332,6 +362,9 @@ record-field Fuaran.Core.KeyedCapture.Phase #4 : Fuaran.Core.CapturePhase
 record-field Fuaran.Core.KeyedCapture.PrevHash #6 : System.String
 record-field Fuaran.Core.KeyedCapture.Seq #0 : System.Int32
 record-field Fuaran.Core.KeyedCapture.Value #5 : System.String
+record-field Fuaran.Core.NamedAttestation.Attestation #0 : Fuaran.Core.Attestation
+record-field Fuaran.Core.NamedAttestation.ChainHash #2 : Microsoft.FSharp.Core.FSharpOption`1<System.String>
+record-field Fuaran.Core.NamedAttestation.Encoding #1 : Microsoft.FSharp.Core.FSharpOption`1<System.String>
 record-field Fuaran.Core.OpRecord`1.Actor #1 : Fuaran.Core.Actor
 record-field Fuaran.Core.OpRecord`1.Hash #4 : System.String
 record-field Fuaran.Core.OpRecord`1.Op #2 : !0
@@ -375,6 +408,10 @@ type Fuaran.Core.AppendRejection`1 (union)
 type Fuaran.Core.AppendRejection`1+Domain (type)
 type Fuaran.Core.AppendRejection`1+StaleHead (type)
 type Fuaran.Core.AppendRejection`1+Tags (type)
+type Fuaran.Core.AttestRefusal (union)
+type Fuaran.Core.AttestRefusal+LegacyChainHash (type)
+type Fuaran.Core.AttestRefusal+NotUnderNames (type)
+type Fuaran.Core.AttestRefusal+Tags (type)
 type Fuaran.Core.Attestation (record)
 type Fuaran.Core.AttestationClaim (record)
 type Fuaran.Core.AttestationDescriptorModule (module)
@@ -401,6 +438,9 @@ type Fuaran.Core.ChainBreakReason (union)
 type Fuaran.Core.ChainBreakReason+Tags (type)
 type Fuaran.Core.ChainBreakReason+Unrecognised (type)
 type Fuaran.Core.ChainBreakReasonModule (module)
+type Fuaran.Core.ChainHash (union)
+type Fuaran.Core.ChainHash+Tags (type)
+type Fuaran.Core.ChainHashModule (module)
 type Fuaran.Core.ChainShapeModule (module)
 type Fuaran.Core.ChainShape`1 (record)
 type Fuaran.Core.CompactedModule (module)
@@ -448,6 +488,7 @@ type Fuaran.Core.KeyedCapture (record)
 type Fuaran.Core.KeyedCaptureFault (union)
 type Fuaran.Core.KeyedCaptureFault+AlreadySettled (type)
 type Fuaran.Core.KeyedCaptureFault+Exhausted (type)
+type Fuaran.Core.KeyedCaptureFault+IdentityMismatch (type)
 type Fuaran.Core.KeyedCaptureFault+LabelMismatch (type)
 type Fuaran.Core.KeyedCaptureFault+LabelNotCanonical (type)
 type Fuaran.Core.KeyedCaptureFault+NoCapture (type)
@@ -455,6 +496,15 @@ type Fuaran.Core.KeyedCaptureFault+NotAttempted (type)
 type Fuaran.Core.KeyedCaptureFault+Tags (type)
 type Fuaran.Core.KeyedCaptureFault+Undecodable (type)
 type Fuaran.Core.KeyedCaptureModule (module)
+type Fuaran.Core.NamedAttestation (record)
+type Fuaran.Core.NamedAttestationFault (union)
+type Fuaran.Core.NamedAttestationFault+Descriptor (type)
+type Fuaran.Core.NamedAttestationFault+LegacyChainHash (type)
+type Fuaran.Core.NamedAttestationFault+NotThisSubject (type)
+type Fuaran.Core.NamedAttestationFault+NotUnderNames (type)
+type Fuaran.Core.NamedAttestationFault+Tags (type)
+type Fuaran.Core.NamedAttestationFault+UnknownChainHash (type)
+type Fuaran.Core.NamedAttestationFault+UnknownEncoding (type)
 type Fuaran.Core.OpRecord`1 (record)
 type Fuaran.Core.OpStream (module)
 type Fuaran.Core.SealedModule (module)
@@ -494,6 +544,8 @@ union-case Fuaran.Core.AppendOutcome`2.NewAppended #0(state: !1, records: Micros
 union-case Fuaran.Core.AppendOutcome`2.NewDuplicate #1(existing: Fuaran.Core.EntryRef)
 union-case Fuaran.Core.AppendRejection`1.NewDomain #1(Item: !0)
 union-case Fuaran.Core.AppendRejection`1.NewStaleHead #0(expected: System.String, actual: System.String)
+union-case Fuaran.Core.AttestRefusal.NewLegacyChainHash #0(chainHash: System.String)
+union-case Fuaran.Core.AttestRefusal.NewNotUnderNames #1(encoding: System.String, chainHash: System.String)
 union-case Fuaran.Core.AttestationFault.NewDescriptor #0(Item: Fuaran.Core.DescriptorFault)
 union-case Fuaran.Core.AttestationFault.NewKeyMismatch #2(claimed: System.String, signedBy: System.String)
 union-case Fuaran.Core.AttestationFault.NewNotThisSeal #1(signed: System.String, seal: System.String)
@@ -510,6 +562,8 @@ union-case Fuaran.Core.ChainBreakReason.HashMismatch #2()
 union-case Fuaran.Core.ChainBreakReason.NewUnrecognised #3(reason: System.String)
 union-case Fuaran.Core.ChainBreakReason.PrevHashLinkBroken #1()
 union-case Fuaran.Core.ChainBreakReason.SequenceMismatch #0()
+union-case Fuaran.Core.ChainHash.Fnv1a32 #0()
+union-case Fuaran.Core.ChainHash.Sha256 #1()
 union-case Fuaran.Core.CompactedOutcome`2.NewAppended #0(state: !1, stream: Fuaran.Core.Compacted`2<!0, !1>, index: Fuaran.Core.KeyIndex)
 union-case Fuaran.Core.CompactedOutcome`2.NewDuplicate #1(existing: Fuaran.Core.EntryRef)
 union-case Fuaran.Core.DescriptorFault.NewBroken #1(Item: Fuaran.Core.SnapshotBreak)
@@ -545,13 +599,21 @@ union-case Fuaran.Core.JsonlFaultReason.UnterminatedString #7()
 union-case Fuaran.Core.JsonlWriteFaultReason.NewMultiLine #0(position: System.Int32)
 union-case Fuaran.Core.JsonlWriteFaultReason.NewUnreadable #2(reason: Fuaran.Core.JsonlFaultReason)
 union-case Fuaran.Core.JsonlWriteFaultReason.NotTrimStable #1()
-union-case Fuaran.Core.KeyedCaptureFault.NewAlreadySettled #6(key: System.String, occurrence: System.Int32)
+union-case Fuaran.Core.KeyedCaptureFault.NewAlreadySettled #7(key: System.String, occurrence: System.Int32)
 union-case Fuaran.Core.KeyedCaptureFault.NewExhausted #1(key: System.String, recorded: System.Int32)
+union-case Fuaran.Core.KeyedCaptureFault.NewIdentityMismatch #3(key: System.String, requested: System.String, recorded: System.String)
 union-case Fuaran.Core.KeyedCaptureFault.NewLabelMismatch #2(key: System.String, requested: System.String, recorded: System.String)
-union-case Fuaran.Core.KeyedCaptureFault.NewLabelNotCanonical #3(label: System.String)
+union-case Fuaran.Core.KeyedCaptureFault.NewLabelNotCanonical #4(label: System.String)
 union-case Fuaran.Core.KeyedCaptureFault.NewNoCapture #0(key: System.String)
-union-case Fuaran.Core.KeyedCaptureFault.NewNotAttempted #5(key: System.String, occurrence: System.Int32)
-union-case Fuaran.Core.KeyedCaptureFault.NewUndecodable #4(reason: System.String)
+union-case Fuaran.Core.KeyedCaptureFault.NewNotAttempted #6(key: System.String, occurrence: System.Int32)
+union-case Fuaran.Core.KeyedCaptureFault.NewUndecodable #5(reason: System.String)
+union-case Fuaran.Core.NamedAttestationFault.NewDescriptor #5(Item: Fuaran.Core.AttestationFault)
+union-case Fuaran.Core.NamedAttestationFault.NewLegacyChainHash #2(name: System.String)
+union-case Fuaran.Core.NamedAttestationFault.NewNotThisSubject #4(signed: System.String, subject: System.String)
+union-case Fuaran.Core.NamedAttestationFault.NewNotUnderNames #3(encoding: System.String, chainHash: System.String)
+union-case Fuaran.Core.NamedAttestationFault.NewUnknownChainHash #1(name: System.String)
+union-case Fuaran.Core.NamedAttestationFault.NewUnknownEncoding #0(name: System.String)
+union-case Fuaran.Core.NamedAttestationFault.SignatureRefused #6()
 union-case Fuaran.Core.SnapshotBreak.NewSnapshotHash #0(expected: System.String, got: System.String)
 union-case Fuaran.Core.SnapshotBreak.NewTail #1(Item: Fuaran.Core.ChainBreak)
 union-case Fuaran.Core.SnapshotFault`1.NewPrefixRejected #1(index: System.Int32, reject: !0)

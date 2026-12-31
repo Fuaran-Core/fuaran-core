@@ -477,12 +477,15 @@ let tests =
                       (set [ "unknownParent"; "commaInParentId"; "emptyParentId"; "contentIdCollision" ])
                       "dag: every write refusal"
 
+                  // `Cyclic` (Phase 824) is reached only by a store whose ids recompute round a cycle. Under this
+                  // family's SHA-256 nobody can compute one, so a cycle here is a content-id mismatch; `DagTests`
+                  // pins the case under the default hash (DECISIONS.md D324).
                   Expect.equal
                       (reached (family "dag") (fun e -> if has "reason" e then [ str "reason" e ] else []))
                       (set
                           [ DagBreakReason.toString DagBreakReason.ContentIdMismatch
                             DagBreakReason.toString DagBreakReason.MissingParent ])
-                      "dag: both break reasons"
+                      "dag: both break reasons a SHA-256 store reaches"
 
                   Expect.equal
                       (reached (family "dag") (fun e ->

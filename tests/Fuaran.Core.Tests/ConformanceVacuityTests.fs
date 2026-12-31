@@ -438,7 +438,7 @@ let private runs: Lazy<Map<LawKit.FamilyId, Run>> =
                       ConformanceTests.sw
                       ConformanceTests.streamGen
                       sink
-                      OpStream.defaultHash
+                      OpStream.sha256Hash
                       4242
                       200)
 
@@ -914,7 +914,7 @@ let vacuityTests =
                       ConformanceTests.sw
                       ConformanceTests.streamGen
                       Attestation.noAttestation
-                      OpStream.defaultHash
+                      OpStream.sha256Hash
                       4242
                       200
 

@@ -41,7 +41,9 @@ module internal QuerySeamLaws =
     /// `Query.invokePage` and `QueryRegistry.dispatchPage` receives the token it was asked for, each
     /// page keys apart under `Query.invocationKeyPage` (over tokens carrying the page tag and the
     /// encoding's own symbols), the first page keys as `invocationKey`, and a journal captured page
-    /// by page replays page n from page n's capture under strict replay — and that the registry
+    /// by page replays page n from page n's capture under strict replay, and (Phase 825) the page's
+    /// identity `Query.invocationPreimagePage` is the text its key hashes, apart per page and the read's
+    /// own identity for the first — and that the registry
     /// refuses a declaration naming a parameter twice, by name.
     ///
     /// Since Phase 385 it also certifies that the TYPED resolver reaches the capture and replay
@@ -255,6 +257,17 @@ module internal QuerySeamLaws =
 
             let keys = tokens |> List.map (Query.invocationKeyPage aq pagedArgs)
 
+            // Phase 825: the page's identity is its key's own pre-image behind the id, unhashed.
+            let identities = tokens |> List.map (Query.invocationPreimagePage aq pagedArgs)
+
+            let keyOfIdentity (identity: string) =
+                let id = Hash.canonicalField q.Id
+
+                if identity.StartsWith(id, System.StringComparison.Ordinal) then
+                    q.Id + "#" + Hash.fnv1a (identity.Substring id.Length)
+                else
+                    "not behind the id"
+
             // Capture every page under its own key, then replay strictly: each key yields its page,
             // and the journal is consumed exactly.
             let journal =
@@ -290,6 +303,9 @@ module internal QuerySeamLaws =
                 pageNums = List.init pages Some
                 && List.distinct keys = keys
                 && Query.invocationKeyPage aq pagedArgs None = Query.invocationKey aq pagedArgs
+                && List.distinct identities = identities
+                && List.map keyOfIdentity identities = keys
+                && Query.invocationPreimagePage aq pagedArgs None = Query.invocationPreimage aq pagedArgs
                 && fst replayed = served
                 && List.isEmpty (snd replayed)
                 && Query.invokePage q pagedArgs (Some "t") resolver = Error(ExecutionFailed("no such page", []))

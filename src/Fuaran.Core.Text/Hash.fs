@@ -138,6 +138,8 @@ module Hash =
     ///   - `Query.invocationPreimage` (Phase 638 as the query seam's invocation identity, named in
     ///     Phase 651: the query id, then `Query.invocationKey`'s fields, with no hash taken — the
     ///     identity a `Grant` for a read is for)
+    ///   - `Query.invocationPreimagePage` (Phase 825: the query id, then `Query.invocationKeyPage`'s
+    ///     fields, with no hash taken — the identity a capture of one page is bound to)
     ///   - `CapabilityPipeline.nodeInvocationKey`
     ///   - `Function.memoKey`
     ///   - `Projection.digestOf`

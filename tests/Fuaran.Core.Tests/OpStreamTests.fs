@@ -1852,7 +1852,9 @@ let private okOf (r: Result<'a, 'e>) : 'a =
 
 let private keyedJournal () =
     let h = OpStream.defaultHash
-    let o1, j1 = KeyedCapture.beginEffectKeyed StreamConfig.canonical h "clock" "k1" []
+
+    let o1, j1 =
+        KeyedCapture.beginEffectKeyed StreamConfig.canonical h "clock" "k1" "k1()" []
 
     let j2 =
         KeyedCapture.settleEffectKeyed StreamConfig.canonical h encInt "k1" o1 (Ok 42) j1
@@ -1865,10 +1867,12 @@ let private keyedJournal () =
             encInt
             "random"
             "k\"2"
+            "k\"2()"
             (fun () -> Some(Error "why\nnot"))
             j2
 
-    (KeyedCapture.captureEffectKeyed StreamConfig.canonical h encInt "network" "k3" (fun () -> None) ce.Journal).Journal
+    (KeyedCapture.captureEffectKeyed StreamConfig.canonical h encInt "network" "k3" "k3()" (fun () -> None) ce.Journal)
+        .Journal
 
 let private doubleOp (op: CounterOp) =
     match op with
@@ -2004,7 +2008,9 @@ let chainShapeTests =
 
               Expect.equal
                   (text.Split('\n')[0])
-                  ("{\"capture\":\"keyed\",\"seq\":0,\"key\":\"k1\",\"occ\":0,\"det\":\"clock\",\"phase\":\"attempted\",\"value\":null,\"prevHash\":\"\",\"hash\":"
+                  ("{\"capture\":\"keyed\",\"seq\":0,\"key\":\"k1\",\"occ\":0,\"det\":\"clock\",\"phase\":\"attempted\",\"value\":"
+                   + Jsonl.quote (Hash.sha256Hex "k1()")
+                   + ",\"prevHash\":\"\",\"hash\":"
                    + Jsonl.quote first.Hash
                    + "}")
                   "the line is the hash payload with its link"
@@ -2086,12 +2092,13 @@ let chainShapeTests =
                       encInt
                       "random"
                       "k"
+                      "k()"
                       (fun () -> Some(Error "no"))
                       [])
                       .Journal
 
               let replay (j: KeyedCapture list) =
-                  KeyedCapture.replayEffectKeyed decInt "random" "k" (fun () -> None) Map.empty j
+                  KeyedCapture.replayEffectKeyed decInt "random" "k" "k()" (fun () -> None) Map.empty j
                   |> Result.map fst
 
               Expect.equal (replay j) (Ok(Some(Error "no"))) "the reason"

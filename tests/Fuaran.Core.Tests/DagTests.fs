@@ -1242,3 +1242,175 @@ let pipeTests =
                   |> Reference.built
 
               Expect.isFalse (built.Contains "|" || built.Contains ",") "a minted id" ]
+
+// ---- Phase 824 — a DAG whose nodes do not all drain is broken, whatever hash its ids recompute under ----
+
+/// Two stores whose every id recomputes under `OpStream.defaultHash` and which hold a cycle. The
+/// default hash is 32-bit FNV-1a, so an op that sends a chain of ids back to its start is found in
+/// under a second. `fuaran-core-rs`'s `src/dag.rs` holds the same two, byte for byte, and expects
+/// the same breaks.
+module private CyclicStores =
+    let node (id: string) (parents: string list) (op: CounterOp) : string * DagNode<CounterOp> =
+        id,
+        { Id = id
+          Parents = parents
+          Actor = Human "x"
+          Op = op }
+
+    /// One node that is its own parent.
+    let selfParented: Dag.T<CounterOp> =
+        DagOf.nodes (Map.ofList [ node "f2011e42" [ "f2011e42" ] (Inc 903751366) ])
+
+    /// `edfd465f` and `5f847765` are each other's parent, and `2810c670` is a child of the second: on no
+    /// cycle, below one, and the smallest id of the three.
+    let pairAndChild: Dag.T<CounterOp> =
+        DagOf.nodes (
+            Map.ofList
+                [ node "edfd465f" [ "5f847765" ] (Inc 359068449)
+                  node "5f847765" [ "edfd465f" ] (Inc 2)
+                  node "2810c670" [ "5f847765" ] (Inc 1) ]
+        )
+
+[<Tests>]
+let cyclicTests =
+    let stream = OpStream.canonical h sw
+
+    let cycleAt (node: string) (parent: string) : DagBreak =
+        { NodeId = node
+          Reason = DagBreakReason.Cyclic
+          Expected = ""
+          Got = parent }
+
+    /// A `HashFn` that reads no parent, so any parent list recomputes: a cycle of any length is one
+    /// `Map.add` away, where the default hash needs a search.
+    let parentBlind: HashFn = fun _ payload -> OpStream.sha256Hash "" payload
+
+    testList
+        "Dag cycles are breaks (Phase 824)"
+        [ for name, dag, expected in
+              [ "a self-parented node", CyclicStores.selfParented, cycleAt "f2011e42" "f2011e42"
+                "a two-node cycle and a node below it", CyclicStores.pairAndChild, cycleAt "2810c670" "5f847765" ] do
+              testCase (
+                  name
+                  + " is a named break under the default hash, which every id recomputes under"
+              )
+              <| fun _ ->
+                  for KeyValue(id, n) in dag.Nodes do
+                      Expect.equal (Dag.nodeId stream n.Parents n.Actor n.Op) id "the id is the content's"
+
+                  Expect.equal (Dag.firstBreak stream dag) (Some expected) "firstBreak"
+                  Expect.isFalse (Dag.verifyDag stream dag) "verifyDag"
+
+                  let text = Dag.toJsonl sw.Encode dag
+
+                  Expect.equal
+                      (Dag.fromJsonlVerified stream text)
+                      (Error(StreamLoadFault.Broken expected))
+                      "fromJsonlVerified"
+
+                  Expect.equal
+                      (Dag.fromJsonlVerified stream text |> Result.mapError Dag.loadFaultToString)
+                      (Error("Dag.fromJsonlVerified: cyclic history at node " + expected.NodeId))
+                      "the load error's text"
+
+                  Expect.equal (Dag.fromJsonl sw text) (Ok dag) "the structural load still reads it"
+
+              testCase (
+                  name
+                  + " is a named break under SHA-256: no id recomputes, and that is named first"
+              )
+              <| fun _ ->
+                  let stream = OpStream.canonical OpStream.sha256Hash sw
+                  let id, n = dag.Nodes |> Map.toList |> List.head
+
+                  let expected =
+                      { NodeId = id
+                        Reason = DagBreakReason.ContentIdMismatch
+                        Expected = Dag.nodeId stream n.Parents n.Actor n.Op
+                        Got = id }
+
+                  Expect.equal (Dag.firstBreak stream dag) (Some expected) "firstBreak"
+
+                  Expect.equal
+                      (Dag.fromJsonlVerified stream (Dag.toJsonl sw.Encode dag))
+                      (Error(StreamLoadFault.Broken expected))
+                      "fromJsonlVerified"
+
+          testCase "a cycle of any length is a break under a hash its ids recompute under"
+          <| fun _ ->
+              let stream = OpStream.canonical parentBlind sw
+              let ids = [ for i in 1..6 -> Dag.nodeId stream [] (Human "x") (Inc i) ]
+
+              for length in 1..6 do
+                  let ring = List.take length ids
+
+                  let dag =
+                      ring
+                      |> List.mapi (fun i id -> CyclicStores.node id [ ring[(i + 1) % length] ] (Inc(i + 1)))
+                      |> Map.ofList
+                      |> DagOf.nodes
+
+                  let first = List.min ring
+
+                  Expect.equal
+                      (Dag.firstBreak stream dag)
+                      (Some(cycleAt first dag.Nodes[first].Parents.Head))
+                      (sprintf "a ring of %d" length)
+
+          testCase "a break in a node's own content or parents is named before the cycle"
+          <| fun _ ->
+              let sound = CyclicStores.pairAndChild.Nodes
+              let last = "edfd465f"
+
+              // the last node the walk reaches, tampered: named over the two cyclic nodes before it
+              let tampered = sound |> Map.add last { sound[last] with Op = Inc 7 } |> DagOf.nodes
+
+              match Dag.firstBreak stream tampered with
+              | Some b -> Expect.equal (b.NodeId, b.Reason) (last, DagBreakReason.ContentIdMismatch) "the tampered node"
+              | None -> failtest "expected a break"
+
+              let absent = "00000000"
+              let orphan = Dag.nodeId stream [ absent ] (Human "x") (Inc 1)
+
+              let orphaned =
+                  let id, n = CyclicStores.node orphan [ absent ] (Inc 1)
+                  sound |> Map.add id n |> DagOf.nodes
+
+              Expect.equal
+                  (Dag.firstBreak stream orphaned)
+                  (Some
+                      { NodeId = orphan
+                        Reason = DagBreakReason.MissingParent
+                        Expected = ""
+                        Got = absent })
+                  "the missing parent"
+
+          testCase "a sound history beside the cycle drains, and none of its nodes is named"
+          <| fun _ ->
+              let a, d1 = Dag.append stream (Human "x") (Inc 5) "" Dag.empty |> Reference.built
+              let _, d2 = Dag.append stream (Human "x") (Inc 3) a d1 |> Reference.built
+              Expect.isTrue (Dag.verifyDag stream d2) "the history alone verifies"
+
+              let both =
+                  Map.fold (fun m id n -> Map.add id n m) d2.Nodes CyclicStores.selfParented.Nodes
+                  |> DagOf.nodes
+
+              Expect.equal (Dag.firstBreak stream both) (Some(cycleAt "f2011e42" "f2011e42")) "the cycle"
+
+          testCase "the lane load and the rehash refuse the cycle by the same break"
+          <| fun _ ->
+              let dag = CyclicStores.selfParented
+              let expected = cycleAt "f2011e42" "f2011e42"
+
+              Expect.equal
+                  (Dag.loadLanesVerified
+                      stream
+                      [ { Lane = "w1"
+                          Text = Dag.toJsonl sw.Encode dag } ])
+                  (Error(StreamLoadFault.Broken { Lane = "w1"; Break = expected }))
+                  "loadLanesVerified"
+
+              Expect.equal
+                  (Dag.rehash stream (OpStream.canonical OpStream.sha256Hash sw) dag)
+                  (Error(Dag.RehashFault.Unverified expected))
+                  "rehash re-mints nothing" ]

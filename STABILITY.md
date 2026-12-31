@@ -719,7 +719,8 @@ no-op, so signing is opt-in and the un-attested path is unchanged; an enterprise
 KMS / HSM signing behind the seam (Core stays FSharp.Core-only + Fable-clean — the crypto lives
 host-side). **Replay-as-provenance:** a state is provably the deterministic replay of its attested
 op log / op-DAG, and a signed head + replay is independently re-verifiable (integrity → attestation →
-deterministic replay), falsified by any op- or actor-tamper.
+deterministic replay), falsified by any op- or actor-tamper. Since `0.50.0` what is signed is under SHA-256 and the
+record names it ("Hash-chain integrity posture" below).
 
 ## Attributed-stream lift — "who did what" without a witness seam (Phase 81)
 
@@ -748,18 +749,19 @@ camelCase `{"actor":…,"session":…,"turn":…,"at":…,"op":<inner>}` envelop
   certifies replay-preservation, chain-covers-attribution (tamper), and envelope round-trip; `byActor` /
   `bySession` are pure projection folds.
 
-**Attested provenance is now a conformance-certified claim (Phase 60).** `Conformance.attestationLawsAt`
-is a seed-replayable law kit a domain (or host) runs against its `StreamWitness` + sink to prove the
-three-stage guarantee end-to-end: **checkpoint round-trip** (a signed head verifies against its chain),
-**prefix attestation** (one signature is bound to the whole prefix its head folds — O(commits)),
-**replay-equivalence** (the attested log replays to exactly the state the head was taken over), and
-**falsification** — an op-tamper AND an actor-re-attribution, *each rehashed so `verifyChain`
-re-accepts the forged chain*, are still caught by `verifyAttestation` (the head moved; the signature
-covers only the original). That last property is precisely what attestation adds over a bare hash
-chain, and it holds under a cryptographic `HashFn` too (a re-hashed forgery cannot be re-signed without
-the host key). The `noAttestation` default satisfies the kit **vacuously**
-(`Conformance.noAttestationVacuityLaws`): `Sign ⇒ None`, `Verify ⇒ false`, and the chain is unchanged —
-so adopting the seam never forces a sink on a host. The crypto stays host-side (GP3); the kit
+**Attested provenance is now a conformance-certified claim (Phase 60).**
+`Conformance.attestationLawsAt` is a seed-replayable law kit a domain (or host) runs against its
+`StreamWitness` + sink to prove the three-stage guarantee end-to-end: **checkpoint round-trip** (a
+signed head verifies against its chain), **prefix attestation** (one signature is bound to the whole
+prefix its head folds — O(commits)), **replay-equivalence** (the attested log replays to exactly the
+state the head was taken over), and **falsification** — an op-tamper AND an actor-re-attribution,
+*each rehashed so `verifyChain` re-accepts the forged chain*, are still caught by `verifyAttestation`
+(the head moved; the signature covers only the original). That last property is precisely what
+attestation adds over a bare hash chain (a re-hashed forgery cannot be re-signed without the host
+key). Since `0.50.0` the kit mints under `sha256`, so a run handed any other `HashFn` fails its round
+trip, with the refusal as the reason. The `noAttestation` default satisfies the kit **vacuously**
+(`Conformance.noAttestationVacuityLaws`): `Sign ⇒ None`, `Verify ⇒ false`, and the chain is unchanged
+— so adopting the seam never forces a sink on a host. The crypto stays host-side (GP3); the kit
 self-proves green in-repo against the reference witness with a keyed FNV/HMAC-style stand-in sink.
 
 ## Hash-chain integrity posture
@@ -769,9 +771,19 @@ corruption**, not against a motivated adversary, *with the default hash*. Since 
 typed actor is inside the hash, so attribution tampering is detected on the same footing as op tampering. `OpStream.defaultHash` is
 FNV-1a — fast, portable, Fable-clean, and **not cryptographic**: anyone who edits a record can
 recompute the whole chain. `verifyChain` / `verifyDag` detect reordering, a dropped link, or a bit
-flip; they do **not** detect a re-hashed forgery under FNV-1a. For adversarial tamper-evidence,
+flip, and `verifyDag` a cycle, under any `HashFn` (Phase 824); they do **not** detect a re-hashed
+forgery under FNV-1a. For adversarial tamper-evidence,
 supply a cryptographic `HashFn` (e.g. SHA-256) at the host boundary — the `HashFn` seam is pluggable
 for exactly this, and cross-host parity holds as long as both hosts use the same one.
+
+**Which paths require a cryptographic digest (Phase 765, DECISIONS.md D302.1, D326).** The ones a signature pins do: an
+attestation of a head (`Attestation.attestHead`, `attestHeadAs`, `Dag.attestHead`) and a descriptor's seal
+(`AttestationDescriptor.seal`, `Attestation.ofDescriptor`) refuse the chain hash named `fnv1a-32`, because another chain
+that lands on a signed 32-bit head is found in under a second. A chain, a snapshot, a capture journal or a DAG that nothing
+signs does not, and the default stays: a forger who can write every record rewrites the chain end to end under SHA-256 as
+cheaply as under FNV-1a, so a stronger digest buys nothing there. A record attested under the default hash before
+`0.50.0` still verifies, through the verbs that take a `HashFn` and through the ones whose name ends in
+`AcceptingLegacyHash`; it says that a key signed the head, and not that these are the records it signed.
 
 **The supply-your-own-crypto contract is conformance-certified (Phase 65).** `Conformance.hashFnLaws`
 certifies, over a seed-replayable sample under the SUPPLIED `HashFn`, that a chain hash is a pure
@@ -854,7 +866,8 @@ attestation remain host-side behind the `IAttestationSink` seam, exactly as befo
 
 Integrity is also **opt-in on load**: `Jsonl.read` / `Dag.fromJsonl` decode *structurally*
 and do not verify — a tampered, dangling-parent, or cyclic input decodes to a clean `Ok`. Use
-`fromJsonlVerified` (Phase 13; `Dag.loadLanesVerified` for lanes) or verify before trusting. Every load
+`fromJsonlVerified` (Phase 13; `Dag.loadLanesVerified` for lanes), which refuses all three, or verify
+before trusting. Every load
 answers a typed `StreamLoadFault` from `0.37.0`: a break first, then `Undecodable` ops (Phase 416, D146).
 
 **Compaction reads the boundary, it does not check it — verify, then compact (Phase 227).**
@@ -872,7 +885,7 @@ is the genesis every chain walker starts from. `Snapshots.take` and `compact` wr
 snapshot byte is unchanged. A stream appended under a config with any other genesis must be
 compacted under that config; a snapshot at zero taken under the canonical config does not verify
 across such a stream. (The pre-Phase-296 entry points this paragraph named — `snapshotAt`,
-`compactWith` and the rest — left at `0.37.0`.) **Since `0.39.0` one chain over every record kind (Phase 530, DECISIONS.md D187, additive):** `ChainShape` (`walk` / `tip` / `append` / `rehash`, each at an `Anchor`) is the op record's, both capture journals' and a sealed state's verbs, and `Sealed` (`seal` / `firstBreak` / `replayFrom`) is a snapshot, a compacted stream's snapshot and a DAG checkpoint (strict, anchored at `{ Seq = 0; PrevHash = node }`); no seal, hash, line or refusal position moved. Every chained line is its hash payload with `prevHash` and `hash` spliced in last, and the keyed journal gains that JSONL (`KeyedCapture.toJsonl` / `tryToJsonl` / `ofJsonl`); `Jsonl.checkedLines` / `carry` / `settle` are public and the DAG's load reads through them. A keyed refusal's reason is read by `Jsonl.unquote`, one JSON string to its last character, so a hand-built value with anything after the string (which read as the string) is now `Undecodable`. Changing a shape's payload, the line rule or the seal pre-image is breaking. **In `0.40.3` a signed claim says what it is ABOUT (Phase 491, additive, DECISIONS.md D187.7):** an `AttestationClaim` (stream id, head `Anchor`, party, algorithm, signed-at, key id, evidence) sealed at the `Anchor` of the segment it covers is an `AttestationDescriptor` (`Sealed<AttestationClaim>`, always `Strict`), sealed by `Sealed`'s one step over the pre-image `{"attestation":1,"seq":…,"claim":…}` (`AttestationDescriptor.encode` / `seal`) and checked by its one seal-then-tail verifier (`firstFault`: mode, seal, segment walk, range, head); `Attestation.ofDescriptor` signs the seal and `Attestation.verifyDescriptor` refuses in `AttestationFault`. Changing the claim's encoding or the pre-image is breaking, and so is a case added to `DescriptorFault` or `AttestationFault`. **Since `0.39.0` an op stream is ONE `Stream` value and each verb exists once (Phase 516, DECISIONS.md D189, `removal` by the surface guard for `Fuaran.Core.OpStream`, `.OpStream.Dag` and `.Conformance`):** `Stream` is `{ Config; HashFn; Witness }` (`OpStream.canonical` / `ofConfig`), every `…With cfg` twin is gone into its verb, `OpStream.rehash from into` is the one migration (`ChainShape.rehash` takes a hash per side), and the encoding profiles are `StreamConfig` constructors (`canonical` V2, `legacyEscape` V1, `legacyActor`; the new `Quote` field spells the strings a pre-image embeds, `spellActor` the actor) — `OpStream.EncodingProfile` and its names are removed. The forwarding facade is deleted: each concern file is its public module (`OpStream`, `Jsonl`, `Snapshots`, `Compacted`, `EffectCapture`, `KeyedCapture`, `Attestation`, `Attributed`), and the 0.39.0 notes map every old path. No seal, chain hash, node id, line or refusal position moved (a pin harness and the live store, read under both builds). A verb that reads a config other than its stream's, or a second spelling of a verb, is breaking. **Since `0.47.2` the attestation and the checkpoint walk take the encoding they hash under (Phase 760, additive, DECISIONS.md D299):** `AttestationDescriptor.encodeIn cfg` and `Attestation.attestationSubjectIn cfg` spell the claim's strings and the party by `cfg.Quote` and `StreamConfig.spellActor cfg`, and `Dag.firstBreakFromIn s` recomputes a checkpoint-rooted DAG's node ids under `s`; `encode`, `attestationSubject` and `firstBreakFrom` are each the new entry under `StreamConfig.canonical`, held by the encoding-profile vectors. `AttestationDescriptor.seal` and `firstFault` read their stream's config, by the rule above (D299.2), and the party-bound attestation verbs still sign the canonical subject (D299.3). Changing what any of the six writes under a given config is breaking. **Since `0.48.0` a DAG write refuses a parent id carrying a `|` (Phase 779, breaking, DECISIONS.md D301):** `DagAppendFault.PipeInParentId`, judged after `CommaInParentId` and before the parent is looked up, by every write; no hash function, node id or vector moved. `DagAppendFault` is a closed union, so a case added to it is breaking.
+`compactWith` and the rest — left at `0.37.0`.) **Since `0.39.0` one chain over every record kind (Phase 530, DECISIONS.md D187, additive):** `ChainShape` (`walk` / `tip` / `append` / `rehash`, each at an `Anchor`) is the op record's, both capture journals' and a sealed state's verbs, and `Sealed` (`seal` / `firstBreak` / `replayFrom`) is a snapshot, a compacted stream's snapshot and a DAG checkpoint (strict, anchored at `{ Seq = 0; PrevHash = node }`); no seal, hash, line or refusal position moved. Every chained line is its hash payload with `prevHash` and `hash` spliced in last, and the keyed journal gains that JSONL (`KeyedCapture.toJsonl` / `tryToJsonl` / `ofJsonl`); `Jsonl.checkedLines` / `carry` / `settle` are public and the DAG's load reads through them. A keyed refusal's reason is read by `Jsonl.unquote`, one JSON string to its last character, so a hand-built value with anything after the string (which read as the string) is now `Undecodable`. Changing a shape's payload, the line rule or the seal pre-image is breaking. **In `0.40.3` a signed claim says what it is ABOUT (Phase 491, additive, DECISIONS.md D187.7):** an `AttestationClaim` (stream id, head `Anchor`, party, algorithm, signed-at, key id, evidence) sealed at the `Anchor` of the segment it covers is an `AttestationDescriptor` (`Sealed<AttestationClaim>`, always `Strict`), sealed by `Sealed`'s one step over the pre-image `{"attestation":1,"seq":…,"claim":…}` (`AttestationDescriptor.encode` / `seal`) and checked by its one seal-then-tail verifier (`firstFault`: mode, seal, segment walk, range, head); `Attestation.ofDescriptor` signs the seal and `Attestation.verifyDescriptor` refuses in `AttestationFault`. Changing the claim's encoding or the pre-image is breaking, and so is a case added to `DescriptorFault` or `AttestationFault`. **Since `0.39.0` an op stream is ONE `Stream` value and each verb exists once (Phase 516, DECISIONS.md D189, `removal` by the surface guard for `Fuaran.Core.OpStream`, `.OpStream.Dag` and `.Conformance`):** `Stream` is `{ Config; HashFn; Witness }` (`OpStream.canonical` / `ofConfig`), every `…With cfg` twin is gone into its verb, `OpStream.rehash from into` is the one migration (`ChainShape.rehash` takes a hash per side), and the encoding profiles are `StreamConfig` constructors (`canonical` V2, `legacyEscape` V1, `legacyActor`; the new `Quote` field spells the strings a pre-image embeds, `spellActor` the actor) — `OpStream.EncodingProfile` and its names are removed. The forwarding facade is deleted: each concern file is its public module (`OpStream`, `Jsonl`, `Snapshots`, `Compacted`, `EffectCapture`, `KeyedCapture`, `Attestation`, `Attributed`), and the 0.39.0 notes map every old path. No seal, chain hash, node id, line or refusal position moved (a pin harness and the live store, read under both builds). A verb that reads a config other than its stream's, or a second spelling of a verb, is breaking. **Since `0.47.2` the attestation and the checkpoint walk take the encoding they hash under (Phase 760, additive, DECISIONS.md D299):** `AttestationDescriptor.encodeIn cfg` and `Attestation.attestationSubjectIn cfg` spell the claim's strings and the party by `cfg.Quote` and `StreamConfig.spellActor cfg`, and `Dag.firstBreakFromIn s` recomputes a checkpoint-rooted DAG's node ids under `s`; `encode`, `attestationSubject` and `firstBreakFrom` are each the new entry under `StreamConfig.canonical`, held by the encoding-profile vectors. `AttestationDescriptor.seal` and `firstFault` read their stream's config, by the rule above (D299.2), and the party-bound attestation verbs still sign the canonical subject (D299.3). Changing what any of the six writes under a given config is breaking. **Since `0.48.0` a DAG write refuses a parent id carrying a `|` (Phase 779, breaking, DECISIONS.md D301):** `DagAppendFault.PipeInParentId`, judged after `CommaInParentId` and before the parent is looked up, by every write; no hash function, node id or vector moved. `DagAppendFault` is a closed union, so a case added to it is breaking. **Since `0.50.0` a DAG whose nodes do not all drain is a break, whatever its ids recompute to (Phase 824, breaking, DECISIONS.md D324):** `DagBreakReason.Cyclic`, spelled `cyclic history`, answered by `Dag.firstBreak` and, from a checkpoint, `Dag.firstBreakFrom` / `firstBreakFromIn`, and so by every verified load and `Dag.rehash`; it is judged once no node fails a check of its own, and names the ordinally smallest node on or below a cycle, with that node's first parent that does not drain either. Until then a cycle whose ids recompute verified, and under the 32-bit default one is found in under a second. A store built by `append` or `merge` holds none, and no node id moved. `Dag.RehashFault.Cyclic` is gone, since the source's break answers first. `DagBreakReason` is a closed union: a case added to it, a reason's spelling, or which break is named first is breaking. **Since `0.50.0` the keyed capture journal binds an attempt to its invocation, not to its key (Phase 825, breaking, DECISIONS.md D325):** an attempt's value is the SHA-256 of the invocation's pre-image, as a JSON string, where it was `null`; replay finds the attempt by key and occurrence and refuses one taken for another invocation with `KeyedCaptureFault.IdentityMismatch`, and `QueryRegistry.settleCaptured` refuses a ticket taken for another. Until then a second invocation with the first one's key, found in under a second since the key's hash is 32 bits, was answered with the first one's value. No key and no hash function moved. A journal written before verifies, replays and extends as it did, its attempts unchecked. What an attempt's value spells, that `null` reads as unchecked, or the order the faults are judged in is breaking to change; so is a case added to `KeyedCaptureFault`, which is closed. **Since `0.50.0` an attestation names the encoding and the chain hash it was made under (Phase 765, breaking, DECISIONS.md D326):** every mint takes an `EncodingProfile` and a `ChainHash` (`fnv1a-32`, `sha256`, closed) and answers a `NamedAttestation`, the sink's `Attestation` with the two names; it refuses `fnv1a-32`, and a chain, node or seal that does not recompute under the names. `Attestation.verifyNamed`, `verifyNamedAs`, `verifyNamedDescriptor` and `Dag.verifyNamed` read the names off the record and recompute the tip under them, since a name is outside the signature; the verbs that take a `HashFn` or a `Stream` read none and did not move. An absent encoding reads `v2` and an absent hash `fnv1a-32`, for good. A reader older than `0.50.0` reads a named record as an unnamed one: over a bare head nothing changes, and for a record naming anything but `v2` a party's subject is recomputed as `v2` spells it, so it verifies where the party holds no line feed, carriage return or tab and is refused where it does; it is never accepted as something else. What a name spells or means, what an absent name reads as, or the order the faults are judged in is breaking to change; so is a case added to `ChainHash`, `AttestRefusal`, `NamedAttestationFault`, `Dag.DagAttestFault` or `Dag.DagNamedAttestationFault`, which are closed.
 
 ### Chain pre-image portability
 
@@ -928,6 +941,13 @@ non-cryptographic-by-default posture — supply a cryptographic `HashFn` for adv
 requesting effect identity and asserts the head capture's `Eff` matches it; a cross-identity misorder
 is a *named error*, not a silently-mispaired value. A driver must therefore replay effects in the same
 identity order it recorded them. This is a signature change (`replayEffect decode eff det effect captures`).
+
+**Thread an invocation's pre-image as `Eff`, not its key (Phase 825, DECISIONS.md D325).** The assertion tells apart
+exactly what the `Eff` text tells apart. An invocation key ends in a 32-bit hash, so two invocations can share one, and
+a capture journalled under a key is handed to either. `Capability.invocationPreimage`, `Query.invocationPreimage` and,
+for one page, `Query.invocationPreimagePage` name the invocation exactly. The pre-image spells the arguments, so they
+are then in the journal; where they must not be, thread its `Hash.sha256Hex`, as the keyed journal does. A journal
+already recorded under keys replays with the keys it holds.
 
 ## verifyFunction guarantee scope (Phase 52)
 

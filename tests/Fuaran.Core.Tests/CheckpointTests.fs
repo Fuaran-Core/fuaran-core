@@ -399,6 +399,57 @@ let tests =
                   ))
                   "after the checkpoint nothing may be missing"
 
+          testCase "a cycle after the checkpoint's node or at it is a break, once no node breaks on its own (Phase 824)"
+          <| fun _ ->
+              // a hash that reads no parent, so any parent list recomputes and a cycle can be written down
+              let blind: HashFn = fun _ payload -> OpStream.sha256Hash "" payload
+
+              let node parents op : string * DagNode<CounterOp> =
+                  let id = Dag.nodeId (OpStream.canonical blind sw) [] x op
+
+                  id,
+                  { Id = id
+                    Parents = parents
+                    Actor = x
+                    Op = op }
+
+              let g, root = node [] (Inc 1)
+              let p, _ = node [] (Inc 2)
+              let q, qNode = node [ p ] (Inc 3)
+              let _, pNode = node [ g; q ] (Inc 2)
+              let cp = Dag.sealAt blind enc sw g 1
+
+              let cycleAt id parent =
+                  Some(
+                      Dag.CheckpointBreak.Node
+                          { NodeId = id
+                            Reason = DagBreakReason.Cyclic
+                            Expected = ""
+                            Got = parent }
+                  )
+
+              let after = DagOf.nodes (Map.ofList [ g, root; p, pNode; q, qNode ])
+              let first, other = if p < q then p, q else q, p
+              Expect.equal (Dag.firstBreakFrom blind enc sw cp after) (cycleAt first other) "after the node"
+              Expect.isFalse (Dag.verifyDagFrom blind enc sw cp after) "verifyDagFrom"
+
+              let at = DagOf.nodes (Map.ofList [ g, { root with Parents = [ g ] } ])
+              Expect.equal (Dag.firstBreakFrom blind enc sw cp at) (cycleAt g g) "at the node"
+
+              // a node that breaks on its own is named first, wherever its id sorts
+              let orphan, orphanNode = node [ g; "absent" ] (Inc 4)
+
+              Expect.equal
+                  (Dag.firstBreakFrom blind enc sw cp (DagOf.nodes (after.Nodes |> Map.add orphan orphanNode)))
+                  (Some(
+                      Dag.CheckpointBreak.Node
+                          { NodeId = orphan
+                            Reason = DagBreakReason.MissingParent
+                            Expected = ""
+                            Got = "absent" }
+                  ))
+                  "the missing parent"
+
           testCase "a compacted DAG lives on: append onto its node, checkpoint and compact again"
           <| fun _ ->
               let _, _, _, m, y, dag = forkMergeTail ()

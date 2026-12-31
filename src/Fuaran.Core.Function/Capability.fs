@@ -335,8 +335,9 @@ module Capability =
     /// So two invocations with the same args replay the same captured value, and the pre-image is
     /// INJECTIVE (Phase 225, `invocation_key_injective` in `proofs/Capability.fst`): distinct
     /// argument sets never share one, whatever their values contain. That two distinct pre-images
-    /// hash apart is a property of `Hash.fnv1a` and is not claimed. A consumer threads this as
-    /// `EffectCapture.captureEffect`'s `eff` argument.
+    /// hash apart is a property of `Hash.fnv1a` and is not claimed: the key FINDS a capture, and what
+    /// decides whose it is is `invocationPreimage` (Phase 825), which the keyed journal binds an attempt
+    /// to and which a consumer of the positional journal threads as `EffectCapture.captureEffect`'s `eff`.
     ///
     /// Since Phase 295 each argument is keyed by its CANONICAL spelling in its hole's space
     /// (`Space.canonical`) where it has one — `05` and `5` for an integer hole, `1.50` and `1.5`
@@ -417,7 +418,7 @@ module Capability =
 
     /// Invoke a capability: validate the args, then run the host `body`. Deterministic capabilities
     /// re-evaluate freely; for a non-`Deterministic` capability the caller journals the realized
-    /// value via `EffectCapture.captureEffect` keyed by `invocationKey` + `determinismTag` (Phase 27),
+    /// value via `EffectCapture.captureEffect` under `invocationPreimage` + `determinismTag` (Phase 27),
     /// so the invocation replays exactly. A body failure is a named `BodyFailed`, never a throw.
     ///
     /// **The body must be TOTAL (Phase 307).** The seam does not wrap it: a body that throws
@@ -583,12 +584,14 @@ module CapabilityRegistry =
           Describe = InvokeError.describe }
 
     /// How the capability seam journals (Phase 318): under `Capability.determinismTag` and
-    /// `Capability.invocationKey`, a body's `Failed m` recorded as `m` and replayed as `BodyFailed m`.
+    /// `Capability.invocationKey`, bound to `Capability.invocationPreimage` (Phase 825), a body's
+    /// `Failed m` recorded as `m` and replayed as `BodyFailed m`.
     /// A body's answer settles through `InvokeError.settle`, whose only refusal is `BodyFailed`, so
     /// `Record` reads no other case; one it were handed is recorded as its sentence.
     let internal capture: SeamCapture<Capability, (string * string) list, InvokeError> =
         { Label = Capability.determinismTag
           Key = Capability.invocationKey
+          Identity = Capability.invocationPreimage
           Record =
             function
             | BodyFailed m -> m
@@ -781,7 +784,8 @@ module CapabilityRegistry =
     /// that never settled as `Pending`. A deterministic capability runs `body` live, as a reproducible
     /// effect may. A journal that cannot answer is `ReplayFailure.Unanswered` with the
     /// `KeyedCaptureFault` — `NoCapture` for an invocation never captured, `Exhausted` past the
-    /// recorded ones — never a live call; every refusal of the seam, live or recorded, is
+    /// recorded ones, `IdentityMismatch` for a capture of another invocation with the same key (Phase
+    /// 825) — never a live call; every refusal of the seam, live or recorded, is
     /// `ReplayFailure.Refused`. A `ReplayedDispatch` since Phase 391: one `Result`, and the cursor
     /// beside it whatever the outcome.
     let dispatchReplayed

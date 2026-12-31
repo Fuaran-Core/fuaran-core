@@ -23,6 +23,9 @@ and the commit that closes the slot refuses it (D275).
 | Id | Date | Decision | Status |
 |---|---|---|---|
 | D327 | 2026-12-31 | `Ops.footprintIn` names what a policy and a keyed scope make a step touch, so a pair it calls independent commutes under every configuration (amends D262.3) | Live |
+| D326 | 2026-12-31 | a minted attestation is a record beside `Attestation` that names its encoding and its chain hash; the mints take the names, refuse `fnv1a-32` and refuse a chain the names do not describe; a named verification recomputes the tip, and only a verb named for it accepts the legacy hash (applies D296.1, D296.3, D296.4 and D302.1) | Live |
+| D325 | 2026-12-31 | the keyed journal binds an attempt to its invocation by a SHA-256 digest in the attempt's value, and a replay or a settlement for another invocation is `IdentityMismatch` (applies D302.3) | Live |
+| D324 | 2026-12-31 | a DAG whose nodes do not all drain is broken under every hash: `DagBreakReason.Cyclic`, judged after every check of a node's own fields and naming the ordinally smallest undrained node; `RehashFault.Cyclic` goes (applies D302.2) | Live |
 | D323 | 2026-12-31 | `StreamConfig.canonical` and `OpStream.canonical` are `V2`'s bytes for good, and only `EncodingProfile.current` moves (amends D120 and D189.3) | Live |
 | D322 | 2026-12-21 | `EffectiveN` reads whether a value is present and converts no decimal, so a decimal value past the float range is not refused there (amends D297.7 and D297.8) | Live |
 | D321 | 2026-12-20 | `Fuaran.Core.Column.Arrow` maps the typed column model to and from Apache Arrow IPC `V5` streams with 64-byte-aligned buffers, exact `Decimal128` scale derivation, floor-divided UTC `Timestamp` ticks, bijective field metadata, and total LangSec validation over `ReadOnlyMemory<byte>` and `byte[]` | Live |
@@ -387,6 +390,145 @@ each admitted and not both.
 The class is **breaking** for a reader of `footprintIn`'s verdict, or of what reads it (`Arbitration.arbitrateIn`,
 `Dag.conflictsIn`, `reconcileIn` and `reconcileManyIn` under a policy or a keyed scope): pairs move from independent to
 dependent, never the other way. No `api/` row and no wire byte moves.
+
+## 2026-12-31 — D326: a minted attestation is a record beside `Attestation` that names its encoding and its chain hash; the mints take the names, refuse `fnv1a-32` and refuse a chain the names do not describe; a named verification recomputes the tip, and only a verb named for it accepts the legacy hash (applies D296.1, D296.3, D296.4 and D302.1)
+
+**Status:** Live
+
+Phase 765. D296 ruled that an attestation names its encoding and its chain hash, and D302.1 that nothing is minted under
+`fnv1a-32`. This entry records what the build had to settle.
+
+1. **The names are a record around the attestation, not members of it.** `NamedAttestation` is `{ Attestation; Encoding;
+   ChainHash }`, both names `string option`. A sink signs a string: it does not know what the string was computed under, and
+   hosts use one sink for subjects that are no chain's head. *Alternative:* two members on `Attestation` (rejected: every
+   host's `IAttestationSink` builds that record, so each would write two names it cannot know, and Core would overwrite
+   them).
+2. **The names are outside the signature, and are not believed.** Putting them inside would move every subject and refuse
+   every signature already made. So a named verification recomputes the chain's last record (a DAG's node, a descriptor's
+   seal) under the names before it asks the sink, and answers `NotUnderNames` where it does not match. That is what stops a
+   `fnv1a-32` record being relabelled `sha256`, or having its name removed or changed, to choose the check it meets. Only
+   the tip is recomputed: the links behind it are `verifyChain`'s, as they were. So a chain whose last record the two
+   encodings spell alike passes under either name, and it is walking it under the named config (`Attestation.namesOf`,
+   `StreamConfig.ofProfile`) that finds an earlier record they do not.
+3. **A mint takes the names, and holds what it signs to them.** `Attestation.attestHead`, `attestHeadAs`, `ofDescriptor`,
+   `Dag.attestHead` and `AttestationDescriptor.seal` take an `EncodingProfile` and a `ChainHash` and derive the config and
+   the function (D296.1), so a config and a hash cannot be passed beside the names. The four that sign take the op's
+   encoder too, or read the seal, and refuse with `AttestRefusal.NotUnderNames` where the last record does not recompute.
+   This is how an attestation over a host's own `HashFn` is refused (D296.4): `attestHead` never took a hash, so nothing
+   else could tell. `seal` reads no segment and refuses the legacy hash alone. *Alternative:* a mint beside the old one
+   (rejected: the old one would go on minting what D302.1 refuses).
+4. **D296.4 gains the refusal.** `fnv1a-32` stays in the vocabulary because records made under it exist: an unnamed one
+   reads as it. `AttestRefusal.LegacyChainHash` is judged before the chain is read. No hash name joins `StreamConfig`
+   (D302.4): a chain's hash is still its stream's `HashFn`, and only the record a signature makes carries a name.
+5. **Two readers, by name.** `Attestation.verifyNamed`, `verifyNamedAs`, `verifyNamedDescriptor` and `Dag.verifyNamed`
+   refuse `fnv1a-32`, named or absent. Each has a twin ending in `AcceptingLegacyHash`. A name this version does not know is
+   `UnknownEncoding` or `UnknownChainHash` from both.
+6. **The verbs that take a `HashFn` or a `Stream` read no name and do not move.** `verifyAttestation`,
+   `verifyAttestationAs`, `verifyDescriptor` and `Dag.verifyAttestation` verify every record they verified, under any hash.
+   So an unnamed record over a SHA-256 chain has its reader still; through the named readers it reads as `fnv1a-32` and is
+   refused, since its absence of a name says no more than that it is old. A test holds each verb to literal records the
+   release before wrote, under both encodings and both hashes.
+7. **A party is spelled by the encoding named.** `attestHeadAs` signed the canonical spelling whatever the config (D299.3,
+   which left the change to this phase). It signs `attestationSubjectIn` of the names now. The raw `verifyAttestationAs`
+   keeps the canonical one, so it refuses a `v1` record whose party holds a line feed, carriage return or tab.
+8. **An older reader ignores the names.** It reads a named record as an unnamed one (D296.3). A head's signature is over the
+   head, which it verifies as before; a party's subject it recomputes as `v2`, so a `v1` record verifies there or is
+   refused, by item 7, and never verifies as something it is not. It is also never told that the hash is legacy.
+
+The vectors are `conformance/laws/named-attestation-laws.json`; none that existed moved. The class is **breaking**: five
+mints change their parameters and their result, and `Dag.DagAttestFault` gains a case. No hash, chain, seal, subject or
+signature over a `v2` chain has other bytes.
+
+## 2026-12-31 — D325: the keyed journal binds an attempt to its invocation by a SHA-256 digest in the attempt's value, and a replay or a settlement for another invocation is `IdentityMismatch` (applies D302.3)
+
+**Status:** Live
+
+Phase 825. D302.3 ruled that the keys keep their bytes and the attempt record carries the invocation's identity, and left
+the build to choose the pre-image or its digest. This entry records that choice and what it needed.
+
+1. **The digest.** An attempt's value is the SHA-256 of the invocation's pre-image, 64 lowercase hex digits as a JSON
+   string.
+   - *Size:* a pre-image spells every argument, and a slot-tree or document argument is a whole document, so the
+     pre-image would put each call's arguments in the journal once more per call. The digest is 66 characters.
+   - *Disclosure:* the journal holds keys and answers and never held an argument. The pre-image would add them, in clear,
+     to every store and log a journal reaches. The digest does not. It is not secrecy: whoever guesses the arguments can
+     confirm the guess, as the 32-bit key already lets them, less surely.
+   - *Cost:* one SHA-256 of the pre-image for each captured dispatch and each replay.
+
+   *Alternative:* the pre-image (rejected on both counts; what it buys, a refusal that prints the arguments, a host has
+   from the invocation it is replaying). The digest is `Hash.sha256Hex` whatever `HashFn` the journal is chained under:
+   the chain's hash is the host's choice, and the default is the one that collides.
+2. **It is the attempt's `Value`, not a new member.** The record, the hash payload and the JSONL line keep their shape, a
+   reader built before reads and verifies a new journal, and an identity on a settlement cannot be written. *Alternative:*
+   a member of its own (rejected: it moves every record's payload, or is written only when present, and buys a name for
+   what the phase already says).
+3. **`null` is unchecked.** Every attempt written before `0.50.0` holds `null`, and replays by its key as it did. A journal
+   may hold both. Putting `null` where an identity was moves the record's hash, so verification finds it; replay does not
+   verify, as before.
+4. **The faults.** `KeyedCaptureFault.IdentityMismatch` names the key and both digests, in `LabelMismatch`'s order. It is
+   judged after `NoCapture`, `Exhausted` and `LabelMismatch`, so each of those answers where it did, and before a
+   settlement is read; the cursor does not move. A value that is neither `null` nor a JSON string is `Undecodable`.
+   Two invocations sharing a key share its occurrences, so they replay in the order they were recorded and are refused in
+   any other.
+5. **A capture names its own identity.** `SeamCapture` gains `Identity`. The vocabulary's `Invocation` is what a grant is
+   for, and a grant for a read covers every page (D261.4); the page token is therefore not in it, and two pages whose keys
+   collide would have shared an identity. The query seam binds `Query.invocationPreimagePage`, the page key's own fields
+   behind the id. *Alternative:* use `Invocation` (rejected: it leaves the page defect open).
+6. **A settlement is checked too.** `QueryRegistry.settleCaptured` compared the ticket's key with the key of the read it was
+   handed, so a colliding read's answer could be journalled under the first one's attempt. It asks
+   `KeyedCapture.checkInvocation` first. `settleEffectKeyed` takes a ticket and no invocation, and is unchanged.
+7. **A rehash carries it.** The identity is a function of the invocation alone, not of the genesis, the hash or the string
+   rule, and hex digits need no escape. So the keyed rehash (fuaran-core#761) carries `Value` byte for byte, attempts
+   included, as it does a settlement's, and re-mints only `PrevHash` and `Hash`. It must not compute an identity for a
+   `null` attempt: nothing in the journal says what the invocation was.
+8. **The positional journal is guidance only.** `EffectCapture` compares the whole `eff` text already, so a host threads the
+   pre-image and has the binding. Its bytes, and the capability vectors that thread the key, do not move. A pipeline's
+   `nodeInvocationKey` has no unhashed form to thread; that is left as found.
+9. **An ill-formed pre-image has its own digest.** UTF-8 writes every unpaired surrogate as `U+FFFD`, so two such
+   arguments would have one digest, and a pair that also shares a key is found as cheaply as any. A pre-image holding one
+   is digested as UTF-16LE behind its byte-order mark, which no UTF-8 text begins with.
+
+`proofs/Chain.fst` section 7d takes the identity as an attempt's value and proves that an answer comes from an attempt with
+the identity asked for or with none; that distinct invocations have distinct digests rests on SHA-256. The new vectors are
+`conformance/laws/keyed-capture-laws.json`; no vector that existed moved. The class is **breaking**: a closed union gains a
+case, a public record gains a member, and three verbs take the invocation.
+
+## 2026-12-31 — D324: a DAG whose nodes do not all drain is broken under every hash: `DagBreakReason.Cyclic`, judged after every check of a node's own fields and naming the ordinally smallest undrained node; `RehashFault.Cyclic` goes (applies D302.2)
+
+**Status:** Live
+
+Phase 824. D302.2 ruled that a cycle is a break; this entry records what it left to the build.
+
+1. **The case.** `DagBreakReason.Cyclic`, spelled `cyclic history`; `Expected` is empty, and `Got` is the named node's
+   first parent, in the order stored, that does not drain either. `fuaran-core-rs` takes the case, the spelling and
+   both fields in the same phase.
+2. **It is judged last.** The walk makes both checks of every node first, the undrained ones included, and reads the
+   drain only when they find nothing. So a store that broke before names the same node for the same reason.
+   *Alternative:* judge a node's drain with its other checks (rejected: a tampered node on or below the cycle would lose
+   its place to an untampered one whose id sorts before it, and the tampered node is the more useful answer).
+3. **"Earliest" is the ordinal order.** Nothing on or below a cycle has a place in the topological order, so the node
+   named is the smallest id the drain left, by UTF-16 code unit. It may lie below the cycle rather than on it.
+   *Alternative:* the smallest node ON a cycle (rejected: it needs the strongly connected components in every host,
+   where the smallest undrained node is the head of a list each host already holds; `Dag.isAcyclic` names them all).
+4. **The checkpoint walk answers it too.** `Dag.firstBreakFrom` and `firstBreakFromIn` accepted a cycle after the
+   checkpoint's node, and the node itself on one. They answer `Node` with the same break, after their own scan. A cycle
+   apart from the checkpoint's node is still `Uncovered`, as before.
+5. **`Dag.RehashFault.Cyclic` goes.** `rehash` verifies its source before it re-mints, so a cycle is `Unverified` and the
+   case could no longer be answered.
+6. **The proof states what the premise gives.** `Chain.fst` said a cycle "needs a collision", and D302's design that
+   this follows from `hash_injective`. Neither holds: a node that is its own parent is a fixed point of the hash, not a
+   collision, and an injective hash can have one. `clean_walk_admits_a_cycle` proves that from any injective hash, and
+   the header, the premise's comment and the ladder say so. That no cycle can be computed under SHA-256 is an
+   expectation of SHA-256, and no answer rests on it. The model has the two per-node checks and not the drain clause;
+   the extraction does not move.
+7. **The law builds its cycle under a hash that reads no parent.** `dagBreakReasonLaws` links one to four nodes in a ring
+   each iteration; their ids recompute because the hash ignores the parents, where the kit's own hash would need a
+   search. The default hash's own cycles are pinned by two stores in `DagTests` and, byte for byte, in the Rust suite.
+8. **No corpus vector here.** The `dag` family runs under SHA-256, where nobody can compute a cyclic store
+   whose ids recompute; a cyclic store there answers a content-id mismatch, and that vector is fuaran-core#828's
+   (D301.6).
+
+The class is **breaking**: a closed union gains a case, another loses one, and a store that verified is refused.
 
 ## 2026-12-31 — D323: `StreamConfig.canonical` and `OpStream.canonical` are `V2`'s bytes for good, and only `EncodingProfile.current` moves (amends D120 and D189.3)
 

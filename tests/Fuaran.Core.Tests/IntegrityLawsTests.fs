@@ -139,7 +139,7 @@ let integrityLawTests =
               let sink = keyedSink "test-key-0"
 
               let results =
-                  Conformance.attestationLawsAt sw streamGen sink OpStream.defaultHash 4242 200
+                  Conformance.attestationLawsAt sw streamGen sink OpStream.sha256Hash 4242 200
 
               Expect.equal
                   (List.length results)
@@ -152,19 +152,27 @@ let integrityLawTests =
                       |> List.filter (fun r -> not r.Passed)
                       |> List.map (fun r -> sprintf "%s — %A" r.Law r.Counterexample)
 
-                  failtestf "attestationLaws failed under defaultHash:\n%s" (String.concat "\n" fails)
+                  failtestf "attestationLaws failed under sha256Hash:\n%s" (String.concat "\n" fails)
 
-              // the falsification guarantee holds under a cryptographic (wide) HashFn too — a re-hashed
-              // forgery cannot be re-signed without the key, whatever the chain hash's strength.
-              let wide = Conformance.attestationLawsAt sw streamGen sink wideHash 4242 200
+              // Phase 765 — nothing is attested under the default hash or a host's own digest, and a run over
+              // either says so in the round trip rather than passing over a sink that signed nothing.
+              for name, hash in [ "the default hash", OpStream.defaultHash; "a host's own", wideHash ] do
+                  let refused =
+                      Conformance.attestationLawsAt sw streamGen sink hash 4242 5
+                      |> List.filter (LawResult.isAdequacy >> not)
+                      |> List.filter (fun r -> not r.Passed)
 
-              Expect.isTrue
-                  (wide |> List.forall _.Passed)
-                  (sprintf "attestationLaws green under a wide HashFn: %A" (wide |> List.filter (fun r -> not r.Passed)))
+                  Expect.isTrue
+                      (refused
+                       |> List.exists (fun r ->
+                           match r.Counterexample with
+                           | Some cx -> cx.Contains "refused an attestation: NotUnderNames"
+                           | None -> false))
+                      (sprintf "a chain under %s is not one the kit can attest: %A" name refused)
 
               // seed-replay determinism
               Expect.equal
-                  (Conformance.attestationLawsAt sw streamGen sink OpStream.defaultHash 4242 200)
+                  (Conformance.attestationLawsAt sw streamGen sink OpStream.sha256Hash 4242 200)
                   results
                   "same seed ⇒ identical report"
 
@@ -177,7 +185,7 @@ let integrityLawTests =
           testCase "attestationLaws report the noAttestation default as VACUOUS, not as green (Phase 196)"
           <| fun _ ->
               let results =
-                  Conformance.attestationLawsAt sw streamGen Attestation.noAttestation OpStream.defaultHash 4242 200
+                  Conformance.attestationLawsAt sw streamGen Attestation.noAttestation OpStream.sha256Hash 4242 200
 
               let guardOf (r: LawResult) = LawResult.isAdequacy r
 

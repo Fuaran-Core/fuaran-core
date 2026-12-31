@@ -14,14 +14,14 @@ For every row of the claims ladder ([`proofs.json`](../proofs.json)), the eviden
 
 ## Summary
 
-458 rows: 265 offered, 1 a host's own proof, 192 uncovered (proved 119, tested 32, assumed 39, policy 2).
+460 rows: 267 offered, 1 a host's own proof, 192 uncovered (proved 119, tested 32, assumed 39, policy 2).
 
 ## Offers, by model
 
 | Model | Rows | Families (cases) | Oracle functions |
 |---|---|---|---|
 | `Capability` | 51 | `capabilityDocumentLaws` (11), `capabilityGateLaws` (14), `capabilityLaws` (96), `seamRefusals` (61) | — |
-| `Chain` | 32 | `skeletonChain` (16), `skeletonDag` (4) | `chain.verify` |
+| `Chain` | 34 | `skeletonChain` (16), `skeletonDag` (4) | `chain.verify` |
 | `DagClosure` | 26 | `skeletonMerge` (12) | — |
 | `DagFold` | 4 | — | `dag.fold` |
 | `DagPrimitives` | 9 | `skeletonMerge` (1) | — |
@@ -191,5 +191,7 @@ Certified against the reference implementation alone, so a host passing one offe
 | `idlWiderUniverse` | [`conformance/idl/wider-universe.json`](../conformance/idl/wider-universe.json) | 49 |
 | `canonicalFormLaws` | [`conformance/laws/canonical-form-laws.json`](../conformance/laws/canonical-form-laws.json) | 42 |
 | `capabilityArgumentLaws` | [`conformance/laws/capability-argument-laws.json`](../conformance/laws/capability-argument-laws.json) | 22 |
+| `keyedCaptureLaws` | [`conformance/laws/keyed-capture-laws.json`](../conformance/laws/keyed-capture-laws.json) | 18 |
+| `namedAttestation` | [`conformance/laws/named-attestation-laws.json`](../conformance/laws/named-attestation-laws.json) | 43 |
 | `premiseFloatDigits` | [`conformance/premises/float-digits.json`](../conformance/premises/float-digits.json) | 163 |
 | `premiseSha256` | [`conformance/premises/sha256.json`](../conformance/premises/sha256.json) | 17 |

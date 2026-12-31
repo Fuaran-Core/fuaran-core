@@ -27,8 +27,8 @@ type DagNode<'Op> =
 /// NOT a merge with it: the chain and the DAG fail differently, so a shared type would have to
 /// carry cases each walker never mints.
 ///
-/// **Two named cases for two spellings**, unlike the chain's three-for-four — the DAG walker makes
-/// exactly two checks, so there is no collapse to justify here.
+/// **Three named cases for three spellings**, unlike the chain's three-for-four — the DAG walker makes
+/// exactly three checks, so there is no collapse to justify here.
 ///
 /// **`Unrecognised` is the honest arm, not a hedge**, on the same argument the chain's carries: a
 /// `DagBreak` also reaches a reader from outside this walker — a host's own verifier, a reason
@@ -42,6 +42,10 @@ type DagBreakReason =
     | ContentIdMismatch
     /// The node names a parent the DAG does not contain.
     | MissingParent
+    /// The node never drains: it lies on a cycle of parents, or below one (Phase 824). The check reads no
+    /// hash, so it holds under a `HashFn` whose ids a cycle can be made to recompute under — the 32-bit
+    /// default is one.
+    | Cyclic
     /// A reason that did not come from this module's walker. Reported AS unknown: the DAG is
     /// genuinely broken, and nothing here will claim to know which check failed.
     | Unrecognised of reason: string
@@ -52,20 +56,23 @@ type DagBreakReason =
 [<CompilationRepresentation(CompilationRepresentationFlags.ModuleSuffix)>]
 module DagBreakReason =
 
-    /// The canonical string for a reason — the exact spelling `firstBreak` minted before this type.
+    /// The canonical string for a reason — for the first two, the exact spelling `firstBreak` minted
+    /// before this type.
     let toString (r: DagBreakReason) : string =
         match r with
         | DagBreakReason.ContentIdMismatch -> "content-id mismatch (tampered node)"
         | DagBreakReason.MissingParent -> "missing parent"
+        | DagBreakReason.Cyclic -> "cyclic history"
         | DagBreakReason.Unrecognised s -> s
 
-    /// Total: both strings the walker ever emitted classify, and anything else is `Unrecognised`
+    /// Total: every string the walker emits classifies, and anything else is `Unrecognised`
     /// verbatim rather than swept into the nearer-looking case. `toString >> ofString` is the
     /// identity on the named cases.
     let ofString (s: string) : DagBreakReason =
         match s with
         | "content-id mismatch (tampered node)" -> DagBreakReason.ContentIdMismatch
         | "missing parent" -> DagBreakReason.MissingParent
+        | "cyclic history" -> DagBreakReason.Cyclic
         | other -> DagBreakReason.Unrecognised other
 
 /// The first integrity fault found in a DAG (Phase 21) — the node it occurs at, why, and the
@@ -74,14 +81,16 @@ module DagBreakReason =
 /// measured consumer (this repo's own proof differential) had to compare by spelling.
 type DagBreak =
     {
-        /// The id the faulty node is stored under — the earliest faulty node in topological order.
+        /// The id the faulty node is stored under — the earliest faulty node in topological order; for
+        /// `Cyclic`, whose nodes have no such order, the ordinally smallest node that never drains.
         NodeId: string
-        /// Which check failed; the content id is checked before the parents.
+        /// Which check failed; a node's content id is checked before its parents, and `Cyclic` is
+        /// reported only where no node of the DAG fails either.
         Reason: DagBreakReason
-        /// For `ContentIdMismatch`, the recomputed content id; for `MissingParent`, `""`.
+        /// For `ContentIdMismatch`, the recomputed content id; for `MissingParent` and `Cyclic`, `""`.
         Expected: string
         /// For `ContentIdMismatch`, the stored id; for `MissingParent`, the first parent id the DAG does
-        /// not hold.
+        /// not hold; for `Cyclic`, the node's first parent that never drains either.
         Got: string
     }
 
