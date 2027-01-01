@@ -381,6 +381,10 @@ module internal PropagationLaws =
     // `propagation-change-set-and-prior` of `proofs.json` — and an evaluator is the model's parameter,
     // so the only place that assumption can be checked is at the evaluator a domain actually runs.
 
+    /// The arm a domain may declare unreachable (Phase 798): an edited model whose evaluation fails.
+    [<Literal>]
+    let failingEvaluatorArm = "failing evaluator"
+
     /// The evaluator-contract laws (Phase 211) — what is left of `evalfrom_agrees`' premises after
     /// Phase 209 made the declared-reads clause a property of the driver, run at a DOMAIN'S
     /// evaluator over the domain's own generated models and edits. Its green run is the sampled
@@ -430,10 +434,17 @@ module internal PropagationLaws =
     /// the map, or whose models never evaluate, reaches none of them and is told so — widen the
     /// generator, which is the only remedy that does not leave the law certified by one trial.
     ///
+    /// **A total evaluator** never reaches `failingEvaluatorArm`, whatever its generator draws (Phase 798). The
+    /// domain says so in `unreachable`, with its reason, and the guard stops demanding that one arm. A full
+    /// evaluation that fails, of a model or of its edit, refutes it, whether or not the edit reached the
+    /// agreement law. What a node answers when it is asked under no values at all does not: the driver never
+    /// asks that way.
+    ///
     /// **Opt-in, not folded into `certify`** — the `keyedChildrenLaws` shape. `certify` takes a tree
     /// witness, and a domain that does not evaluate incrementally has nothing for this family to say.
-    let propagationEvaluatorLawsAt
+    let propagationEvaluatorLawsWith
         (evw: EvaluatorWitness<'Model, 'V>)
+        (unreachable: (string * string) list)
         (runner: LawKit.Runner)
         (iterations: int)
         : LawResult list =
@@ -455,6 +466,7 @@ module internal PropagationLaws =
         let mutable readerReached = 0
         let mutable cleanReused = 0
         let mutable failed = 0
+        let mutable failuresMet = 0
         let mutable movedMap = 0
 
         /// One node, evaluated under a FIXED set of answers, with the reads it asked for in the order
@@ -686,6 +698,11 @@ module internal PropagationLaws =
             // ---- law 2: change-set honesty ----
             let old = Propagation.eval ev0 deps0
             let full = Propagation.eval ev1 deps1
+
+            for r in [ old; full ] do
+                if Result.isError r then
+                    failuresMet <- failuresMet + 1
+
             let oldValues = valuesOf old
             let newValues = valuesOf full
 
@@ -806,14 +823,26 @@ module internal PropagationLaws =
                 )
             | _ -> ())
 
+        let declared, lines =
+            SampleAdequacy.settleUnreachable
+                runner.Family.Label
+                runner.Seed
+                [ failingEvaluatorArm, failuresMet ]
+                unreachable
+
+        let beside, demanded =
+            [ "change reaching a reader", readerReached
+              "clean node reused from prior", cleanReused
+              failingEvaluatorArm, failed ]
+            |> List.partition (fun (arm, _) -> Set.contains arm declared)
+
         LawKit.results [ purity; honesty; agreement ]
         @ [ LawKit.guardBeside
                 runner
                 "evaluator edit"
-                [ "change reaching a reader", readerReached
-                  "clean node reused from prior", cleanReused
-                  "failing evaluator", failed ]
-                [ "moved-map edit replayed from its survivors", movedMap ] ]
+                demanded
+                (beside @ [ "moved-map edit replayed from its survivors", movedMap ]) ]
+        @ lines
 
     // ---- the prior value, at a DOMAIN'S evaluator (Phase 250) ----
     // `Propagation.evalFromWith` hands a recomputed node its own prior value beside its reads, and the
@@ -824,10 +853,10 @@ module internal PropagationLaws =
 
     /// The evaluator-contract laws for a PRIOR-AWARE evaluator (Phase 250): three laws about the
     /// prior-aware one (`evalNodeWith`) the domain hands `Propagation.evalWith` / `evalFromWith`. The
-    /// public family (`Conformance.propagationPriorLawsAt`, Phase 507 — `propagationEvaluatorLawsWith`
-    /// until then) runs `propagationEvaluatorLawsAt` over the domain's reference evaluator
-    /// (`evw.EvalNode`) first and these after it: a different law SET, so a stem of its own rather
-    /// than a `…With`, which names one pinned parameter (D127).
+    /// public family (`Conformance.propagationPriorLawsAt`, a stem of its own since Phase 507)
+    /// runs `propagationEvaluatorLawsAt` over the domain's reference evaluator
+    /// (`evw.EvalNode`) first and these after it: a different law SET rather than a `…With`, which
+    /// names one pinned parameter (D127).
     ///
     /// - **The prior-blind reading is the reference.** Handed no prior, the prior-aware evaluator
     ///   returns what the reference returns and asks for the same reads, at every node of the prior

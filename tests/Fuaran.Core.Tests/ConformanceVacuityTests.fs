@@ -1978,6 +1978,364 @@ let namingRuleTests =
                   "the plants are named, each for its own defect" ]
 
 // ---------------------------------------------------------------------------
+//  Phase 798 — an arm the domain's SHAPE rules out is declared, and only then not demanded
+// ---------------------------------------------------------------------------
+//
+//  Three domains, each lawful, and each red under the family that certifies it until it may say why: a
+//  switch that holds cases and never ordered children, an evaluator that answers every node, and a state
+//  that records what an effect answered. Each is shown red first, by exactly the arm its shape rules out.
+
+/// The keyed reference with the shape of a case table: a `switch` holds cases and no structural children,
+/// and a `section` holds children and no cases.
+module SwitchDomain =
+    open ConformanceTests
+
+    let node (kind: string) (id: string) (children: KNode list) (cases: (string * KNode) list) : KNode =
+        { Id = id
+          Kind = kind
+          Children = children
+          Cases = cases }
+
+    let canHold (n: KNode) = n.Kind <> "switch"
+
+    let private genTree (rng: ConfRng.T) : KNode * ConfRng.T =
+        let counter = ref 0
+        let state = ref rng
+
+        let below n =
+            let v, r = ConfRng.intBelow n state.Value
+            state.Value <- r
+            v
+
+        let rec build depth =
+            let id = sprintf "s%d" counter.Value
+            counter.Value <- counter.Value + 1
+            let nested = if depth = 0 then 0 else below 3
+
+            if depth < 3 && below 2 = 0 then
+                node "switch" id [] [ for i in 1..nested -> sprintf "case%d" i, build (depth - 1) ]
+            else
+                node "section" id [ for _ in 1..nested -> build (depth - 1) ] []
+
+        build 3, state.Value
+
+    /// Half the fresh nodes are switches, so a graft can carry a keyed id.
+    let private genFresh (existing: Set<string>) (rng: ConfRng.T) : KNode * ConfRng.T =
+        let fresh, r1 = kGen.FreshNode existing rng
+        let roll, r2 = ConfRng.intBelow 2 r1
+
+        { fresh with
+            Kind = (if roll = 0 then "switch" else "section") },
+        r2
+
+    let gen: OpGen<KNode, string> =
+        { Tree = genTree
+          FreshNode = genFresh
+          CanHold = Some canHold }
+
+    /// A case is placed in a switch and nowhere else.
+    let keyw: KeyedWitness<KNode, string> =
+        { ConformanceTests.keyw with
+            PlaceKeyedChild =
+                fun n id ->
+                    if n.Kind = "switch" then
+                        ConformanceTests.keyw.PlaceKeyedChild n id
+                    else
+                        None }
+
+/// A surface whose state keeps a journal of what its probes answered: `Probe` journals, so its dry run cannot
+/// predict the state; `Store` writes to the host and is predicted; `Edit` invokes nothing.
+module JournalDomain =
+
+    type Op =
+        | Edit of string
+        | Probe of string
+        | Store of string
+
+    type State =
+        { Notes: string list
+          Journal: string list }
+
+    let state0 = { Notes = [ "n0" ]; Journal = [] }
+
+    let private reduce (answer: string -> string list) (op: Op) (s: State) : Result<State, string> =
+        match op with
+        | Edit n -> Ok { s with Notes = n :: s.Notes }
+        | Probe p ->
+            Ok
+                { s with
+                    Journal = answer p @ s.Journal }
+        | Store n when List.contains n s.Notes -> Error("held: " + n)
+        | Store n -> Ok { s with Notes = n :: s.Notes }
+
+    let registry: CapabilityRegistry<unit> =
+        [ "probe", ReadsHost; "store", WritesHost ]
+        |> List.fold
+            (fun r (id, host) ->
+                let signature =
+                    { Name = id
+                      Holes = []
+                      Effect =
+                        { Effect.pureDeterministic with
+                            Host = host } }
+
+                CapabilityRegistry.register (Capability.create id signature Server (Returns.Value AnyString)) r
+                |> Result.defaultValue r)
+            CapabilityRegistry.empty
+
+    let guarded: GuardedSurfaceWitness<State, Op, string> =
+        { Surface =
+            { ReadTools = []
+              OpKinds = []
+              KindOfOp = fun _ -> "op"
+              Patterns = []
+              Decide =
+                fun actor _ ->
+                    if actor = "admin" then
+                        PolicyDecision.Allow
+                    else
+                        PolicyDecision.NeedsApproval
+              Apply = reduce (fun p -> [ p + " answered" ])
+              Explain = fun m -> { Message = m; Alternatives = [] } }
+          DryRun = reduce (fun _ -> [])
+          EffectsOf =
+            function
+            | Edit _ -> []
+            | Probe _ -> [ "probe", [] ]
+            | Store _ -> [ "store", [] ] }
+
+    /// Ops drawn evenly from `make`, each over one of ten names.
+    let genOf (make: (string -> Op) list) (rng: ConfRng.T) : Op * ConfRng.T =
+        let f, r1 = ConfRng.choose make rng
+        let n, r2 = ConfRng.intBelow 10 r1
+        f ("n" + string n), r2
+
+    let run gw make unreachable =
+        Conformance.policyLawsWith
+            gw
+            registry
+            state0
+            (genOf make)
+            PolicyGateTests.actors
+            PolicyGateTests.privileged
+            unreachable
+            7980
+            200
+
+/// The reference sheet with every failure written into the cell, as a sheet that carries `#REF!` does.
+let private totalSheet: EvaluatorWitness<ConformanceTests.RefSheet, int> =
+    { ConformanceTests.sheetw with
+        EvalNode = fun s resolve id -> ConformanceTests.sheetEvalNode s resolve id |> Result.defaultValue 0 |> Ok }
+
+/// The red results of a run as `(what it is, its counterexample)`.
+let private redOf (results: LawResult list) =
+    [ for r in results do
+          if not r.Passed then
+              r.Kind, Option.defaultValue "" r.Counterexample ]
+
+let private declaredOf (results: LawResult list) =
+    results
+    |> List.choose (fun r ->
+        match r.Kind with
+        | LawKind.Declared what when r.Passed -> Some(what, r.Law)
+        | _ -> None)
+
+/// The run is red on exactly the guard over `dimension`, and the arms it names are exactly `arms`.
+let private expectStarved (dimension: string) (arms: string) (results: LawResult list) =
+    match redOf results with
+    | [ LawKind.Guard d, why ] when d = dimension ->
+        Expect.stringContains why ("never reached " + arms + " —") "it names those arms and no other"
+    | other -> failtestf "expected the %s guard alone to be red, got %A" dimension other
+
+let private containerArm = "keyed holder that can hold children"
+let private failingArm = "failing evaluator"
+let private heldArm = "accepted op held to its predicted state"
+
+let private runSwitch gen unreachable =
+    Conformance.keyedApplyLawsWith SwitchDomain.keyw ConformanceTests.knodew idw gen unreachable 7980 300
+
+let private runTotal evw unreachable =
+    Conformance.propagationEvaluatorLawsWith evw unreachable 2110 200
+
+let private edits = [ JournalDomain.Edit; JournalDomain.Probe; JournalDomain.Store ]
+
+let private probeJournals =
+    "predicted state of probe", "the journal records what the probe answered"
+
+[<Tests>]
+let unreachableTests =
+    testList
+        "Conformance.Unreachable (Phase 798)"
+        [ testCase "a domain whose keyed holders hold no children is red on that arm alone, and green once it says so"
+          <| fun _ ->
+              runSwitch SwitchDomain.gen []
+              |> expectStarved "built arm and op kind" containerArm
+
+              let results =
+                  runSwitch SwitchDomain.gen [ containerArm, "a switch holds cases and no ordered children" ]
+
+              Expect.isEmpty (redOf results) "every other arm was reached"
+
+              match declaredOf results with
+              | [ what, law ] ->
+                  Expect.equal what containerArm "the line names the arm"
+                  Expect.stringContains law "BY DECLARATION: a switch holds cases" "and carries the domain's reason"
+              | other -> failtestf "expected one declared line, got %A" other
+
+              let guard = results |> List.find (fun r -> r.Kind.IsGuard)
+              Expect.contains guard.Reached (containerArm, 0) "the guard still reports the count"
+
+          testCase "a declared arm excuses no other: a generator that starves one by accident stays red"
+          <| fun _ ->
+              // Every fresh node is a section here, which can carry no keyed id. The domain's shape allows a
+              // switch, so this is a narrow generator and not a shape.
+              let narrow =
+                  { SwitchDomain.gen with
+                      FreshNode = ConformanceTests.kGen.FreshNode }
+
+              runSwitch narrow [ containerArm, "a switch holds cases and no ordered children" ]
+              |> expectStarved
+                  "built arm and op kind"
+                  "structural in the tree, keyed in the graft, keyed in the tree and in the graft"
+
+          testCase "a keyed container in the run refutes the declaration, drawn or built by the domain's placement"
+          <| fun _ ->
+              let reference =
+                  Conformance.keyedApplyLawsWith
+                      ConformanceTests.keyw
+                      ConformanceTests.knodew
+                      idw
+                      ConformanceTests.kGen
+                      [ containerArm, "claimed, and false" ]
+                      2861
+                      300
+
+              match redOf reference with
+              | [ LawKind.Guard d, why ] ->
+                  Expect.equal d containerArm "the declaration is the one red"
+                  Expect.stringContains why "the declaration is false" "and it says why"
+              | other -> failtestf "%A" other
+
+              // The draws hold none; `PlaceKeyedChild` puts a case in a section.
+              let placing =
+                  Conformance.keyedApplyLawsWith
+                      ConformanceTests.keyw
+                      ConformanceTests.knodew
+                      idw
+                      SwitchDomain.gen
+                      [ containerArm, "claimed, and false" ]
+                      7980
+                      300
+
+              Expect.isTrue
+                  (redOf placing |> List.exists (fun (k, _) -> k = LawKind.Guard containerArm))
+                  "a node the domain builds refutes it too"
+
+          testCase "a total evaluator is red on the failing arm alone, and green once it says so"
+          <| fun _ ->
+              runTotal totalSheet [] |> expectStarved "evaluator edit" failingArm
+
+              let results =
+                  runTotal totalSheet [ failingArm, "a cell that cannot be computed holds a value" ]
+
+              Expect.isEmpty (redOf results) "every other arm was reached"
+              Expect.equal (declaredOf results |> List.map fst) [ failingArm ] "and the report says which was not"
+
+          testCase "a declared total evaluator still owes the other arms, and one that fails refutes it"
+          <| fun _ ->
+              // An edit that names every node leaves no clean node to reuse and no reader it did not name.
+              let namesAll =
+                  { totalSheet with
+                      Change =
+                          fun s r ->
+                              let (edited, _), r1 = totalSheet.Change s r
+                              (edited, totalSheet.Deps edited |> Map.keys |> Set.ofSeq), r1 }
+
+              runTotal namesAll [ failingArm, "a cell that cannot be computed holds a value" ]
+              |> expectStarved "evaluator edit" "change reaching a reader, clean node reused from prior"
+
+              match redOf (runTotal ConformanceTests.sheetw [ failingArm, "claimed, and false" ]) with
+              | [ LawKind.Guard d, why ] ->
+                  Expect.equal d failingArm "the declaration is the one red"
+                  Expect.stringContains why "the declaration is false" "and it says why"
+              | other -> failtestf "%A" other
+
+          testCase "a state that journals an effect's answer is red on the dry-run law, and green once it says so"
+          <| fun _ ->
+              let run = JournalDomain.run JournalDomain.guarded edits
+
+              match redOf (run []) with
+              | [ LawKind.Subject None, why ] -> Expect.stringContains why "Probe" "only the journalling op differs"
+              | other -> failtestf "expected the dry-run law alone to be red, got %A" other
+
+              let results = run [ probeJournals ]
+              Expect.isEmpty (redOf results) "the dry run agrees on everything it can predict"
+
+              Expect.equal
+                  (declaredOf results |> List.map fst)
+                  [ fst probeJournals ]
+                  "and the report says what it cannot"
+
+          testCase "a declared capability excuses its own state and nothing else"
+          <| fun _ ->
+              let gw = JournalDomain.guarded
+
+              let withDryRun f =
+                  { gw with
+                      DryRun = fun op s -> f op s (gw.DryRun op s) }
+
+              // a dry run wrong about an op that invokes another capability, and one wrong about acceptance
+              let wrongState =
+                  withDryRun (fun op s answer ->
+                      match op with
+                      | JournalDomain.Store _ -> Result.map (fun _ -> s) answer
+                      | _ -> answer)
+
+              let refusesProbe =
+                  withDryRun (fun op _ answer ->
+                      match op with
+                      | JournalDomain.Probe _ -> Error "no"
+                      | _ -> answer)
+
+              for bad in [ wrongState; refusesProbe ] do
+                  Expect.isTrue
+                      (hasRed "DryRun and Apply" (JournalDomain.run bad edits [ probeJournals ]))
+                      "the dry-run law still holds it"
+
+              match redOf (JournalDomain.run gw edits [ probeJournals; "predicted state of store", "claimed" ]) with
+              | [ LawKind.Guard d, why ] ->
+                  Expect.equal d "predicted state of store" "a capability the dry run predicts is refused"
+                  Expect.stringContains why "the declaration is false" "and it says why"
+              | other -> failtestf "%A" other
+
+          testCase "excusing every op leaves the state half untested, which is red until that is declared too"
+          <| fun _ ->
+              let run =
+                  JournalDomain.run JournalDomain.guarded [ JournalDomain.Probe; JournalDomain.Store ]
+
+              let gw = JournalDomain.guarded
+
+              let journalsAll =
+                  { gw with
+                      DryRun = fun op s -> gw.DryRun op s |> Result.map (fun _ -> s) }
+
+              let all =
+                  [ probeJournals; "predicted state of store", "the journal records the receipt" ]
+
+              Expect.isEmpty (redOf (run [ probeJournals ])) "one capability is still predicted"
+
+              let runAll =
+                  JournalDomain.run journalsAll [ JournalDomain.Probe; JournalDomain.Store ]
+
+              runAll all |> expectStarved "op and actor" heldArm
+              Expect.isEmpty (redOf (runAll (all @ [ heldArm, "every op invokes a journalled effect" ]))) "declared"
+
+              Expect.isTrue
+                  (redOf (run [ probeJournals; heldArm, "claimed, and false" ])
+                   |> List.exists (fun (k, _) -> k = LawKind.Guard heldArm))
+                  "and refused where an op was held to its state" ]
+
+// ---------------------------------------------------------------------------
 //  the pinned-default spellings (Phase 507)
 // ---------------------------------------------------------------------------
 
@@ -2042,6 +2400,27 @@ let private spellingPairs: (string * string * Lazy<LawResult list * LawResult li
       lazy
           (Conformance.columnOwnershipLaws ColumnTests.coreColumnReads 4242 40,
            Conformance.columnOwnershipLawsWith ColumnTests.coreColumnReads ColumnarSeamLaws.ownershipSample 4242 40)
+      "Conformance.keyedApplyLawsWith",
+      "Conformance.keyedApplyLawsAt",
+      lazy
+          (runSwitch SwitchDomain.gen [],
+           Conformance.keyedApplyLawsAt SwitchDomain.keyw ConformanceTests.knodew idw SwitchDomain.gen 7980 300)
+      "Conformance.propagationEvaluatorLawsWith",
+      "Conformance.propagationEvaluatorLawsAt",
+      lazy (runTotal totalSheet [], Conformance.propagationEvaluatorLawsAt totalSheet 2110 200)
+      "Conformance.policyLawsWith",
+      "Conformance.policyLawsAt",
+      lazy
+          (JournalDomain.run JournalDomain.guarded edits [],
+           Conformance.policyLawsAt
+               JournalDomain.guarded
+               JournalDomain.registry
+               JournalDomain.state0
+               (JournalDomain.genOf edits)
+               PolicyGateTests.actors
+               PolicyGateTests.privileged
+               7980
+               200)
       "FoldConfluence.laneFoldLawsAt",
       "FoldConfluence.laneFoldLawsWith",
       lazy

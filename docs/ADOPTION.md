@@ -122,8 +122,10 @@ kit's own fixtures); every family that takes a witness capability your domain su
 `…At` family — or a bare one — with one more parameter, last before the seed
 (`keyedArbitrationLawsWith`'s footprint and admission pair, `laneFoldLawsWith`'s `HashFn`, `lawsWith`'s
 vector set); the form without it is the same family at the default, one census cell under the `…With`
-id, which lists it in `spellings`. A family that adds laws has a stem of its own
-(`propagationPriorLawsAt`, `propagationEvaluatorLawsWith` until Phase 507). There is no `…AtWith`. Phase
+id, which lists it in `spellings`. Three families shipped as `…At` first and keep that id, with the
+`…With` as the spelling: `keyedApplyLawsWith`, `propagationEvaluatorLawsWith` and `policyLawsWith`, whose
+parameter is the arms your domain's shape makes unreachable, each with your reason (DECISIONS.md D331).
+A family that adds laws has a stem of its own (`propagationPriorLawsAt`). There is no `…AtWith`. Phase
 390 brought every witness-taking family under the rule; the bare spellings it replaced
 (`keyedChildrenLaws`, `referenceLaws`, `propagationEvaluatorLaws`, `projectionLaws`, `observerLaws`,
 `sanitizeLaws`, `attestationLaws`, `compositionLaws`, `compositionPilot`, `memoLaws`,
