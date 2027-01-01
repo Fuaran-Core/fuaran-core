@@ -274,7 +274,8 @@ module Conformance =
         PlacementTreeLaws.freshIdLaws nodew idw gen setId mint
         |> within (family "freshIdLaws" seed) iterations
 
-    /// Forward — see `KeyedApplyLaws.keyedApplyLawsAt` (Phase 286).
+    /// Forward — see `KeyedApplyLaws.keyedApplyLawsWith` (Phase 286). A domain whose keyed holders hold no
+    /// structural children calls `keyedApplyLawsWith`, which lets it say so.
     let keyedApplyLawsAt
         (keyw: KeyedWitness<'Node, 'Id>)
         (nodew: NodeWitness<'Node, 'Id>)
@@ -283,7 +284,24 @@ module Conformance =
         (seed: int)
         (iterations: int)
         : LawResult list =
-        KeyedApplyLaws.keyedApplyLawsAt keyw nodew idw gen
+        KeyedApplyLaws.keyedApplyLawsWith keyw nodew idw gen []
+        |> within (family "keyedApplyLawsAt" seed) iterations
+
+    /// `keyedApplyLawsAt` at a domain whose SHAPE rules an arm out (Phase 798): `unreachable` pairs the arm's
+    /// name with the domain's reason. The family admits one, `keyed holder that can hold children`, for a domain
+    /// whose keyed holders hold no structural children. The guard then stops demanding it and the report
+    /// carries a `Declared` line instead. A declaration the run refutes is red, and so is one that names another
+    /// arm or gives no reason; an arm nobody declared is demanded as before.
+    let keyedApplyLawsWith
+        (keyw: KeyedWitness<'Node, 'Id>)
+        (nodew: NodeWitness<'Node, 'Id>)
+        (idw: IdWitness<'Id>)
+        (gen: OpGen<'Node, 'Id>)
+        (unreachable: (string * string) list)
+        (seed: int)
+        (iterations: int)
+        : LawResult list =
+        KeyedApplyLaws.keyedApplyLawsWith keyw nodew idw gen unreachable
         |> within (family "keyedApplyLawsAt" seed) iterations
 
     /// Forward — see `AlgebraTreeLaws.keyedDiffLawsAt` (Phase 518): `Diff.toOpsWith` under
@@ -740,12 +758,13 @@ module Conformance =
     let policyLaws (seed: int) (iterations: int) : LawResult list =
         PolicySeamLaws.policyLaws |> within (family "policyLaws" seed) iterations
 
-    /// Forward — see `PolicySeamLaws.policyLawsAt` (Phase 318): the no-unapproved-write law and the dry
+    /// Forward — see `PolicySeamLaws.policyLawsWith` (Phase 318): the no-unapproved-write law and the dry
     /// run's agreement with `Apply`, under the DOMAIN'S own policy, its effects accessor and the
     /// registry its actors act through. `privileged` names the actors a host-writing op may be
     /// allowed for; every other actor drawn from `actors` is held to the law. The actors are the
     /// stream's typed `Actor` (Phase 391; bare strings before `0.37.0`), and the surface's policy is
-    /// asked about each by its attribution id, `Actor.id`.
+    /// asked about each by its attribution id, `Actor.id`. A domain whose state records what an effect answered
+    /// calls `policyLawsWith`, which lets it say so.
     let policyLawsAt
         (gw: GuardedSurfaceWitness<'State, 'Op, 'Rej>)
         (registry: CapabilityRegistry<unit>)
@@ -756,7 +775,27 @@ module Conformance =
         (seed: int)
         (iterations: int)
         : LawResult list =
-        PolicySeamLaws.policyLawsAt gw registry state0 genOp actors privileged
+        PolicySeamLaws.policyLawsWith gw registry state0 genOp actors privileged []
+        |> within (family "policyLawsAt" seed) iterations
+
+    /// `policyLawsAt` at a domain whose state records what an effect answered (Phase 798), which no dry run can
+    /// predict. `unreachable` pairs an arm's name with the domain's reason: `predicted state of <capability id>`
+    /// excuses an op that invokes that capability from the STATE half of the dry-run law, and never from
+    /// agreeing on which ops apply. A run handed one also demands an `accepted op held to its predicted state`,
+    /// which a domain whose every op invokes a declared capability declares too. A declaration the run refutes
+    /// is red, and so is one that names another arm or gives no reason.
+    let policyLawsWith
+        (gw: GuardedSurfaceWitness<'State, 'Op, 'Rej>)
+        (registry: CapabilityRegistry<unit>)
+        (state0: 'State)
+        (genOp: ConfRng.T -> 'Op * ConfRng.T)
+        (actors: Actor list)
+        (privileged: Actor -> bool)
+        (unreachable: (string * string) list)
+        (seed: int)
+        (iterations: int)
+        : LawResult list =
+        PolicySeamLaws.policyLawsWith gw registry state0 genOp actors privileged unreachable
         |> within (family "policyLawsAt" seed) iterations
 
     /// Forward — see `PolicySeamLaws.writeGateLaws` (Phase 318): the write gate's targets cover what an
@@ -947,10 +986,25 @@ module Conformance =
         PropagationLaws.propagationEvalLaws
         |> within (family "propagationEvalLaws" seed) iterations
 
-    /// Forward — see `PropagationLaws.propagationEvaluatorLawsAt`: the evaluator-contract laws at a
-    /// DOMAIN'S `EvaluatorWitness`.
+    /// Forward — see `PropagationLaws.propagationEvaluatorLawsWith`: the evaluator-contract laws at a
+    /// DOMAIN'S `EvaluatorWitness`. A domain whose evaluator is total calls `propagationEvaluatorLawsWith`, which
+    /// lets it say so.
     let propagationEvaluatorLawsAt (evw: EvaluatorWitness<'Model, 'V>) (seed: int) (iterations: int) : LawResult list =
-        PropagationLaws.propagationEvaluatorLawsAt evw
+        PropagationLaws.propagationEvaluatorLawsWith evw []
+        |> within (family "propagationEvaluatorLawsAt" seed) iterations
+
+    /// `propagationEvaluatorLawsAt` at a TOTAL evaluator (Phase 798): `unreachable` pairs an arm's name with the
+    /// domain's reason. The family admits one, `failing evaluator`, for an evaluator that answers every node of
+    /// every model it can be given. The guard then stops demanding it and the report carries a `Declared` line
+    /// instead. An evaluation that fails refutes the declaration, which is red, and so is one that names another
+    /// arm or gives no reason; an arm nobody declared is demanded as before.
+    let propagationEvaluatorLawsWith
+        (evw: EvaluatorWitness<'Model, 'V>)
+        (unreachable: (string * string) list)
+        (seed: int)
+        (iterations: int)
+        : LawResult list =
+        PropagationLaws.propagationEvaluatorLawsWith evw unreachable
         |> within (family "propagationEvaluatorLawsAt" seed) iterations
 
     /// The evaluator-contract laws for a PRIOR-AWARE evaluator — see `PropagationLaws.propagationPriorLawsAt`

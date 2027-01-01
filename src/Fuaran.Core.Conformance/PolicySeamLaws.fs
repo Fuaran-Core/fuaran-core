@@ -1069,6 +1069,14 @@ module internal PolicySeamLaws =
               namedDecision ]
         @ stateAwareLaws runner iterations
 
+    /// The arm a domain declares unreachable for one capability whose answer the state records (Phase 798):
+    /// the state its dry run predicts for an op that invokes it.
+    let predictedStateOf (id: string) : string = "predicted state of " + id
+
+    /// The arm the state half of the dry-run law stands on once a capability is declared (Phase 798).
+    [<Literal>]
+    let heldStateArm = "accepted op held to its predicted state"
+
     /// The no-unapproved-write law and the dry run's agreement with `Apply`, at a DOMAIN's guarded
     /// AI surface (Phase 318). Runs the domain's OWN `Decide` (never a kit policy), joined with the
     /// registry's decision for every capability its `EffectsOf` names (`Proposals.decideGuarded`),
@@ -1080,13 +1088,25 @@ module internal PolicySeamLaws =
     ///    and agree on the state (compared with `Unchecked.equals`);
     ///  - **an inapplicable sequence never applies** — `submitGuarded` of a sequence whose dry run
     ///    refuses is a refusal (`SubmitDenied` or `SubmitOpRejected`), never applied or parked.
-    let policyLawsAt
+    ///
+    /// **An effect whose answer the state records** (Phase 798). `Apply` performs it and writes the answer
+    /// down; a dry run performs nothing, so it cannot predict the state that results. The domain declares it
+    /// in `unreachable`, one capability at a time as `predictedStateOf <id>`, with its reason. An op that
+    /// invokes a declared capability is then held to which ops apply and not to the state; every other op is
+    /// held to both. The declaration is refused when the registry holds no such capability, and when the run
+    /// predicted the state of every accepted op that invokes it.
+    ///
+    /// Excusing ops can leave nothing the state half was asserted on, so a run that is handed a declaration
+    /// also demands `heldStateArm`, an accepted op that was held to the state. A domain in which every op
+    /// invokes a declared capability declares that arm too.
+    let policyLawsWith
         (gw: GuardedSurfaceWitness<'State, 'Op, 'Rej>)
         (registry: CapabilityRegistry<unit>)
         (state0: 'State)
         (genOp: ConfRng.T -> 'Op * ConfRng.T)
         (actors: Actor list)
         (privileged: Actor -> bool)
+        (unreachable: (string * string) list)
         (runner: LawKit.Runner)
         (iterations: int)
         : LawResult list =
@@ -1094,7 +1114,13 @@ module internal PolicySeamLaws =
             LawKit.LawCell "no op that invokes a host-writing capability is Allowed for an unprivileged actor"
 
         let dryRun =
-            LawKit.LawCell "DryRun and Apply accept the same ops and agree on the state they produce"
+            LawKit.LawCell(
+                "DryRun and Apply accept the same ops and agree on the state they produce"
+                + (if List.isEmpty unreachable then
+                       ""
+                   else
+                       ", but for the state after a capability declared unpredictable")
+            )
 
         let inapplicable =
             LawKit.LawCell "a sequence whose dry run refuses is never applied or parked by submitGuarded"
@@ -1102,6 +1128,19 @@ module internal PolicySeamLaws =
         let mutable writes = 0
         let mutable unprivileged = 0
         let mutable refusedRuns = 0
+
+        let mutable heldStates = 0
+        // per capability an accepted op invoked: how often its state was predicted, and how often not
+        let mutable predicted: Map<string, int> = Map.empty
+        let mutable mispredicted: Map<string, int> = Map.empty
+
+        let countOf (id: string) (m: Map<string, int>) =
+            Map.tryFind id m |> Option.defaultValue 0
+
+        let bump (m: Map<string, int>) (id: string) = Map.add id (countOf id m + 1) m
+
+        let declares (id: string) =
+            unreachable |> List.exists (fst >> (=) (predictedStateOf id))
 
         let writesHost (op: 'Op) =
             gw.EffectsOf op
@@ -1131,7 +1170,20 @@ module internal PolicySeamLaws =
 
             let agree =
                 match gw.DryRun op state0, gw.Surface.Apply op state0 with
-                | Ok a, Ok b -> Unchecked.equals a b
+                | Ok a, Ok b ->
+                    let same = Unchecked.equals a b
+                    let invoked = gw.EffectsOf op |> List.map fst |> List.distinct
+
+                    if same then
+                        predicted <- List.fold bump predicted invoked
+                    else
+                        mispredicted <- List.fold bump mispredicted invoked
+
+                    if List.exists declares invoked then
+                        true
+                    else
+                        heldStates <- heldStates + 1
+                        same
                 | Error _, Error _ -> true
                 | _ -> false
 
@@ -1152,13 +1204,31 @@ module internal PolicySeamLaws =
                 | Proposals.SubmitOpRejected _ -> inapplicable.Saw()
                 | other -> inapplicable.Check(false, fun () -> at (sprintf "an inapplicable sequence was %A" other)))
 
+        let declared, lines =
+            SampleAdequacy.settleUnreachable
+                runner.Family.Label
+                runner.Seed
+                ((heldStateArm, heldStates)
+                 :: [ for c in CapabilityRegistry.enumerate registry ->
+                          // one unpredicted state is what the declaration says there is, so it stands
+                          predictedStateOf c.Id,
+                          (if countOf c.Id mispredicted > 0 then
+                               0
+                           else
+                               countOf c.Id predicted) ])
+                unreachable
+
+        let beside, demanded =
+            [ "unprivileged actor", unprivileged
+              "host-writing op", writes
+              "refused dry run", refusedRuns
+              if not (List.isEmpty unreachable) then
+                  heldStateArm, heldStates ]
+            |> List.partition (fun (arm, _) -> Set.contains arm declared)
+
         LawKit.results [ noWrite; dryRun; inapplicable ]
-        @ [ LawKit.guard
-                runner
-                "op and actor"
-                [ "unprivileged actor", unprivileged
-                  "host-writing op", writes
-                  "refused dry run", refusedRuns ] ]
+        @ [ LawKit.guardBeside runner "op and actor" demanded beside ]
+        @ lines
 
     // ---- the write gate (Phase 318) ----
 

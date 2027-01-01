@@ -178,6 +178,52 @@ module SampleAdequacy =
     let reached (family: string) (dimension: string) (seed: int) (counts: (string * int) list) : LawResult =
         reachedBeside family dimension seed counts []
 
+    /// The arms a domain DECLARES unreachable, each `(arm, why)`, settled against the arms the family
+    /// admits a declaration for (Phase 798). `admits` is `(arm, met)`: how many times the run met the thing
+    /// the declaration says this domain has none of, counted wherever the run could see it and not only
+    /// where the arm is counted. Answers the arms the family's guard stops demanding, and one line per
+    /// declaration.
+    ///
+    /// A declaration is a claim, so it is judged like one. It is refused, red, and the guard goes on
+    /// demanding the arm, when the family admits no such arm, when it gives no reason, and when the run met
+    /// what it says cannot be met. Otherwise its line is a `Declared` result carrying the reason. An arm
+    /// nobody declared is not looked at here: the guard demands it as it always did.
+    let internal settleUnreachable
+        (family: string)
+        (seed: int)
+        (admits: (string * int) list)
+        (declarations: (string * string) list)
+        : Set<string> * LawResult list =
+        let settle (arm: string, why: string) =
+            let met = admits |> List.tryFind (fst >> (=) arm) |> Option.map snd
+
+            let refusal =
+                match met with
+                | None ->
+                    Some(
+                        "this family admits no declaration for it; the arms it does are: "
+                        + (admits |> List.map fst |> String.concat ", ")
+                    )
+                | Some _ when why.Trim() = "" -> Some "the declaration gives no reason"
+                | Some n when n > 0 -> Some("the run met it " + string n + " time(s), so the declaration is false")
+                | Some _ -> None
+
+            match refusal with
+            | None ->
+                Some arm,
+                LawResult.declared family arm (lawPrefix family + arm + " is unreachable BY DECLARATION: " + why.Trim())
+            | Some reason ->
+                None,
+                LawResult.guard
+                    family
+                    arm
+                    (lawPrefix family + "a declaration that an arm is unreachable holds of the run")
+                    [ arm, defaultArg met 0 ]
+                    (Some("seed=" + string seed + ": " + arm + " was declared unreachable, but " + reason))
+
+        let settled = declarations |> List.distinctBy fst |> List.map settle
+        settled |> List.choose fst |> Set.ofList, List.map snd settled
+
     /// A span law over a measure the family already keeps: the widest sample must reach `atLeast`.
     let spanned (family: string) (measure: string) (atLeast: int) (seed: int) (widest: int) (n: int) : LawResult =
         let law =
