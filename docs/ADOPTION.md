@@ -201,7 +201,7 @@ let artifactW : ArtifactWitness<Item,string> =
     { Tree = nodew; IdW = idw; Holes = holesOf; Effect = fun _ -> Effect.pureDeterministic; Bind = bind }
 
 let fill =
-    Capability.create "outline.fill" (Function.signature artifactW "fill-reading" template) Server (Returns.Value AnyString)
+    Capability.create "outline.fill" (Function.signature artifactW "fill-reading" template) (Returns.Value AnyString)
 let capabilities = CapabilityRegistry.register fill CapabilityRegistry.empty       // Result: a duplicate id is refused
 ```
 
@@ -283,6 +283,33 @@ the tree by address. A declaration written before `0.45.0` whose names repeat, o
   key minted before `0.45.0` is not found by the same call after it.
 - From `0.50.0` a host that journals through `EffectCapture` threads `invocationPreimage` as `eff`, not
   `invocationKey`: two invocations can share a key.
+
+## 4c. Keep where a body runs in your own host (from `0.50.0`)
+
+Until `0.50.0` a `Capability` carried a `Placement`, and Core read it nowhere. From `0.50.0` (Phase 711,
+DECISIONS.md D333) the field, the types `Placement` and `IslandKind`, and the document's `placement`
+member are gone.
+
+**What a caller changes.** `Capability.create id signature placement result` is
+`Capability.create id signature result`, and a record literal drops the field.
+`ContractProjection.capabilityOf` and `ContractProjection.capabilities` drop the same argument. The
+compiler names every site.
+
+**What a host that used the value does instead.** It declares its own type for the places a body can run
+in, keeps a map from capability id to that type beside its registry, and reads the map where it chooses
+the body to hand to `dispatch`.
+
+**What a stored document does.** A declaration that still has `placement` is refused, at that member, as
+`UndeclaredMember`, under `Lenient` and `Strict` alike. Write it again from the declaration in code; a
+generated file is regenerated. Editing the member out by hand gives the same document.
+
+**Who has sites to change**, among the public consumers, each when it raises its Core version:
+- `fuaran-dotnet`: the fast path, the render export and the program its Fable gate compiles.
+- `fuaran-mvu`: the gate. `fuaran-live`: the pattern bank.
+- `fuaran-rpc`: the method registration, the generator and its golden inventory.
+- the `fuaran-core-idl` repository: its contract projection.
+- `fuaran-core-rs`, `fuaran-ts` and `fuaran-go` write and read the member in codecs of their own. Each
+  drops it and gains the refusal when it takes the `0.50.0` vectors.
 
 ## 5. If you want the theorems, not only the laws: pin the proof kit
 

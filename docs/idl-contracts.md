@@ -106,12 +106,11 @@ Every method projects to one `Capability` (`ContractProjection.capabilityOf`), w
 | `holes` | one per argument, in declared order: `addr` and `name` are the argument's name, `kind` is `value`, `space` is the space of its type and constraint, `required` exactly when the argument is |
 | `effect` | the method's effect class |
 | `result` | the space of the result type; `{"$type":"nothing"}` for a method that answers nothing. For a stream it is the type of one item, for a job of the final answer |
-| `placement` | the projecting host's: where a method runs is not the contract's to say |
 
 Distinct methods project to distinct ids. Registering a projected vocabulary registers one capability per
 method, and a method that was not registered is refused at dispatch as any unknown id is. The shape, read
 policy, authority, recording, audit kind, rate limit, versions and descriptions are not in the capability: a
-host that enforces them reads the contract.
+host that enforces them reads the contract. Where a method runs is in neither: it is the host's own.
 
 ### The space of a type
 

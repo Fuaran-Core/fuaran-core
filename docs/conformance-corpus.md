@@ -726,6 +726,11 @@ the row's `vectors` is the reading that says the host has not run the new vector
 parity for that host reads the shortfall by name. The record moves only when the host measures again: when
 the family's vectors or the host's answers change, never at a pin move over unchanged vectors (D273).
 
+**A family that loses vectors keeps the measured cases it still holds** (D333). A count above the row's
+`vectors` is refused on read, so the change that removes vectors a host asserted takes them off that host's
+count, and the measurement's `kitVersion` and `sha` stand. Phase 711 is the first: `seamRefusals` lost the
+fourteen vectors of a removed union, and `fuaran-core-rs`'s 143 became 129.
+
 ## Who answered a vector (Phase 478) {#answered-by}
 
 A vector's answer is computed by calling the reference implementation, so a host certified on it
@@ -774,13 +779,13 @@ is red:
 | `laws/decimal-laws.json` | `WireColumn` | `column-codec-differential` | 8 of 87 (`codecDecode`, `codecEncode`) |
 | `laws/field-laws.json` | `WireColumn` | `field-codec-differential` | 24 of 43 (`fieldEncode`, `codecDecode`) |
 | `laws/int64-laws.json` | `WireColumn` | `column-codec-differential` | 11 of 45 (`codecDecode`, and the `codecEncode` vectors whose column builds) |
-| `laws/capability-laws.json` | `Capability` | `capability-differential` | 96 of 144 (`validateArgs`, `invocationKey`, `declarationRefused`) |
+| `laws/capability-laws.json` | `Capability` | `capability-differential` | 98 of 146 (`validateArgs`, `invocationKey`, `declarationRefused`) |
 | `laws/capability-gate-laws.json` | `Capability` | `capability-differential` | 14 of 41 (`invocationIdentity`, `grantCovers`) |
 | `apply/skeleton-apply.json` | `TreeOps` | `tree-differential` | 25 of 25 |
 | `refusals/codec-refusals.json` | `JsonParse` | `parser-differential` | 59 of 101 (every `json` vector, and 3 `column` parse refusals) |
 | `refusals/codec-refusals.json` | `WireColumn` | `column-codec-differential` | 13 of 101 (`column`) |
-| `refusals/seam-refusals.json` | `Capability` | `capability-seam-codec-differential`, `capability-sections-differential` | 55 of 138 |
-| `refusals/seam-refusals.json` | `Query` | `query-codec-differential` | 45 of 138 |
+| `refusals/seam-refusals.json` | `Capability` | `capability-seam-codec-differential`, `capability-sections-differential` | 50 of 131 |
+| `refusals/seam-refusals.json` | `Query` | `query-codec-differential` | 46 of 131 |
 | `decode/decode-rejects.json` | `DecodeLayer` | `decode-layer-differential` | 28 of 47 |
 | `decode/decode-rejects.json` | `JsonParse` | `parser-differential` | 8 of 47 (`InvalidJson`, at the root) |
 | `escape/string-escape.json` | `WireCanon` | `canon-differential` | every line (the file's stamp) |
