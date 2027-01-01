@@ -28,13 +28,13 @@ class since the newest tag unless the major advanced past that tag's. At major 0
 law reports itself vacuous by name; its go-red plants run at major 1 at every version (D147).
 
 **Every version cut cites a green run of the Core Fable gate against the candidate (Phase 217,
-DECISIONS.md D55).** This repository runs no Fable compiler, so before the release gesture the
-candidate packages are packed to a folder and `fuaran-dotnet`'s
+DECISIONS.md D332).** This repository compiles its sources under Fable and never runs the result, so
+before the release gesture the candidate packages are packed to a folder and `fuaran-dotnet`'s
 `pwsh ./tests/core-fable/core-fable.ps1 -CoreVersion <candidate> -CoreFeed <folder>` is run against
 them, and the release record names that run. It is the compile leg and the value leg at the
-candidate — the value leg REQUIRED — so a Fable divergence is caught at the cut, before any consumer
-can pin it, rather than when `fuaran-dotnet` next raises its pin. A cut whose run is red is not
-released.
+candidate — the value leg REQUIRED — so a value that differs under Fable is caught at the cut, before
+any consumer can pin it, rather than when `fuaran-dotnet` next raises its pin. A cut whose run is red
+is not released.
 
 **What each version changed lives in the release ledger, one file per slot, and the gate refuses a
 tag that has none (Phase 397, DECISIONS.md D130).** This document is the CONTRACT every version is
@@ -1135,16 +1135,15 @@ canonical wire JSON. The Fuaran wire `JVal` model has no `null`; a bare `null` t
 rejected by name on decode, the four characters alone: from `0.49.0` other text beginning with `n` is `ExpectedToken` "expected 'null'" at its first character (Phase 733). See ["Null-tolerant read"](docs/releases/0.7.0.md#null-tolerant-read-phase-102-070) for the opt-in, read-side-only
 tolerance that lets a foreign document spell an absent member `null` without the model gaining one.
 
-**Enforced, not asserted — in `fuaran-dotnet`, since Phase 217.** This repository runs no Fable
-compiler: the compiler belongs where a Fable toolchain already lives, so the gate that enforces this
-claim is **`fuaran-dotnet`'s `tests/core-fable/`** — run by that repository's Fable stage
-(`tests/fable-laws/fable-check.ps1`) and by its CI's `fable-portability` job. It has two legs. The
-**compile leg** references every public package, touches each one's encode/decode surface, and
-checks that every reference was actually transpiled; a construct that is not Fable-clean fails
-there. The **value leg** is "The value leg" below. Until Phase 217 both ran here, in `./verify.ps1`
-(Phase 54 and Phase 118); DECISIONS.md D55 records why they moved and why neither was retired.
+**Enforced, not asserted — compiled here, run in `fuaran-dotnet` (DECISIONS.md D332).** Two gates hold
+the claim. `tools/fable-smoke.ps1`, in this repository's CI since Phase 800, compiles every package on
+the surface under the pinned Fable compiler on every push; a construct that is not Fable-clean fails
+there. `fuaran-dotnet`'s `tests/core-fable/` has held it since Phase 217, run by that repository's
+Fable stage (`tests/fable-laws/fable-check.ps1`) and by its CI's `fable-portability` job. Its
+**compile leg** references every public package as restored, touches each one's encode/decode surface,
+and checks that every reference was actually transpiled. Its **value leg** is "The value leg" below.
 
-**The cost of the move, and the rule that pays it.** That gate sees this repository at the version
+**The rule that keeps the second gate timely.** It sees this repository at the version
 `fuaran-dotnet` pins, so on its own it fires when the pin is raised — a release after a divergence
 was introduced. So **every version cut of this repository cites a green run of that gate against
 the candidate packages** before the release gesture (see "Versioning policy"). The cut-time run
@@ -1156,8 +1155,7 @@ ships, and REQUIRES the value leg.
 made its portability an unprovable claim rather than a certified one. What had blocked it was not the
 model but the emitters sharing its project; splitting them into `Fuaran.Core.Idl.Codegen` (Phase 97) removed the obstacle rather than working around it.
 
-**Since Phase 185 the surface is CHECKED for every packable package, not asserted over them — and
-since Phase 217 that half stays here, because it needs no Fable.**
+**Since Phase 185 the surface is CHECKED for every packable package, not asserted over them.**
 `Fuaran.Core.Tests.FableSmokeCompletenessTests` derives the packable set from the tree — every
 project under `src/` whose own `IsPackable` is not `false`, honouring `Directory.Build.props` — and
 fails naming any that neither ships the `fable/` source distribution (the `Directory.Build.props`
@@ -1166,11 +1164,11 @@ listed in [`fable-exclusions.json`](fable-exclusions.json). The exclusions are
 `{ "package", "reason", "phase" }` — what is off the surface, why, and which phase decided — and the
 check runs in both directions, so an entry whose package ships the `fable/` sources anyway fails as
 loudly as a package covered by neither. The receiving gate holds its own completeness check against
-the same entries, over its pins and over a candidate's packages. The same test family checks the
-rest of Phase 217 rather than asserting it: no script or workflow here invokes `dotnet fable`, the
-tool manifest does not carry the compiler, and the only authored `Fable.Core` reference is
-`Fuaran.Core.Wire`'s — which powers Wire's own `#if FABLE_COMPILER` float layout, the fix for the
-`Json.render` defect below, and is the one sanctioned library reference (D55). Off the surface today: `Fuaran.Core.Idl.Codegen` and `Fuaran.Core.Idl.Cli` (build-time and
+the same entries, over its pins and over a candidate's packages. The same test family holds the
+compile smoke to this surface, package for package, to CI running it, and to being the one script
+here that invokes the compiler. The only authored `Fable.Core` reference is `Fuaran.Core.Wire`'s —
+which powers Wire's own `#if FABLE_COMPILER` float layout, the fix for the `Json.render` defect
+below, and is the one sanctioned library reference (D332). Off the surface today: `Fuaran.Core.Idl.Codegen` and `Fuaran.Core.Idl.Cli` (build-time and
 .NET-only — they emit source or are a console tool, and neither ships the `fable/` source
 distribution), which are the two entries of `fable-exclusions.json`; the suite holds every name
 this paragraph and that file give to a project in the tree. (`Double.ToString`
@@ -1234,9 +1232,10 @@ candidate and run through `fuaran-dotnet`'s cut-time mode, reported 40 of 164 ve
 
 ### The portability set — what the Core Fable smoke reaches is PROMISED (`0.19.0`)
 
-The gate above compiles its smoke program against every public package, and what it touches it
+The receiving gate compiles its smoke program against every public package, and what it touches it
 touches deliberately. (The smoke lived in this repository as `tests/fable-smoke/` until Phase 217;
-it is now `fuaran-dotnet`'s `tests/core-fable/Program.fs`, carried over unchanged, touches included.) A member reached from there therefore carries a **portability guarantee to Fable
+it is now `fuaran-dotnet`'s `tests/core-fable/Program.fs`, carried over unchanged, touches included.
+This repository's own `tools/fable-smoke.ps1` names no member, so it promises none.) A member reached from there therefore carries a **portability guarantee to Fable
 consumers**, not merely a proof that it compiles — and two such members have no other caller in
 this repository, which is exactly the shape a caller-count reading takes for dead code. Narrowing
 one to `internal` would withdraw a guarantee **without turning the gate red**: the smoke project
