@@ -79,7 +79,32 @@ let guardTests =
               let red = SampleAdequacy.check "fam" 1 demands [ 2; 4; 6 ]
               Expect.isFalse (List.item 0 red).Passed "no odd sample"
               Expect.isFalse (List.item 1 red).Passed "nothing reached 10"
-              Expect.stringContains (cx (List.item 0 red)) "even=3" "the counts come from the sample" ]
+              Expect.stringContains (cx (List.item 0 red)) "even=3" "the counts come from the sample"
+
+          testCase "a declaration that an arm is unreachable is judged: admitted, reasoned, and unrefuted (Phase 798)"
+          <| fun _ ->
+              let settle = SampleAdequacy.settleUnreachable "M.f" 42 [ "never met", 0; "met", 3 ]
+
+              Expect.equal (settle []) (Set.empty, []) "declaring nothing settles nothing"
+
+              let held, lines = settle [ "never met", "the shape rules it out" ]
+              Expect.equal held (Set.singleton "never met") "the guard may stop demanding it"
+              Expect.equal (lines |> List.map _.Kind) [ LawKind.Declared "never met" ] "one declared line"
+              Expect.isTrue (lines |> List.forall _.Passed) "which is green"
+
+              for arm, why, says in
+                  [ "met", "the shape rules it out", "met it 3 time(s)"
+                    "never met", "  ", "gives no reason"
+                    "another arm", "the shape rules it out", "the arms it does are: never met, met" ] do
+                  let held, lines = settle [ arm, why ]
+                  Expect.isEmpty held (sprintf "%s: the guard goes on demanding it" arm)
+                  Expect.equal (lines |> List.map _.Kind) [ LawKind.Guard arm ] (sprintf "%s: one guard line" arm)
+                  Expect.stringContains (cx (List.exactlyOne lines)) says (sprintf "%s: it says why" arm)
+
+                  Expect.equal
+                      (SampleAdequacy.cases "M.f" (Guarded [ "arm" ]) 10 lines).Starved
+                      [ arm ]
+                      (sprintf "%s: and a census reads the run as vacuous there" arm) ]
 
 // ---------------------------------------------------------------------------
 //  the two motivating instances
