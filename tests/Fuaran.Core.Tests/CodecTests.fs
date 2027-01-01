@@ -585,8 +585,8 @@ let tests =
                         [ "stored codec: every stored text is the codec's canonical text of its value under the declared profile, byte for byte" ]
                         "whitespace" ] ]
 
-// Phase 382 — `Digest` on the spine, on route B (`DECISIONS.md` D122 as amended): the type in
-// `Fuaran.Core.Tree`, the profile-pinned constructor in `Fuaran.Core.ContentAddress`. Held here: the
+// Phase 382 — `Digest` on the spine (`DECISIONS.md` D122 as amended by D199 and D334): the type in
+// `Fuaran.Core.Text`, the profile-pinned constructors in `Fuaran.Core.Wire`. Held here: the
 // committed vectors under BOTH profiles with the positive control that a control character moves a
 // byte between them, the refusals, and the stored digests the repository already holds — the apply
 // corpus' result hashes, the wire baselines' document hashes, the Phase 104 known answers and the

@@ -18,7 +18,6 @@
     <Project Path="src/Fuaran.Core.AiSurface/Fuaran.Core.AiSurface.fsproj" />
     <Project Path="src/Fuaran.Core.Propagation/Fuaran.Core.Propagation.fsproj" />
     <Project Path="src/Fuaran.Core.Idl.Cli/Fuaran.Core.Idl.Cli.fsproj" />
-    <Project Path="src/Fuaran.Core.ContentAddress/Fuaran.Core.ContentAddress.fsproj" />
     <Project Path="src/Fuaran.Core.Unit/Fuaran.Core.Unit.fsproj" />
     <Project Path="src/Fuaran.Core.Relation/Fuaran.Core.Relation.fsproj" />
     <Project Path="src/Fuaran.Core.Column.Arrow/Fuaran.Core.Column.Arrow.fsproj" />

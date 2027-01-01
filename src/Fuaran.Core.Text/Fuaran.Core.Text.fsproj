@@ -19,13 +19,12 @@
   </ItemGroup>
   <ItemGroup>
     <!-- `Digest`'s bytes-level constructor is internal (DECISIONS.md D122, route B): `Fuaran.Core.Tree`
-         mints its own-content digests through it, and `Fuaran.Core.ContentAddress` its profile-pinned
-         one over `Canonical`'s text. The xorshift32 kernel (`Xorshift32`) is internal too, read by the
+         mints its own-content digests through it, and `Fuaran.Core.Wire` its profile-pinned one over
+         `Canonical`'s text (`ContentAddress`). The xorshift32 kernel (`Xorshift32`) is internal too, read by the
          three packages that draw from it: `Corpus.genJVal` in Wire, the IDL sampler and the conformance
          kit's `ConfRng`. Every reader names a granted member only from a `NoInlining` function
          (D129); CrossAssemblyInliningTests holds that, and fails on a grant nothing reads. -->
     <InternalsVisibleTo Include="Fuaran.Core.Tree" />
-    <InternalsVisibleTo Include="Fuaran.Core.ContentAddress" />
     <InternalsVisibleTo Include="Fuaran.Core.Wire" />
     <InternalsVisibleTo Include="Fuaran.Core.Idl" />
     <InternalsVisibleTo Include="Fuaran.Core.Conformance" />

@@ -4,7 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <IsPackable>true</IsPackable>
     <PackageId>Fuaran.Core.Wire</PackageId>
-    <Description>Fuaran.Core.Wire — the "kind"-tag / camelCase wire-envelope discipline, Fable-clean encode helpers + portable decode combinators (one parser and one decode layer on .NET and Fable, with typed refusals), and the conformance-corpus tooling (manifest + round-trip/reject runner + coverage gate). Per-kind cases stay domain-side. FSharp.Core only.</Description>
+    <Description>Fuaran.Core.Wire — the "kind"-tag / camelCase wire-envelope discipline, Fable-clean encode helpers + portable decode combinators (one parser and one decode layer on .NET and Fable, with typed refusals), the content address of a wire value (the typed `Digest` of its canonical text under a NAMED encoding profile), and the conformance-corpus tooling (manifest + round-trip/reject runner + coverage gate). Per-kind cases stay domain-side. FSharp.Core only.</Description>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="JVal.fs" />
@@ -15,6 +15,7 @@
     <Compile Include="Decoder.fs" />
     <Compile Include="Document.fs" />
     <Compile Include="Canonical.fs" />
+    <Compile Include="ContentAddress.fs" />
     <Compile Include="Versioning.fs" />
     <Compile Include="Corpus.fs" />
     <Compile Include="CodecDeclarationFault.fs" />
@@ -22,7 +23,7 @@
   </ItemGroup>
   <ItemGroup>
     <!-- Phase 531: the escape, the UTF-8 and UTF-16 rules, the string-token and number grammar the
-         scanner reads by, the encoding profiles and the xorshift32 kernel `Corpus.genJVal` draws from
+         scanner reads by, the encoding profiles, the digest `ContentAddress` mints and the xorshift32 kernel `Corpus.genJVal` draws from
          live in the text kernel below this package (DECISIONS.md D2 as amended). -->
     <ProjectReference Include="..\Fuaran.Core.Text\Fuaran.Core.Text.fsproj" />
   </ItemGroup>

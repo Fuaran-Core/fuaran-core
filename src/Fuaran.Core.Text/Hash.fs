@@ -606,8 +606,8 @@ type DigestAlgorithm =
 /// arbitrary bytes, so a consumer cannot digest a rendering it did not pin. The public constructors
 /// all start from a CANONICAL rendering: `Digest.tryOfFields` over `Hash.canonicalFields`'s injective
 /// pre-image — the encoding every key and digest on the `canonicalFields` roster is minted through,
-/// the Phase 314 digests among them — and, in `Fuaran.Core.ContentAddress`, the profile-pinned
-/// constructor over `Canonical`'s text under a named `EncodingProfile`. Reading a digest that is
+/// the Phase 314 digests among them — and, in `Fuaran.Core.Wire`, `ContentAddress`'s profile-pinned
+/// constructors over `Canonical`'s text under a named `EncodingProfile`. Reading a digest that is
 /// already stored is not minting one: `Digest.tryParse` reads the tagged text and `Digest.tryOfHex`
 /// a bare hex under an algorithm the caller names; both refuse anything but lowercase hex of the
 /// algorithm's length, so a stored digest reads back to exactly the bytes it was stored as.
@@ -643,8 +643,8 @@ module Digest =
         | DigestAlgorithm.Sha256 -> 64
 
     /// THE BYTES-LEVEL CONSTRUCTOR — internal by the D122 ruling. Visible to `Fuaran.Core.Tree` and
-    /// to `Fuaran.Core.ContentAddress` (its `InternalsVisibleTo`), which call it only over a
-    /// canonical rendering; no other package can hand it bytes.
+    /// to `Fuaran.Core.Wire`'s `ContentAddress` (its `InternalsVisibleTo`), which call it only over a
+    /// canonical rendering; no other caller hands it bytes.
     let internal ofSha256Bytes (bytes: byte[]) : Digest =
         { Alg = DigestAlgorithm.Sha256
           HexText = Hash.sha256HexOfBytes bytes }
