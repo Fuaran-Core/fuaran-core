@@ -95,7 +95,7 @@ Each of these already has a route across a change of encoding. Nothing in this d
 | Linear chain rehash | `OpStream.rehash` (`src/Fuaran.Core.OpStream/Chain.fs`) | two `Stream`s, so two `StreamConfig`s and two witnesses |
 | DAG rehash | `Dag.rehash`, `Dag.rehashLanes` (`src/Fuaran.Core.OpStream.Dag/DagOpStream.fs`) | two `Stream`s |
 | Capture chain rehash | `EffectCapture.rehashCaptures` (`src/Fuaran.Core.OpStream/Capture.fs`) | two `StreamConfig`s |
-| Content address | `ContentAddress.ofValue`, `ofCanonicalText` (`src/Fuaran.Core.ContentAddress/ContentAddress.fs`) | an `EncodingProfile` |
+| Content address | `ContentAddress.ofValue`, `ofCanonicalText` (`src/Fuaran.Core.Wire/ContentAddress.fs`) | an `EncodingProfile` |
 | Keyed capture chain | `KeyedCapture` (`src/Fuaran.Core.OpStream/Capture.fs`) | two `StreamConfig`s, through `KeyedCapture.rehash` (Phase 761, D330). At `e7d6a7d1` it had no rehash. |
 
 ### Paths that name the live rule
@@ -295,7 +295,7 @@ named in this design.
 ## Found while checking, outside this design
 
 - Two doc comments stated the layering before D199, in `src/Fuaran.Core.Text/EncodingProfile.fs` and
-  `src/Fuaran.Core.ContentAddress/ContentAddress.fs`. Both were brought up to D199 while this design was in
+  `ContentAddress.fs` (now in `src/Fuaran.Core.Wire/`). Both were brought up to D199 while this design was in
   review.
 - `Dag.verifyCheckpoint` passes `StreamConfig.canonical` to a walk with an empty tail, as noted above. It is
   harmless, and it is a site a roster of hashed paths (fuaran-core#763) should classify as inert rather than miss.

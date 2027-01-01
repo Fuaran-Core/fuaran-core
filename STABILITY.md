@@ -568,8 +568,8 @@ columns takes only it, and `Fuaran.Core.Column` depends on it, never the reverse
 
 ### Public because a sibling Core package calls it (`0.19.0`)
 
-`Fuaran.Core.*` is twenty-two packable assemblies. Between them it grants `InternalsVisibleTo` in exactly eight
-declarations — `Fuaran.Core.Text` to `Fuaran.Core.Tree`, `Fuaran.Core.ContentAddress`, `Fuaran.Core.Wire`, `Fuaran.Core.Idl`
+`Fuaran.Core.*` is twenty-one packable assemblies. Between them it grants `InternalsVisibleTo` in exactly seven
+declarations — `Fuaran.Core.Text` to `Fuaran.Core.Tree`, `Fuaran.Core.Wire`, `Fuaran.Core.Idl`
 and `Fuaran.Core.Conformance` (the digest's constructor and the xorshift32 kernel, Phase 531), `Fuaran.Core.Function` to
 `Fuaran.Core.Query`, `Fuaran.Core.Idl` to `Fuaran.Core.Idl.Codegen`, and `Fuaran.Core.Wire` to `Fuaran.Core.Conformance` — each read only from a `NoInlining` boundary (D129); the six
 further declarations, `Fuaran.Core.Idl.Cli`, `Fuaran.Core.Conformance`, (Phase 511) `Fuaran.Core.Idl.Codegen`, (Phase 552) `Fuaran.Core.Relation` and (Phase 781) `Fuaran.Core.Text` to the test project and (Phase 532) `Fuaran.Core.Conformance` to the fixtures library the test project and the tool share, grant nothing a consumer reaches.
