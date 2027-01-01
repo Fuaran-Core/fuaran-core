@@ -26,6 +26,7 @@
     "docs/units.md",
     "fable-exclusions.json",
     "proofs.json",
+    "tools/fable-smoke.ps1",
     "tools/select-tests.ps1",
     "version-derives.json"
   ],

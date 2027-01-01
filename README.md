@@ -235,21 +235,22 @@ dotnet build Fuaran.Core.slnx
 dotnet run --project tests/Fuaran.Core.Tests
 ```
 
-The "Fable-clean on encode **and** decode" claim is **gated, not asserted** — in the consumer that owns
-the Fable toolchain rather than here (Phase 217): `fuaran-dotnet`'s `tests/core-fable/` compiles every
-public package under Fable and runs the `ParityVectors` (since `0.31.0`) table (Fuaran.Core.Conformance) on both
-pipelines, byte-compared. Every version cut cites a green run of that leg against the candidate
-packages first. This repository keeps the half that needs no Fable: `fable-exclusions.json` and the
-suite hold every packable package to "ships the `fable/` sources, or is excluded with a reason", and
-the .NET side of every parity vector is pinned. See STABILITY.md "Fable cleanliness".
+The "Fable-clean on encode **and** decode" claim is **gated, not asserted**. CI compiles every public
+package under Fable on every push (`pwsh ./tools/fable-smoke.ps1`, about two minutes, and no stage of
+`./verify.ps1`), and the suite holds that list to the tree: a packable package ships the `fable/`
+sources and is compiled, or `fable-exclusions.json` says why not. Whether the compiled code computes
+the same values is settled in `fuaran-dotnet`'s `tests/core-fable/`, which runs the
+`ParityVectors` (since `0.31.0`) table (Fuaran.Core.Conformance) on both pipelines, byte-compared.
+Every version cut cites a green run of that gate against the candidate packages first. See
+STABILITY.md "Fable cleanliness".
 
-**Which Fable version.** The receiving gate compiles these packages with the Fable compiler `5.0.0`
-— the version `fuaran-dotnet` pins in its tool manifest — against `Fable.Core` `5.0`, this
-repository's own pin (`Directory.Packages.props`). That is the pair a green run certifies; a later
-Fable 5 compiler is expected to work and is not what the gate ran. The suite holds the `Fable.Core`
-version to this repository's pin on every run. The compiler version is **unverified in this
-repository's CI**, which has no checkout of the receiving gate: the suite compares it with that
-gate's tool manifest wherever the checkout is present, and says on every other run that it did not.
+**Which Fable version.** Both gates compile these packages with the Fable compiler `5.0.0` — the
+version this repository and `fuaran-dotnet` each pin in a tool manifest — against `Fable.Core` `5.0`,
+this repository's own pin (`Directory.Packages.props`). That is the pair a green run certifies; a
+later Fable 5 compiler is expected to work and is not what the gates ran. The suite holds both
+versions to this repository's pins on every run. That `fuaran-dotnet` pins the same compiler is
+**unverified in this repository's CI**, which has no checkout of it: the suite compares the two
+wherever the checkout is present, and says on every other run that it did not.
 
 `proofs/` carries a **machine-checked model of the N-lane DAG fold** (Phase 131): `DagFold.fst` is
 an F\* model of `Dag.reconcileMany` and the replay with fold confluence proved as a theorem, and
