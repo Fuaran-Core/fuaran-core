@@ -179,8 +179,9 @@ module Families =
             /// Further entry points that run this family, each spelled as a roster key
             /// (`<Module>.<Entry>`) — one family, one census cell, one reference run, several names
             /// (Phase 507). Each is the `…With` form with one parameter pinned to its default, or the
-            /// `…With` form of a family first shipped as `…At`, which keeps its id (Phase 798). Each stays a public entry point answering
-            /// `LawResult list`, so reflection finds it; the roster reads it as this family's.
+            /// `…With` form of a family first shipped as `…At`, which keeps its id (Phase 798). Each
+            /// stays a public entry point answering `LawResult list`, so reflection finds it; the
+            /// roster reads it as this family's.
             Spellings: string list
         }
 
