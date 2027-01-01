@@ -415,7 +415,7 @@ let vectorTests =
                   let capabilities =
                       match Artifact.parseDetailed fixture with
                       | Error errors -> failtestf "the fixture revision is refused: %A" (errors |> List.map _.Message)
-                      | Ok idl -> ContractProjection.capabilities Server idl
+                      | Ok idl -> ContractProjection.capabilities idl
 
                   for v in vectors "projection" do
                       let method = text "method" v

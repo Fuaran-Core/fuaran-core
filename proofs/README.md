@@ -402,7 +402,7 @@ families credit are credited over nested batches as well as flat ones.
 | `Fuaran.Core.Column.Arrow` | 13 | 0 | 0 | 0 | 0 | 0 | 0 | 13 |
 | `Fuaran.Core.Conformance` | 170 | 3 | 111 | 2 | 6 | 0 | 0 | 48 |
 | `Fuaran.Core.ContentAddress` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `Fuaran.Core.Function` | 209 | 54 | 92 | 5 | 0 | 0 | 0 | 58 |
+| `Fuaran.Core.Function` | 206 | 54 | 89 | 5 | 0 | 0 | 0 | 58 |
 | `Fuaran.Core.Idl` | 92 | 0 | 6 | 1 | 1 | 0 | 0 | 84 |
 | `Fuaran.Core.Idl.Cli` | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
 | `Fuaran.Core.Idl.Codegen` | 56 | 9 | 0 | 0 | 0 | 0 | 0 | 47 |
@@ -419,7 +419,7 @@ families credit are credited over nested batches as well as flat ones.
 | `Fuaran.Core.Unit` | 9 | 8 | 0 | 1 | 0 | 0 | 0 | 0 |
 | `Fuaran.Core.Validator` | 65 | 0 | 25 | 3 | 0 | 0 | 0 | 37 |
 | `Fuaran.Core.Wire` | 193 | 116 | 11 | 3 | 4 | 0 | 0 | 59 |
-| **Total** | 1493 | 408 | 444 | 38 | 15 | 0 | 3 | 585 |
+| **Total** | 1490 | 408 | 441 | 38 | 15 | 0 | 3 | 585 |
 <!-- operation-coverage:end -->
 
 ## Exit criteria, with evidence

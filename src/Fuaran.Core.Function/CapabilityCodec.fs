@@ -2,7 +2,7 @@ namespace Fuaran.Core
 
 /// The canonical wire codec for a `Capability` declaration + a typed invocation record. Round-trips
 /// the full `Signature` (so an enumerated capability re-serialises identically), the declared result
-/// (Phase 642), the determinism tag, and the placement. Fable-clean (`Json` / `Decode`).
+/// (Phase 642) and the determinism tag. Fable-clean (`Json` / `Decode`).
 module CapabilityCodec =
 
     // ---- value-space ----
@@ -113,11 +113,6 @@ module CapabilityCodec =
     let signatureOf (el: JVal) : Result<Signature, string> =
         Decoder.describing signatureOfDetailed el
 
-    // ---- placement ----
-    // Phase 551: `Placement` (and its `IslandKind`) is read and written by the codec DERIVED from its
-    // IDL declaration (`CapabilitySeamCodec`, DECISIONS.md D200); the strict reading's roster is the
-    // declaration's.
-
     // ---- declared result (Phase 642) ----
 
     /// The declared result as a wire document (D253): a value's space is written as the space
@@ -147,8 +142,7 @@ module CapabilityCodec =
             [ "id", JStr c.Id
               "signature", signatureJson c.Signature
               "result", resultJson c.Result
-              "determinism", JStr(Effect.determinismTag c.Determinism)
-              "placement", CapabilitySeamCodec.encodePlacement c.Placement ]
+              "determinism", JStr(Effect.determinismTag c.Determinism) ]
 
     /// `encodeJson` rendered canonically: one capability always renders to the same string. Total;
     /// over a declaration the admission gate accepts it is exactly `tryEncode`'s `Ok`, and over one
@@ -163,8 +157,23 @@ module CapabilityCodec =
     let tryEncode (c: Capability) : Result<string, string> =
         Canonical.tryWrite Rendering.CrossHost (encodeJson c)
 
-    /// The declaration's reader, with the reader of its `placement` (the lenient or the strict one).
-    let private decodeJsonDetailedUnder (placement: Decoder<Placement>) (el: JVal) : Result<Capability, DecodeError> =
+    /// The member a declaration carried before `0.50.0` (Phase 711, D333). A document that still has it
+    /// is refused under BOTH read policies, before anything else of it is read: `Lenient` reads past a
+    /// member it does not know, and this one it knows to be retired.
+    let private notRetired (el: JVal) : Result<unit, DecodeError> =
+        match Decoder.tryMember "placement" el with
+        | None -> Ok()
+        | Some _ ->
+            Error(
+                DecodeError.under
+                    (PathSegment.Key "placement")
+                    (DecodeError.make
+                        DecodeCode.UndeclaredMember
+                        "a capability declaration without 'placement', which 0.50.0 removed: a host keeps where a body runs in its own vocabulary"
+                        "'placement'")
+            )
+
+    let private declarationOf (el: JVal) : Result<Capability, DecodeError> =
         // Phase 307: a capability document says so — its `"$type"` is `capability`.
         Decoder.field "$type" (Decoder.oneOf [ "capability", () ]) el
         |> Result.bind (fun () -> Decoder.field "id" Decoder.str el)
@@ -222,16 +231,13 @@ module CapabilityCodec =
                          else
                              Ok()))
                     el
-                |> Result.bind (fun () ->
-                    Decoder.field "placement" placement el
-                    |> Result.map (fun placement ->
-                        { Id = id
-                          Signature = sg
-                          Result = result
-                          Placement = placement }))))
+                |> Result.map (fun () ->
+                    { Id = id
+                      Signature = sg
+                      Result = result })))
 
     let private decodeJsonDetailed: Decoder<Capability> =
-        decodeJsonDetailedUnder CapabilitySeamCodec.decodePlacement
+        fun el -> notRetired el |> Result.bind (fun () -> declarationOf el)
 
     /// Read a capability declaration leniently. The wire `determinism` must equal the label the
     /// decoded signature's effect derives; a disagreeing tag is refused, never silently corrected.
@@ -473,7 +479,7 @@ module CapabilityCodec =
         |> Result.bind (fun () -> within "holes" (each strictEntry) el)
 
     let private strictCapability (el: JVal) =
-        Decoder.members [ "$type"; "id"; "signature"; "result"; "determinism"; "placement" ] el
+        Decoder.members [ "$type"; "id"; "signature"; "result"; "determinism" ] el
         |> Result.bind (fun () -> within "signature" strictSignature el)
         // Phase 642: a declared result is a space document or `nothing`, which has no member but its
         // tag; both are policed as a space is.
@@ -491,14 +497,15 @@ module CapabilityCodec =
     /// `decodeJsonWith` answering a typed refusal (Phase 310): its code, the path to the value at
     /// fault (an undeclared member under `Strict` is `UndeclaredMember` at that member), what the
     /// position expected, and `decodeJsonWith`'s sentence.
-    /// Under `Strict` the declaration's own members are checked first, and its `placement` is read by
-    /// the derived strict reader (Phase 551), whose roster is the placement's IDL declaration.
+    /// A declaration that carries `placement` is refused `UndeclaredMember` at it under either policy
+    /// (Phase 711, D333).
     let decodeJsonDetailedWith (policy: ReadPolicy) (el: JVal) : Result<Capability, DecodeError> =
         match policy with
         | ReadPolicy.Lenient -> decodeJsonDetailed el
         | ReadPolicy.Strict ->
-            strictCapability el
-            |> Result.bind (fun () -> decodeJsonDetailedUnder CapabilitySeamCodec.decodePlacementStrict el)
+            notRetired el
+            |> Result.bind (fun () -> strictCapability el)
+            |> Result.bind (fun () -> declarationOf el)
 
     /// `decodeWith` answering a typed refusal (Phase 310); a parse failure is refused at the root.
     let decodeDetailedWith (policy: ReadPolicy) (s: string) : Result<Capability, DecodeError> =
@@ -506,7 +513,7 @@ module CapabilityCodec =
         |> Result.bind (decodeJsonDetailedWith policy)
 
     /// `decodeJson` under a read policy: `Strict` refuses an unknown member anywhere in the
-    /// declaration (its signature, holes, value spaces, effects and placement included).
+    /// declaration (its signature, holes, value spaces and effects included).
     let decodeJsonWith (policy: ReadPolicy) (el: JVal) : Result<Capability, string> =
         decodeJsonDetailedWith policy el |> Result.mapError DecodeError.describe
 

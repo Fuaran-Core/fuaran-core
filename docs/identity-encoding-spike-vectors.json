@@ -111,19 +111,19 @@
 {"file":"conformance/escape/string-escape.json","values":46,"rootSha256":"940b5d2c028b888c83cf4b4cac8a14afa47096c56e64cd7ef8d4eae99f7695f8"},
 {"file":"conformance/identity/identity.json","values":16,"rootSha256":"e2feeff275dea053d6ef1904b70149f0d3999541f6ca03a491a978293d3fd997"},
 {"file":"conformance/identity/manifest.json","values":28,"rootSha256":"33e39be420e56bf166f0be4695b4b26276577c52d3ae5c7b1ce63bf16a0fab43"},
-{"file":"conformance/idl/contracts.json","values":1068,"rootSha256":"99a15eec29185ab560d86fee5f1050c138cc296a78993de695bd7e1df02fb530"},
+{"file":"conformance/idl/contracts.json","values":1068,"rootSha256":"70f3e2102ad62f036e0cc2bbf87584c18d3b4087718176d6a9dabfbcbe6399b5"},
 {"file":"conformance/idl/idl.schema.json","values":1739,"rootSha256":"c10a68606e3fec3524f61ce3d92f630ea229247fc14b88e22449716eb00d68c0"},
 {"file":"conformance/idl/wider-universe.json","values":449,"rootSha256":"9f37d3b6e9ed7305c02ea0e815ceaae0ea9c5147306781f3217027d30f9f5a9f"},
 {"file":"conformance/laws/canonical-form-laws.json","values":659,"rootSha256":"70ee3f8915fc08a27fcf6e4f89f82927bff9236db6e74ed9e227c586879a86e2"},
-{"file":"conformance/laws/capability-argument-laws.json","values":398,"rootSha256":"5843fb2a039f93891509c89b6a63ffca5a715df5e75aebbabfb7d7b3bdff1dfc"},
-{"file":"conformance/laws/capability-document-laws.json","values":248,"rootSha256":"f89785727a9cac78866f79196aec6e685c7d87c3b9b0084333823ce88d684186"},
-{"file":"conformance/laws/capability-gate-laws.json","values":859,"rootSha256":"02e83688f2e5a25e09fadad463703035c504888dd617a56a4ad6ec0f1c16636d"},
-{"file":"conformance/laws/capability-laws.json","values":1981,"rootSha256":"58aa7a6cacc71218e945596b25befc496c391e94f6d556c02ae32bd6379805ef"},
+{"file":"conformance/laws/capability-argument-laws.json","values":398,"rootSha256":"30e5c856050acf70dc6383411e2ec2e19747bb4d65eecb8322878249f9f874b2"},
+{"file":"conformance/laws/capability-document-laws.json","values":248,"rootSha256":"b18d2c82a711ddccc8d2712814d6f2928db9520314e12629c1c46761f58a248d"},
+{"file":"conformance/laws/capability-gate-laws.json","values":859,"rootSha256":"2213fdd3b8ece3ea1100a6a8e770b512ea985664e8de3d29f64d3acb5a0e39eb"},
+{"file":"conformance/laws/capability-laws.json","values":2007,"rootSha256":"947954fcccd6b90be6a21b28200fef2c577a2a3ae7f6b8d02378e04d8693d69f"},
 {"file":"conformance/laws/decimal-laws.json","values":1194,"rootSha256":"092495e3fc7f2f8c221da94657058a3205ae788e67fc4b971751840211fae73a"},
 {"file":"conformance/laws/field-laws.json","values":708,"rootSha256":"9e8949b295a7e72ab0fb88c2a06810dc7635a2f61ac4d45b4db149fe451092cd"},
 {"file":"conformance/laws/int64-laws.json","values":689,"rootSha256":"7be3e6f8bbeea9ea0a6fa018e2628942bc5bc3b5a32e910026a363ec395374b2"},
 {"file":"conformance/laws/keyed-capture-laws.json","values":292,"rootSha256":"ecaa2db078c1cb284a76b9ea619c0d0371a71c152aca71596d80c7f4eda24948"},
-{"file":"conformance/laws/manifest.json","values":336,"rootSha256":"102bb0062bb37258e14bcb06fdf10fdce61d2b3ae9c78707080a912c46fe172e"},
+{"file":"conformance/laws/manifest.json","values":336,"rootSha256":"38726d4b9456a00e33d8be89212869a8d43a103410717864581108b9b55a6842"},
 {"file":"conformance/laws/named-attestation-laws.json","values":696,"rootSha256":"ca424a37137693989af20898af23c3fbfa47278ebe18ea93d1c5d87a24c90cfa"},
 {"file":"conformance/laws/propagation-laws.json","values":2025,"rootSha256":"467dec37f89212b9b8f507080abef69d3b9c04c2edd9e87bef0f9826d7d31724"},
 {"file":"conformance/laws/query-declaration-laws.json","values":2170,"rootSha256":"499b71b18fbdf74f7569b06a6cb585fa0a6c7f91e0e9b461d55184c9aa842d14"},
@@ -137,8 +137,8 @@
 {"file":"conformance/premises/sha256.json","values":158,"rootSha256":"d32b7529e2ef8b5c0a97e1ca9a48768b4dabd917c9c5e862eab346c7f93e9add"},
 {"file":"conformance/premises/string-model.json","values":272,"rootSha256":"8b5ff822378d9c19dbcce6135a6ea8bad8ecdf598ebcf650dff92647a9be92c1"},
 {"file":"conformance/refusals/codec-refusals.json","values":783,"rootSha256":"2433fb7f7da936de41f87f4d3b976187a24a1b3e7df410230ae79d06749b10ec"},
-{"file":"conformance/refusals/manifest.json","values":62,"rootSha256":"3dc903ac511a5abad0989c2f116ffe43506c2b94d1b0fceeea1dc375e61752aa"},
-{"file":"conformance/refusals/seam-refusals.json","values":1276,"rootSha256":"542fa4a22171d33ef092207935ef993f78111e4842eb648b28a8435a3657cde1"}
+{"file":"conformance/refusals/manifest.json","values":62,"rootSha256":"539270c112e20717ffba5e8fc45d1122bafa746d1021be23c3df16bdc3b7f902"},
+{"file":"conformance/refusals/seam-refusals.json","values":1153,"rootSha256":"f4243193242355d244832baa6a37fc78cb5c51ac0b0e2d690a764aefd16633cb"}
 ],"memberOrderClasses":1,"memberOrderExamples":[
 {"sha256":"380c09d5bccc1c631ede8a15e0fabbd4d01c91c9510f59c72fcec3d344c9d42f","authored":[{"file":"conformance/laws/field-laws.json","path":"$[\"vectors\"][28][\"input\"][\"schema\"][0]","json":"{\"description\":\"The mass carried, measured at departure.\",\"ext\":{\"vendor.format\":\"0.00\"},\"label\":\"Payload mass\",\"name\":\"mass\",\"type\":\"float\",\"unit\":\"kg\"}"},{"file":"conformance/laws/field-laws.json","path":"$[\"vectors\"][2][\"input\"]","json":"{\"name\":\"mass\",\"type\":\"float\",\"unit\":\"kg\",\"label\":\"Payload mass\",\"description\":\"The mass carried, measured at departure.\",\"ext\":{\"vendor.format\":\"0.00\"}}"}]}
 ]}

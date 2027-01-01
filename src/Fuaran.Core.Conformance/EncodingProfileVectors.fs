@@ -492,7 +492,6 @@ module EncodingProfileVectors =
               Effect =
                 { Host = ReadsHost
                   Determinism = Effect.network } }
-            Server
             (Returns.Value AnyString)
 
     /// The tree argument the checks read: authored as `{"kind":"p","x":"a<LF>b"}`.
@@ -513,7 +512,7 @@ module EncodingProfileVectors =
 
         let packs: Result<FunctionRegistry<unit>, InvokeError> =
             FunctionRegistry.register
-                (FunctionRegistry.entry (Capability.create "base" lfSignature BuildTime (Returns.Value AnyString)))
+                (FunctionRegistry.entry (Capability.create "base" lfSignature (Returns.Value AnyString)))
                 FunctionRegistry.empty
 
         // `None` when the base did not register, which every check below reports as a failure.

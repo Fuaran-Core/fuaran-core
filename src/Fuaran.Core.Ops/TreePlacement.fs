@@ -38,9 +38,8 @@ type PlaceError<'Id> =
 /// script — never a new op. Every consumer that wanted a node anywhere but last derived the full
 /// sibling permutation itself; this derives it once, over the witnesses, so it serves every domain.
 ///
-/// **Named for what it is.** `Fuaran.Core.Placement` is already a public type (where a capability's
-/// body runs), so this module is `TreePlacement` rather than a second `Placement` whose resolution
-/// would depend on which packages a consumer opens (`DECISIONS.md`, Phase 312).
+/// **Named for what it is.** `TreePlacement`, not `Placement`: until `0.50.0` that was the public type
+/// for where a capability's body runs (`DECISIONS.md`, Phase 312 and D333).
 ///
 /// **The scripts.** A placement is validated by the engine's own dry run first (`PlaceError.Refused`
 /// carries its envelope unchanged), then its anchor is resolved, then:

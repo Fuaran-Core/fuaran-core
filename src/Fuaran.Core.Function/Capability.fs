@@ -6,35 +6,10 @@ namespace Fuaran.Core
 //  runtime capability* with a typed registry an agent can enumerate. This is how
 //  arbitrary compute (model inference, scipy, custom numerics, any host body)
 //  enters a Fuaran app without code on the wire: the wire carries a typed
-//  declaration + invocation; the host provides the body, placed where it must run.
+//  declaration + invocation; the host provides the body, and decides where it runs.
 //  A non-`Deterministic` invocation's realized value is journaled through the
 //  Phase 27 determinism-capture seam for exact replay. (Compute Layer spec §3–§5.)
 // ============================================================================
-
-/// Where a capability's body runs (spec §5) — a typed, portable placement contract, not a
-/// deploy-time accident. A `ClientIsland` carries its sub-kind.
-type IslandKind =
-    /// Python in the browser; wire tag `pyodide`.
-    | Pyodide
-    /// F# compiled to JavaScript; wire tag `fable`.
-    | Fable
-    /// Plain JavaScript; wire tag `js`.
-    | Js
-
-/// Where the host runs a capability's body. The core only carries and round-trips it — no
-/// operation here reads it — so routing by it is the host's.
-type Placement =
-    /// Run when the app is built, not on request; wire tag `buildTime`.
-    | BuildTime
-    /// Run on a server, so the body may answer `Pending`; wire tag `server`.
-    | Server
-    /// Run in the client without a code island; wire tag `clientDeclarative`.
-    | ClientDeclarative
-    /// Run in the client inside a code island of the given kind, so the body may answer `Pending`;
-    /// wire tag `clientIsland` with the kind as `island`.
-    | ClientIsland of IslandKind
-    /// Served from a result computed ahead of time; wire tag `precomputed`.
-    | Precomputed
 
 /// What a capability answers (Phase 642, DECISIONS.md D253): a value in a space, or nothing. It is
 /// stated in the one vocabulary a hole is (`ValueSpace`), so a result that is a tree of a kind is
@@ -49,8 +24,9 @@ type Returns =
     | Value of space: ValueSpace
 
 /// A registrable, invocable runtime capability. `Signature` (incl. its `Effect`) is reused
-/// verbatim from the artifact-function surface; `Result` says what it answers; `Placement` routes
-/// the host body. The wire carries this declaration + a typed invocation, never the body.
+/// verbatim from the artifact-function surface; `Result` says what it answers. The wire carries this
+/// declaration + a typed invocation, never the body. Where a body runs is the host's to say, in its
+/// own vocabulary (Phase 711, D333).
 type Capability =
     {
         /// The registry key; a second registration under the same id is refused `DuplicateCapability`.
@@ -60,8 +36,6 @@ type Capability =
         /// What it answers (Phase 642) — the one statement of it in Core: a function registry entry's
         /// result kind is derived from it, and a pipeline call's declared output is checked against it.
         Result: Returns
-        /// Where its body runs; carried, never acted on, by the core.
-        Placement: Placement
     }
 
     /// The capture-keying axis: the signature's effect determinism, DERIVED (Phase 295). It was a
@@ -235,11 +209,10 @@ module Capability =
     /// Build a capability. Its `Determinism` is the signature's effect determinism, by derivation
     /// (Phase 295), so the two cannot disagree. The result is declared (Phase 642): there is no
     /// capability without one, and `Returns.Nothing` is how one that answers no value says so.
-    let create (id: string) (sg: Signature) (placement: Placement) (result: Returns) : Capability =
+    let create (id: string) (sg: Signature) (result: Returns) : Capability =
         { Id = id
           Signature = sg
-          Result = result
-          Placement = placement }
+          Result = result }
 
     /// The entries that make a signature non-total (Phase 295): a repeat over an unbounded count
     /// space, or an entry that projects to no hole kind, by qualified name (Phase 712). Empty exactly
@@ -428,9 +401,9 @@ module Capability =
     /// model's body is `Tot`, and this obligation is the assumption that ties the two
     /// (`proofs.json`, `capability-body-total`).
     ///
-    /// Since Phase 210 the body answers in the `Deferred` envelope declared above — a body placed on
-    /// a `Server` or in a `ClientIsland` cannot settle synchronously, and `Deferred` was put in this
-    /// package for exactly that. A synchronous body wraps its value in `Ready`. The ASYNC axis rides
+    /// Since Phase 210 the body answers in the `Deferred` envelope declared above — a body that
+    /// runs on a server or in a browser worker cannot settle synchronously, and `Deferred` was put in
+    /// this package for exactly that. A synchronous body wraps its value in `Ready`. The ASYNC axis rides
     /// the envelope; the ERROR axis stays typed on the outer `Result`, with a body's `Failed m`
     /// projected into the enumerated `BodyFailed m`. So an invocation has exactly three outcomes —
     /// SETTLED (`Ok(Ready v)`), PENDING (`Ok Pending`) and REFUSED (`Error e`, typed) — and
@@ -693,9 +666,9 @@ module CapabilityRegistry =
     /// gates under `ctx` (Phase 318 — a `Deny` is `PolicyRefused`, whatever is presented; a
     /// `NeedsApproval` is `ApprovalRequired` unless `grant` is for exactly this invocation, Phase
     /// 638; a refusal reaches every `onDenied` observer), and only then the body. With no gate this
-    /// is `Capability.invoke` exactly, under every context and grant. The host body is supplied by the caller per the resolved capability's placement, and
-    /// answers in the `Deferred` envelope (Phase 210 — the same three outcomes `Capability.invoke`
-    /// documents).
+    /// is `Capability.invoke` exactly, under every context and grant. The host body is supplied by the
+    /// caller, and answers in the `Deferred` envelope (Phase 210 — the same three outcomes
+    /// `Capability.invoke` documents).
     let dispatch
         (r: CapabilityRegistry<'Ctx>)
         (ctx: 'Ctx)

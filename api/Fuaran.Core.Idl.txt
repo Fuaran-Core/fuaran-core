@@ -183,8 +183,8 @@ method Fuaran.Core.Idl.Contract.methodName(System.String, System.String) : Syste
 method Fuaran.Core.Idl.Contract.writes(Fuaran.Core.Idl.IdlMethod) : System.Boolean
 method Fuaran.Core.Idl.ContractFaultModule.describe(Fuaran.Core.Idl.ContractFault) : System.String
 method Fuaran.Core.Idl.ContractFaultModule.name(Fuaran.Core.Idl.ContractFault) : System.String
-method Fuaran.Core.Idl.ContractProjection.capabilities(Fuaran.Core.Placement, Fuaran.Core.Idl.CheckedIdl) : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Capability>
-method Fuaran.Core.Idl.ContractProjection.capabilityOf(Fuaran.Core.Idl.CheckedIdl, Fuaran.Core.Placement, Fuaran.Core.Idl.IdlContract, Fuaran.Core.Idl.IdlMethod) : Fuaran.Core.Capability
+method Fuaran.Core.Idl.ContractProjection.capabilities(Fuaran.Core.Idl.CheckedIdl) : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Capability>
+method Fuaran.Core.Idl.ContractProjection.capabilityOf(Fuaran.Core.Idl.CheckedIdl, Fuaran.Core.Idl.IdlContract, Fuaran.Core.Idl.IdlMethod) : Fuaran.Core.Capability
 method Fuaran.Core.Idl.ContractProjection.spaceOf(Fuaran.Core.Idl.Idl, Fuaran.Core.Idl.IdlType, Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.Idl.ArgumentConstraint>) : Fuaran.Core.ValueSpace
 method Fuaran.Core.Idl.ContractProjection.typeText(Fuaran.Core.Idl.IdlType) : Microsoft.FSharp.Core.FSharpOption`1<System.String>
 method Fuaran.Core.Idl.Declare.check(Fuaran.Core.Idl.Idl) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Idl.CheckedIdl, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Idl.VocabularyFault>>

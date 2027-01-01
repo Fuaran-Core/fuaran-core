@@ -2079,7 +2079,7 @@ module JournalDomain =
                         { Effect.pureDeterministic with
                             Host = host } }
 
-                CapabilityRegistry.register (Capability.create id signature Server (Returns.Value AnyString)) r
+                CapabilityRegistry.register (Capability.create id signature (Returns.Value AnyString)) r
                 |> Result.defaultValue r)
             CapabilityRegistry.empty
 

@@ -675,7 +675,6 @@ let private cap677 (id: string) (holes: SigEntry list) (result: Returns) : Capab
         { Name = id
           Holes = holes
           Effect = Effect.pureDeterministic }
-        Server
         result
 
 /// Every integer, every finite float, and any string: the spellings the identity canonicalises.

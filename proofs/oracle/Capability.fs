@@ -1898,96 +1898,6 @@ if (covers declared actual) then begin
      Error (((declared), (actual)))
      end)))
 
-type island_kind =
-| Pyodide
-| Fable
-| Js
-
-
-let uu___is_Pyodide : island_kind  ->  Prims.bool = (fun ( projectee  :  island_kind ) -> (match (projectee) with
-| Pyodide -> begin
-     true
-     end
-| uu___ -> begin
-     false
-     end))
-
-
-let uu___is_Fable : island_kind  ->  Prims.bool = (fun ( projectee  :  island_kind ) -> (match (projectee) with
-| Fable -> begin
-     true
-     end
-| uu___ -> begin
-     false
-     end))
-
-
-let uu___is_Js : island_kind  ->  Prims.bool = (fun ( projectee  :  island_kind ) -> (match (projectee) with
-| Js -> begin
-     true
-     end
-| uu___ -> begin
-     false
-     end))
-
-type placement =
-| BuildTime
-| Server
-| ClientDeclarative
-| ClientIsland of island_kind
-| Precomputed
-
-
-let uu___is_BuildTime : placement  ->  Prims.bool = (fun ( projectee  :  placement ) -> (match (projectee) with
-| BuildTime -> begin
-     true
-     end
-| uu___ -> begin
-     false
-     end))
-
-
-let uu___is_Server : placement  ->  Prims.bool = (fun ( projectee  :  placement ) -> (match (projectee) with
-| Server -> begin
-     true
-     end
-| uu___ -> begin
-     false
-     end))
-
-
-let uu___is_ClientDeclarative : placement  ->  Prims.bool = (fun ( projectee  :  placement ) -> (match (projectee) with
-| ClientDeclarative -> begin
-     true
-     end
-| uu___ -> begin
-     false
-     end))
-
-
-let uu___is_ClientIsland : placement  ->  Prims.bool = (fun ( projectee  :  placement ) -> (match (projectee) with
-| ClientIsland (_0) -> begin
-     true
-     end
-| uu___ -> begin
-     false
-     end))
-
-
-let __proj__ClientIsland__item___0 : placement  ->  island_kind = (fun ( projectee  :  placement ) -> (match (projectee) with
-| ClientIsland (_0) -> begin
-     _0
-     end))
-
-
-let uu___is_Precomputed : placement  ->  Prims.bool = (fun ( projectee  :  placement ) -> (match (projectee) with
-| Precomputed -> begin
-     true
-     end
-| uu___ -> begin
-     false
-     end))
-
 type answer =
 | RNothing
 | RValue of value_space
@@ -2016,40 +1926,34 @@ let __proj__RValue__item__space : answer  ->  value_space = (fun ( projectee  : 
      space
      end))
 
-type capability = {c_id : Prims.string; c_signature : signature; c_result : answer; c_determinism : determinism_source; c_placement : placement}
+type capability = {c_id : Prims.string; c_signature : signature; c_result : answer; c_determinism : determinism_source}
 
 
 let __proj__Mkcapability__item__c_id : capability  ->  Prims.string = (fun ( projectee  :  capability ) -> (match (projectee) with
-| {c_id = c_id; c_signature = c_signature; c_result = c_result; c_determinism = c_determinism; c_placement = c_placement} -> begin
+| {c_id = c_id; c_signature = c_signature; c_result = c_result; c_determinism = c_determinism} -> begin
      c_id
      end))
 
 
 let __proj__Mkcapability__item__c_signature : capability  ->  signature = (fun ( projectee  :  capability ) -> (match (projectee) with
-| {c_id = c_id; c_signature = c_signature; c_result = c_result; c_determinism = c_determinism; c_placement = c_placement} -> begin
+| {c_id = c_id; c_signature = c_signature; c_result = c_result; c_determinism = c_determinism} -> begin
      c_signature
      end))
 
 
 let __proj__Mkcapability__item__c_result : capability  ->  answer = (fun ( projectee  :  capability ) -> (match (projectee) with
-| {c_id = c_id; c_signature = c_signature; c_result = c_result; c_determinism = c_determinism; c_placement = c_placement} -> begin
+| {c_id = c_id; c_signature = c_signature; c_result = c_result; c_determinism = c_determinism} -> begin
      c_result
      end))
 
 
 let __proj__Mkcapability__item__c_determinism : capability  ->  determinism_source = (fun ( projectee  :  capability ) -> (match (projectee) with
-| {c_id = c_id; c_signature = c_signature; c_result = c_result; c_determinism = c_determinism; c_placement = c_placement} -> begin
+| {c_id = c_id; c_signature = c_signature; c_result = c_result; c_determinism = c_determinism} -> begin
      c_determinism
      end))
 
 
-let __proj__Mkcapability__item__c_placement : capability  ->  placement = (fun ( projectee  :  capability ) -> (match (projectee) with
-| {c_id = c_id; c_signature = c_signature; c_result = c_result; c_determinism = c_determinism; c_placement = c_placement} -> begin
-     c_placement
-     end))
-
-
-let create : Prims.string  ->  signature  ->  placement  ->  answer  ->  capability = (fun ( id  :  Prims.string ) ( sg  :  signature ) ( p  :  placement ) ( r  :  answer ) -> {c_id = id; c_signature = sg; c_result = r; c_determinism = sg.sg_effect.determinism; c_placement = p})
+let create : Prims.string  ->  signature  ->  answer  ->  capability = (fun ( id  :  Prims.string ) ( sg  :  signature ) ( r  :  answer ) -> {c_id = id; c_signature = sg; c_result = r; c_determinism = sg.sg_effect.determinism})
 
 
 let determinism_tag_of : capability  ->  Prims.string = (fun ( c  :  capability ) -> (determinism_tag c.c_determinism))
@@ -4838,100 +4742,6 @@ in (match ((validate_signature rd sg)) with
      end))
 
 
-let island_tag : island_kind  ->  Prims.string = (fun ( k  :  island_kind ) -> (match (k) with
-| Pyodide -> begin
-     "pyodide"
-     end
-| Fable -> begin
-     "fable"
-     end
-| Js -> begin
-     "js"
-     end))
-
-
-let island_of_j : jval  ->  outcome<island_kind, decode_error> = (fun ( el  :  jval ) -> (match ((d_str el)) with
-| Error (e) -> begin
-     Error (e)
-     end
-| Ok (s) -> begin
-      
-if (Prims.op_Equals s "pyodide") then begin
-     Ok (Pyodide)
-     end else begin
-      
-if (Prims.op_Equals s "fable") then begin
-     Ok (Fable)
-     end else begin
-      
-if (Prims.op_Equals s "js") then begin
-     Ok (Js)
-     end else begin
-     Error ((refuse UnknownTag))
-     end
-     end
-     end
-     end))
-
-
-let placement_json : placement  ->  jval = (fun ( p  :  placement ) -> (match (p) with
-| BuildTime -> begin
-     JObj (((("$type"), (JStr ("buildTime"))))::[])
-     end
-| Server -> begin
-     JObj (((("$type"), (JStr ("server"))))::[])
-     end
-| ClientDeclarative -> begin
-     JObj (((("$type"), (JStr ("clientDeclarative"))))::[])
-     end
-| Precomputed -> begin
-     JObj (((("$type"), (JStr ("precomputed"))))::[])
-     end
-| ClientIsland (k) -> begin
-     JObj (((("$type"), (JStr ("clientIsland"))))::((("island"), (JStr ((island_tag k)))))::[])
-     end))
-
-
-let placement_of_j : jval  ->  outcome<placement, decode_error> = (fun ( el  :  jval ) -> (match ((field "$type" d_str el)) with
-| Error (e) -> begin
-     Error (e)
-     end
-| Ok (t) -> begin
-      
-if (Prims.op_Equals t "buildTime") then begin
-     Ok (BuildTime)
-     end else begin
-      
-if (Prims.op_Equals t "server") then begin
-     Ok (Server)
-     end else begin
-      
-if (Prims.op_Equals t "clientDeclarative") then begin
-     Ok (ClientDeclarative)
-     end else begin
-      
-if (Prims.op_Equals t "precomputed") then begin
-     Ok (Precomputed)
-     end else begin
-      
-if (Prims.op_Equals t "clientIsland") then begin
-     (match ((field "island" island_of_j el)) with
-| Error (e) -> begin
-     Error (e)
-     end
-| Ok (k) -> begin
-     Ok (ClientIsland (k))
-     end)
-     end else begin
-     Error ((under (Key ("$type")) (refuse UnknownTag)))
-     end
-     end
-     end
-     end
-     end
-     end))
-
-
 let result_json : answer  ->  jval = (fun ( r  :  answer ) -> (match (r) with
 | RNothing -> begin
      JObj (((("$type"), (JStr ("nothing"))))::[])
@@ -4961,7 +4771,7 @@ if (Prims.op_Equals t "nothing") then begin
      end))
 
 
-let capability_json : capability  ->  jval = (fun ( c  :  capability ) -> JObj (((("$type"), (JStr ("capability"))))::((("id"), (JStr (c.c_id))))::((("signature"), ((signature_json c.c_signature))))::((("result"), ((result_json c.c_result))))::((("determinism"), (JStr ((determinism_tag c.c_determinism)))))::((("placement"), ((placement_json c.c_placement))))::[]))
+let capability_json : capability  ->  jval = (fun ( c  :  capability ) -> JObj (((("$type"), (JStr ("capability"))))::((("id"), (JStr (c.c_id))))::((("signature"), ((signature_json c.c_signature))))::((("result"), ((result_json c.c_result))))::((("determinism"), (JStr ((determinism_tag c.c_determinism)))))::[]))
 
 
 let doc_tag_of_j : jval  ->  outcome<unit, decode_error> = (fun ( el  :  jval ) -> (match ((d_str el)) with
@@ -4992,7 +4802,21 @@ if (Prims.op_Less_Greater wire1 expected) then begin
      end))
 
 
-let capability_of_j : readers  ->  codec_readers  ->  jval  ->  outcome<capability, decode_error> = (fun ( rd  :  readers ) ( cr  :  codec_readers ) ( el  :  jval ) -> (match ((field "$type" doc_tag_of_j el)) with
+let not_retired : jval  ->  outcome<unit, decode_error> = (fun ( el  :  jval ) -> (match ((member1 "placement" el)) with
+| FStar_Pervasives_Native.None -> begin
+     Ok (())
+     end
+| FStar_Pervasives_Native.Some (uu___) -> begin
+     Error ((under (Key ("placement")) (refuse UndeclaredMember)))
+     end))
+
+
+let capability_of_j : readers  ->  codec_readers  ->  jval  ->  outcome<capability, decode_error> = (fun ( rd  :  readers ) ( cr  :  codec_readers ) ( el  :  jval ) -> (match ((not_retired el)) with
+| Error (e) -> begin
+     Error (e)
+     end
+| Ok (()) -> begin
+     (match ((field "$type" doc_tag_of_j el)) with
 | Error (e) -> begin
      Error (e)
      end
@@ -5031,17 +4855,12 @@ if (match ((result_fault rd res)) with
      Error (e)
      end
 | Ok (()) -> begin
-     (match ((field "placement" placement_of_j el)) with
-| Error (e) -> begin
-     Error (e)
-     end
-| Ok (pl) -> begin
-     Ok ({c_id = id; c_signature = sg; c_result = res; c_determinism = sg.sg_effect.determinism; c_placement = pl})
-     end)
+     Ok ({c_id = id; c_signature = sg; c_result = res; c_determinism = sg.sg_effect.determinism})
      end)
      end
      end)
      end
+     end)
      end)
      end)
      end))

@@ -46,7 +46,7 @@ let private plainSig: Signature =
       Effect = Effect.pureDeterministic }
 
 let private everySpace: Capability =
-    Capability.create "every-space" everySpaceSig Server (Returns.Value AnyString)
+    Capability.create "every-space" everySpaceSig (Returns.Value AnyString)
 
 let private fingerprintUnder (p: EncodingProfile) (sg: Signature) : string =
     Function.toSchema sg |> Json.renderWith p |> Hash.fnv1a
@@ -111,7 +111,7 @@ let private decodedIn (p: EncodingProfile) (text: string) : (string * string) li
 // ---- content packs ----
 
 let private entryOf (id: string) (sg: Signature) : FunctionEntry =
-    FunctionRegistry.entry (Capability.create id sg BuildTime (Returns.Value(SlotTree(Some "doc"))))
+    FunctionRegistry.entry (Capability.create id sg (Returns.Value(SlotTree(Some "doc"))))
 
 let private registryOf (entries: FunctionEntry list) : FunctionRegistry<unit> =
     entries
@@ -157,9 +157,7 @@ let private netSig: Signature =
 /// A network capability whose id holds a tab, so its invocation key, which a keyed record quotes under its
 /// config, is spelled differently under `legacyEscape` and `canonical`.
 let private tabbedReg: CapabilityRegistry<unit> =
-    CapabilityRegistry.register
-        (Capability.create "net\tx" netSig Server (Returns.Value AnyString))
-        CapabilityRegistry.empty
+    CapabilityRegistry.register (Capability.create "net\tx" netSig (Returns.Value AnyString)) CapabilityRegistry.empty
     |> function
         | Ok r -> r
         | Error e -> failwithf "register failed: %A" e

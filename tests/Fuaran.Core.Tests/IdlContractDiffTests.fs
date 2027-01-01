@@ -257,8 +257,7 @@ let tests =
 
 /// The one capability a vocabulary's one contract projects to.
 let private capability (v: Idl) : Capability =
-    ContractProjection.capabilities Placement.Server (checkedOf v)
-    |> List.exactlyOne
+    ContractProjection.capabilities (checkedOf v) |> List.exactlyOne
 
 /// What the three seams that compare projected spaces answer when an artefact made from `old` meets `now`.
 type private Seams =

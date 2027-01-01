@@ -87,7 +87,6 @@ let private treeCapability: Capability =
                 Kind = SlotHole(Some "para")
                 Required = true } ]
           Effect = netEffect }
-        Server
         (Returns.Value AnyString)
 
 let private treeReg =

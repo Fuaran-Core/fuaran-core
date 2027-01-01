@@ -817,20 +817,6 @@ let audit_effect (#node:Type) (w:witness node) (n:node) : Tot (outcome unit (eff
       `CapabilityRegistry` and its `empty` / `register` / `tryFind` / `enumerate` / `dispatch`.
    ====================================================================================== *)
 
-(* F#: `IslandKind`. *)
-type island_kind =
-  | Pyodide
-  | Fable
-  | Js
-
-(* F#: `Placement`. *)
-type placement =
-  | BuildTime
-  | Server
-  | ClientDeclarative
-  | ClientIsland : island_kind -> placement
-  | Precomputed
-
 (* F#: `Returns` (Phase 642) — what a capability answers: nothing, or a value in a space. "Returns
    nothing" has this one constructor. *)
 type answer =
@@ -842,14 +828,13 @@ type capability = {
   c_id: string;
   c_signature: signature;
   c_result: answer;
-  c_determinism: determinism_source;
-  c_placement: placement
+  c_determinism: determinism_source
 }
 
 (* F#: `Capability.create` — `Determinism` derived from the signature, never disagreeing with it;
    the result declared (Phase 642), so there is no capability without one. *)
-let create (id:string) (sg:signature) (p:placement) (r:answer) : Tot capability =
-  { c_id = id; c_signature = sg; c_result = r; c_determinism = sg.sg_effect.determinism; c_placement = p }
+let create (id:string) (sg:signature) (r:answer) : Tot capability =
+  { c_id = id; c_signature = sg; c_result = r; c_determinism = sg.sg_effect.determinism }
 
 (* F#: `Capability.determinismTag`. *)
 let determinism_tag_of (c:capability) : Tot string = determinism_tag c.c_determinism
@@ -2569,11 +2554,11 @@ let rec open_slot_shape (#node:Type) (w:witness node) (l:args node)
    witness — `ValueOutOfSpace`, `SlotKindMismatch`, `NonTotal`, `SlotArgOpen`, `BindFailed` — and
    that a hole beneath a slot (`HoleUnderSlot`) surfaces as the witness's `BindFailed` is the
    witness contract's, which this model leaves abstract. *)
-let wf_holes (#node:Type) (rd:readers) (w:witness node) (id name:string) (p:placement) (r:answer)
+let wf_holes (#node:Type) (rd:readers) (w:witness node) (id name:string) (r:answer)
              (tree:string -> node) (a:invocation) (n:node)
   : Lemma (requires distinct (map addr_of (w.holes n)) /\
                     distinct (entry_names (signature_of w name n).sg_holes) /\
-                    validate_args rd (create id (signature_of w name n) p r) a == Ok ())
+                    validate_args rd (create id (signature_of w name n) r) a == Ok ())
           (ensures distinct (map addr_of (data_holes w n)) /\
                    (let sg = (signature_of w name n).sg_holes in
                     match apply rd w (lifted tree sg (addressed sg a)) n with
@@ -2615,10 +2600,10 @@ let wf_holes (#node:Type) (rd:readers) (w:witness node) (id name:string) (p:plac
 
 (* ... and its hypotheses are the admission gate's: over an artifact whose derived signature
    `Signature.validate` admits, the same conclusion. *)
-let wf_holes_admitted (#node:Type) (rd:readers) (w:witness node) (id name:string) (p:placement) (r:answer)
+let wf_holes_admitted (#node:Type) (rd:readers) (w:witness node) (id name:string) (r:answer)
                       (tree:string -> node) (a:invocation) (n:node)
   : Lemma (requires None? (validate_signature rd (signature_of w name n)) /\
-                    validate_args rd (create id (signature_of w name n) p r) a == Ok ())
+                    validate_args rd (create id (signature_of w name n) r) a == Ok ())
           (ensures distinct (map addr_of (data_holes w n)) /\
                    (let sg = (signature_of w name n).sg_holes in
                     match apply rd w (lifted tree sg (addressed sg a)) n with
@@ -2628,7 +2613,7 @@ let wf_holes_admitted (#node:Type) (rd:readers) (w:witness node) (id name:string
                     | _ -> True))
   = signature_distinct rd (signature_of w name n);
     entry_addrs_of (w.holes n);
-    wf_holes rd w id name p r tree a n
+    wf_holes rd w id name r tree a n
 
 (* ======================================================================================
    14. THE HANDLER TABLE (Phase 354) — `Function.bindHandlers`, the behaviour-axis analogue of
@@ -4539,48 +4524,7 @@ let signature_of_j (rd:readers) (cr:codec_readers) (el:jval) : Tot (outcome sign
      | None -> Ok sg
      | Some _ -> Error ({ d_code = OutOfRange; d_path = [Key "holes"] }))
 
-(* ---- placement and the capability declaration ---- *)
-
-(* F#: `islandTag`. *)
-let island_tag (k:island_kind) : Tot string =
-  match k with
-  | Pyodide -> "pyodide"
-  | Fable -> "fable"
-  | Js -> "js"
-
-(* F#: `islandOf`. *)
-let island_of_j (el:jval) : Tot (outcome island_kind decode_error) =
-  match d_str el with
-  | Error e -> Error e
-  | Ok s ->
-    if s = "pyodide" then Ok Pyodide
-    else if s = "fable" then Ok Fable
-    else if s = "js" then Ok Js
-    else Error (refuse UnknownTag)
-
-(* F#: `placementJson`. *)
-let placement_json (p:placement) : Tot jval =
-  match p with
-  | BuildTime -> JObj [("$type", JStr "buildTime")]
-  | Server -> JObj [("$type", JStr "server")]
-  | ClientDeclarative -> JObj [("$type", JStr "clientDeclarative")]
-  | Precomputed -> JObj [("$type", JStr "precomputed")]
-  | ClientIsland k -> JObj [("$type", JStr "clientIsland"); ("island", JStr (island_tag k))]
-
-(* F#: `placementOf`. *)
-let placement_of_j (el:jval) : Tot (outcome placement decode_error) =
-  match field "$type" d_str el with
-  | Error e -> Error e
-  | Ok t ->
-    if t = "buildTime" then Ok BuildTime
-    else if t = "server" then Ok Server
-    else if t = "clientDeclarative" then Ok ClientDeclarative
-    else if t = "precomputed" then Ok Precomputed
-    else if t = "clientIsland" then
-      (match field "island" island_of_j el with
-       | Error e -> Error e
-       | Ok k -> Ok (ClientIsland k))
-    else Error (under (Key "$type") (refuse UnknownTag))
+(* ---- the capability declaration ---- *)
 
 (* F#: `CapabilityCodec.resultJson` (Phase 642) — a value's space as the space document itself, and
    "returns nothing" as the one document `{"$type":"nothing"}`, a tag no space uses. *)
@@ -4606,7 +4550,7 @@ let result_of_j (cr:codec_readers) (el:jval) : Tot (outcome answer decode_error)
 let capability_json (c:capability) : Tot jval =
   JObj [("$type", JStr "capability"); ("id", JStr c.c_id); ("signature", signature_json c.c_signature);
         ("result", result_json c.c_result);
-        ("determinism", JStr (determinism_tag c.c_determinism)); ("placement", placement_json c.c_placement)]
+        ("determinism", JStr (determinism_tag c.c_determinism))]
 
 (* F#: `tagged "not a capability declaration: " [ "capability", () ]`. *)
 let doc_tag_of_j (el:jval) : Tot (outcome unit decode_error) =
@@ -4621,8 +4565,18 @@ let det_agrees_j (expected:string) (el:jval) : Tot (outcome unit decode_error) =
   | Error e -> Error e
   | Ok wire -> if wire <> expected then Error (refuse OutOfRange) else Ok ()
 
+(* F#: `CapabilityCodec.notRetired` (Phase 711) — the member a declaration no longer has, refused by
+   name wherever a document still carries it, and before anything else of the document is read. *)
+let not_retired (el:jval) : Tot (outcome unit decode_error) =
+  match member "placement" el with
+  | None -> Ok ()
+  | Some _ -> Error (under (Key "placement") (refuse UndeclaredMember))
+
 (* F#: `CapabilityCodec.decodeJsonDetailed`. *)
 let capability_of_j (rd:readers) (cr:codec_readers) (el:jval) : Tot (outcome capability decode_error) =
+  match not_retired el with
+  | Error e -> Error e
+  | Ok () ->
   match field "$type" doc_tag_of_j el with
   | Error e -> Error e
   | Ok () ->
@@ -4647,11 +4601,7 @@ let capability_of_j (rd:readers) (cr:codec_readers) (el:jval) : Tot (outcome cap
   match field "determinism" (det_agrees_j (determinism_tag sg.sg_effect.determinism)) el with
   | Error e -> Error e
   | Ok () ->
-  match field "placement" placement_of_j el with
-  | Error e -> Error e
-  | Ok pl ->
-    Ok ({ c_id = id; c_signature = sg; c_result = res; c_determinism = sg.sg_effect.determinism;
-          c_placement = pl })
+    Ok ({ c_id = id; c_signature = sg; c_result = res; c_determinism = sg.sg_effect.determinism })
 
 (* ---- the pipeline node: `CapabilityPipeline`'s codec ---- *)
 
@@ -4785,10 +4735,6 @@ let effect_roundtrip (e:effect_class)
   : Lemma (effect_of_j (effect_json e) == Ok e)
   = det_tag_roundtrip e.determinism
 
-let placement_roundtrip (p:placement)
-  : Lemma (placement_of_j (placement_json p) == Ok p)
-  = ()
-
 (* DECODE AFTER ENCODE, AN ENTRY, EXACTLY (Phase 409: every entry is a hole kind, so there is no
    normal form — every entry reads back as itself). *)
 let entry_roundtrip (cr:codec_readers) (e:sig_entry)
@@ -4872,7 +4818,6 @@ let capability_roundtrip (rd:readers) (cr:codec_readers) (c:capability)
               else Error ({ d_code = OutOfRange; d_path = [Key "determinism"] })))
   = signature_roundtrip rd cr c.c_signature;
     result_roundtrip cr c.c_result;
-    placement_roundtrip c.c_placement;
     (if determinism_tag c.c_determinism = determinism_tag c.c_signature.sg_effect.determinism
      then det_tag_injective c.c_determinism c.c_signature.sg_effect.determinism
      else ())
@@ -4897,6 +4842,16 @@ let capability_decoded_wf (rd:readers) (cr:codec_readers) (el:jval) (c:capabilit
         | None -> ())
      | _ -> ());
     capability_roundtrip_identity rd cr c
+
+(* THE RETIRED MEMBER IS REFUSED BY NAME (Phase 711), whatever it holds and whatever else the document
+   says: no document that carries `placement` is read as a capability, and its refusal names the
+   member. The writer never writes one (`capability_json` has no such member), so no round trip above
+   is affected. *)
+let retired_member_refused (rd:readers) (cr:codec_readers) (el:jval)
+  : Lemma (requires Some? (member "placement" el))
+          (ensures capability_of_j rd cr el ==
+                   Error ({ d_code = UndeclaredMember; d_path = [Key "placement"] }))
+  = ()
 
 let arg_roundtrip (b:(string & arg_source))
   : Lemma (arg_of_j (arg_json b) == Ok b)
@@ -5921,21 +5876,8 @@ let effect_sound () : Lemma (sound effect_of_j) =
   sound_intro effect_of_j (fun x -> field_good "host" host_of_j x; field_good "determinism" det_of_j x)
 
 let kind_sound () : Lemma (sound kind_of_j) = sound_intro kind_of_j (fun x -> ())
-let island_sound () : Lemma (sound island_of_j) = sound_intro island_of_j (fun x -> ())
 let doc_tag_sound () : Lemma (sound doc_tag_of_j) = sound_intro doc_tag_of_j (fun x -> ())
 let det_agrees_sound (s:string) : Lemma (sound (det_agrees_j s)) = sound_intro (det_agrees_j s) (fun x -> ())
-
-let placement_good (x:jval) : Lemma (good_res x (placement_of_j x)) =
-  str_sound (); island_sound ();
-  field_good "$type" d_str x; field_good "island" island_of_j x;
-  match x with
-  | JObj fs ->
-    (match assoc "$type" fs with
-     | Some v -> ok_at_under (Key "$type") x v (refuse UnknownTag)
-     | None -> ())
-  | _ -> ()
-
-let placement_sound () : Lemma (sound placement_of_j) = sound_intro placement_of_j (fun x -> placement_good x)
 
 (* A kind `kind_of_j` read is one of the four. *)
 let kind_of_j_tags (x:jval) : Lemma (match kind_of_j x with Ok s -> mem s hole_tags | Error _ -> True) = ()
@@ -5989,9 +5931,9 @@ let field_ok_present (#a:Type) (name:string) (d:decoder a) (x:jval)
   = ()
 
 let capability_good (rd:readers) (cr:codec_readers) (x:jval) : Lemma (good_res x (capability_of_j rd cr x)) =
-  str_sound (); doc_tag_sound (); signature_sound rd cr; placement_sound (); result_sound cr;
+  str_sound (); doc_tag_sound (); signature_sound rd cr; result_sound cr;
   field_good "$type" doc_tag_of_j x; field_good "id" d_str x;
-  field_good "signature" (signature_of_j rd cr) x; field_good "placement" placement_of_j x;
+  field_good "signature" (signature_of_j rd cr) x;
   field_good "result" (result_of_j cr) x; field_ok_present "result" (result_of_j cr) x;
   match x with
   | JObj fs ->

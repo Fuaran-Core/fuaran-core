@@ -28,7 +28,6 @@ let private cap (id: string) : Capability =
                 Kind = ValueHole(IntRange(0, 99))
                 Required = true } ]
           Effect = Effect.pureDeterministic }
-        Server
         (Returns.Value(IntRange(0, 99)))
 
 /// One gate: the local side may do anything; the remote side may read, needs an approval to reset,
@@ -297,7 +296,6 @@ let tests =
                               Kind = ValueHole AnyString
                               Required = true } ]
                         Effect = Effect.pureDeterministic }
-                      Server
                       (Returns.Value AnyString)
 
               let notes: CapabilityRegistry<Side> =

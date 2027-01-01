@@ -147,11 +147,9 @@ module internal PipelineSeamLaws =
 
         let regResult =
             CapabilityRegistry.empty
-            |> CapabilityRegistry.register (
-                Capability.create "prod" prodSig (ClientIsland Pyodide) (Returns.Value(IntRange(0, 100)))
-            )
+            |> CapabilityRegistry.register (Capability.create "prod" prodSig (Returns.Value(IntRange(0, 100))))
             |> Result.bind (
-                CapabilityRegistry.register (Capability.create "cons" consSig Server (Returns.Value(IntRange(0, 100))))
+                CapabilityRegistry.register (Capability.create "cons" consSig (Returns.Value(IntRange(0, 100))))
             )
 
         match regResult with
@@ -199,7 +197,6 @@ module internal PipelineSeamLaws =
                                        | SlotTree c -> SlotHole c
                                        | _ -> ValueHole argSpace) } ]
                           Effect = Effect.pureDeterministic }
-                        Server
                         (Returns.Value AnyString)
 
                 let edge =
@@ -231,7 +228,7 @@ module internal PipelineSeamLaws =
                 // ---- the call states its capability's result (Phase 642) ----
                 let answered = drawSpace rng
 
-                let resultCap = Capability.create "res" prodSig Server (Returns.Value answered)
+                let resultCap = Capability.create "res" prodSig (Returns.Value answered)
 
                 let call = { Nodes = [ Invoke("n", "res", output, []) ] }
 
@@ -510,7 +507,6 @@ module internal PipelineSeamLaws =
                             Kind = ValueHole(IntRange(0, 1000))
                             Required = true } ]
                       Effect = Effect.pureDeterministic }
-                    Server
                     (Returns.Value(IntRange(0, 1000)))
 
             { TryFind = fun id -> if id = "inc" then Some inc else None

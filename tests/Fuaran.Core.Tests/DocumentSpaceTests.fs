@@ -48,7 +48,6 @@ let private capOver (space: ValueSpace) (result: Returns) : Capability =
                 Kind = ValueHole space
                 Required = true } ]
           Effect = Effect.pureDeterministic }
-        Server
         result
 
 [<Tests>]

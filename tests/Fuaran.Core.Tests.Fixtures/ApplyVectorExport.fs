@@ -59,7 +59,8 @@ namespace Fuaran.Core.Tests
 /// (`ApplyVectorExport.hostRoster`). Its measurements were made in its own repository, so each names the
 /// Core version its legs certified against and the spine commit that landed them; a family a spine does not
 /// run reads `proposed`. The counts are the cases its legs asserted, never this repository's vector counts:
-/// a family that grows after a measurement keeps the measured count until the spine measures again. Every
+/// a family that grows after a measurement keeps the measured count until the spine measures again, and
+/// one that loses vectors keeps the measured cases it still holds (Phase 711, D333). Every
 /// manifest takes every spine's entry from this one table, the law families' index
 /// (`conformance/laws/manifest.json`) among them, in the order the spines are listed here.
 module SpineAdoption =
@@ -107,7 +108,8 @@ module SpineAdoption =
               "skeletonChain", 16, rs463
               "skeletonDag", 12, rs651
               "codecRefusals", 101, rs564
-              "seamRefusals", 143, rs693
+              // Phase 711 — it asserted 143; fourteen of them left the family with the placement union.
+              "seamRefusals", 129, rs693
               "skeletonMerge", 13, rs693
               "skeletonDiff", 14, rs693
               "capabilityLaws", 144, rs693

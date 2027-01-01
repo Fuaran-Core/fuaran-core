@@ -12,8 +12,8 @@ open Fuaran.Core.Idl.Codegen.Types
 // it. The five generated modules are committed beside the types they serve, each checked for drift
 // by `SeamCodecTests` below.
 //
-//   - the capability seam (`Fuaran.Core.Function`): `InvokeError`, `DeclarationFault`, `Placement`
-//     with `IslandKind`, and the async envelope `Deferred<'T>`;
+//   - the capability seam (`Fuaran.Core.Function`): `InvokeError`, `DeclarationFault`
+//     and the async envelope `Deferred<'T>`;
 //   - the capability pipeline (`Fuaran.Core.Function`): `ArgSource`, `PipelineNode` and the
 //     pipeline record;
 //   - the query seam (`Fuaran.Core.Query`): `QueryError`, `ColumnPredicate` and `SortKey` with
@@ -101,14 +101,6 @@ let private space =
 let private capabilityIdl =
     vocabulary
         [ union
-              "Placement"
-              []
-              [ case "BuildTime" []
-                case "Server" []
-                case "ClientDeclarative" []
-                case "Precomputed" []
-                case "ClientIsland" [ req "island" (TEnum "IslandKind") ] ]
-          union
               "DeclarationFault"
               []
               [ case "EmptySpace" [ req "name" TStr; req "space" space ]
@@ -143,7 +135,7 @@ let private capabilityIdl =
               [ case "Pending" []
                 case "Ready" [ req "value" (TVar "T") ]
                 case "Failed" [ req "message" TStr ] ] ]
-        [ Declare.enumWith "IslandKind" [ "Pyodide", "pyodide"; "Fable", "fable"; "Js", "js" ] ]
+        []
         []
         "$type"
 
@@ -151,12 +143,10 @@ let capability: SeamModule =
     { Stem = "CapabilitySeamCodec"
       Idl = capabilityIdl
       Request =
-        { Roots = [ "InvokeError"; "DeclarationFault"; "Placement"; "Deferred" ]
+        { Roots = [ "InvokeError"; "DeclarationFault"; "Deferred" ]
           HostTypes =
             Map.ofList
-                [ "IslandKind", "Fuaran.Core.IslandKind"
-                  "Placement", "Fuaran.Core.Placement"
-                  "DeclarationFault", "Fuaran.Core.DeclarationFault"
+                [ "DeclarationFault", "Fuaran.Core.DeclarationFault"
                   "InvokeError", "Fuaran.Core.InvokeError"
                   "Deferred", "Fuaran.Core.Deferred" ] }
       InternalWriters = []
@@ -476,16 +466,16 @@ let seamCodecTests =
               for r in results do
                   Expect.isTrue r.Passed (sprintf "%s: %A" r.Law r.Counterexample)
 
-              let missingIsland =
+              let missingSpace =
                   Fuaran.Core.SeamRefusalLaws.vectors
-                  |> List.find (fun v -> v.Reader = "placement" && v.Name = "missing-island")
+                  |> List.find (fun v -> v.Reader = "declarationFault" && v.Name = "emptyResult-missing-space")
 
               let planted =
-                  { missingIsland with
+                  { missingSpace with
                       Expected =
                           Fuaran.Core.SeamRefusalLaws.Refused(
                               Fuaran.Core.DecodeCode.MissingField,
-                              [ Fuaran.Core.PathSegment.Key "isle" ]
+                              [ Fuaran.Core.PathSegment.Key "spaces" ]
                           ) }
 
               Expect.exists
@@ -508,5 +498,5 @@ let seamCodecTests =
 
                   Expect.equal (Fuaran.Core.SeamRefusalLaws.outcome v) (Ok v.Document) "it reads back to its own bytes"
 
-              // 145 since Phase 712: the two declaration faults it appended carry a vector each
-              Expect.equal (List.length vectors) 145 "145 vectors" ]
+              // 131 since Phase 711: the fourteen of the placement union went with it
+              Expect.equal (List.length vectors) 131 "131 vectors" ]

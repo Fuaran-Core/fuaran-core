@@ -137,7 +137,6 @@ module internal RegistrySeamLaws =
                             { Name = "rel"
                               Holes = [ holeOf required ]
                               Effect = Effect.pureDeterministic }
-                            BuildTime
                             (treeOf "doc"))
                 )
              with
@@ -183,7 +182,7 @@ module internal RegistrySeamLaws =
                   Effect = Effect.pureDeterministic }
 
             let resultType = "doc"
-            let cap = Capability.create ("fn-" + string i) sg BuildTime (treeOf "doc")
+            let cap = Capability.create ("fn-" + string i) sg (treeOf "doc")
             let ent = entryOf resultType cap
 
             match FunctionRegistry.empty |> FunctionRegistry.register ent with
@@ -328,7 +327,6 @@ module internal RegistrySeamLaws =
                         Kind = ValueHole(IntRange(0, hi))
                         Required = true } ]
                   Effect = Effect.pureDeterministic }
-                BuildTime
                 (treeOf "doc")
 
         let queryOf (id: string) (param: string) : Query =
@@ -826,7 +824,7 @@ module internal RegistrySeamLaws =
                   Effect = Effect.pureDeterministic }
 
             let resultType = "doc"
-            let baseCap = Capability.create ("base-" + string i) sg BuildTime (treeOf "doc")
+            let baseCap = Capability.create ("base-" + string i) sg (treeOf "doc")
             let baseEntry = entryOf resultType baseCap
 
             match FunctionRegistry.empty |> FunctionRegistry.register baseEntry with

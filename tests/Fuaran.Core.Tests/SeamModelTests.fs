@@ -47,7 +47,6 @@ let private fmtTemp =
                   Name = "celsius" }
               { valueHole "fmt-temp/station" (Enum [ "harbour"; "ridge" ]) true with
                   Name = "station" } ])
-        (ClientIsland Fable)
         (Returns.Value AnyString)
 
 /// One hole per value space, so every typed argument case is reached.
@@ -65,7 +64,6 @@ let private wide =
                 Name = "tree"
                 Kind = SlotHole(Some "para")
                 Required = false } ])
-        Server
         (Returns.Value AnyString)
 
 /// A capability with an action hole, so the strict check reaches an `actionEffect`.
@@ -82,7 +80,6 @@ let private withAction =
           Effect =
             { Host = ReadsHost
               Determinism = Effect.network } }
-        Precomputed
         (Returns.Value AnyString)
 
 let private toolIds =
@@ -785,8 +782,7 @@ let tests =
                               [ "signature" ]
                               [ "signature"; "effect" ]
                               [ "signature"; "holes"; "0" ]
-                              [ "signature"; "holes"; "0"; "space" ]
-                              [ "placement" ] ] do
+                              [ "signature"; "holes"; "0"; "space" ] ] do
                             let tampered = injectInto path doc
 
                             Expect.isOk

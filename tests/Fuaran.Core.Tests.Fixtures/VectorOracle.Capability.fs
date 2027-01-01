@@ -82,16 +82,6 @@ let sigToModel (sg: Signature) : ModelCap.signature =
       ModelCap.signature.sg_holes = sg.Holes |> List.map sigEntryToModel
       ModelCap.signature.sg_effect = effToModel sg.Effect }
 
-let placementToModel (p: Placement) : ModelCap.placement =
-    match p with
-    | BuildTime -> ModelCap.BuildTime
-    | Server -> ModelCap.Server
-    | ClientDeclarative -> ModelCap.ClientDeclarative
-    | ClientIsland Pyodide -> ModelCap.ClientIsland ModelCap.Pyodide
-    | ClientIsland Fable -> ModelCap.ClientIsland ModelCap.Fable
-    | ClientIsland Js -> ModelCap.ClientIsland ModelCap.Js
-    | Precomputed -> ModelCap.Precomputed
-
 /// A declared result (Phase 642) as the model's `answer`.
 let returnsToModel (r: Returns) : ModelCap.answer =
     match r with
@@ -108,8 +98,7 @@ let capToModel (c: Capability) : ModelCap.capability =
     { ModelCap.capability.c_id = c.Id
       ModelCap.capability.c_signature = sigToModel c.Signature
       ModelCap.capability.c_result = returnsToModel c.Result
-      ModelCap.capability.c_determinism = detToModel c.Determinism
-      ModelCap.capability.c_placement = placementToModel c.Placement }
+      ModelCap.capability.c_determinism = detToModel c.Determinism }
 
 /// The segment grammar of a qualified name (Phase 712, D281): one or more ASCII letters, digits, `_`
 /// or `-`. Production's `Signature.wellFormedSegment` is internal to its package, so the bridge

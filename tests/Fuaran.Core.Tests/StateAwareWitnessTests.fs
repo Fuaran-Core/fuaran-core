@@ -50,7 +50,6 @@ let private noteCap (id: string) : Capability =
                 Kind = ValueHole AnyString
                 Required = true } ]
           Effect = Effect.pureDeterministic }
-        Server
         (Returns.Value AnyString)
 
 /// The registry: storing is allowed; overwriting and deleting wait on an approval.

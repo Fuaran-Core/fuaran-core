@@ -316,9 +316,8 @@ module FunctionRegistry =
 
     /// Dispatch an invocation through the registry (Phase 50): resolve the id (default-deny — an
     /// unregistered id is `NoSuchCapability`), then invoke via `Capability.invoke` (arg-validated — the
-    /// SAME trust posture as `CapabilityRegistry.dispatch`, no parallel path). The host supplies the body per the
-    /// resolved entry's placement, and answers in the `Deferred` envelope. The gates decide under
-    /// `ctx`, and `grant` lifts a `NeedsApproval` for exactly this invocation (Phase 638), as there.
+    /// SAME trust posture as `CapabilityRegistry.dispatch`, no parallel path). The host supplies the
+    /// body, and answers in the `Deferred` envelope. The gates decide under `ctx`, and `grant` lifts a `NeedsApproval` for exactly this invocation (Phase 638), as there.
     /// The arguments are keyed by qualified name (Phase 712, D281) and validated so; a body that
     /// applies the entry's artifact re-keys them to addresses with `addressed` first.
     ///
@@ -363,7 +362,7 @@ module FunctionRegistry =
     /// `0.37.0`, renamed by Phase 391 because it binds no value: it narrows the signature and binds
     /// nothing) — the content-pack formalism. Produce a
     /// NEW entry under `newId` whose signature is the source's with the bound holes dropped (a narrowed
-    /// signature, fewer required holes), with the source's result type + placement. Registering it
+    /// signature, fewer required holes), with the source's result type. Registering it
     /// makes the content pack a first-class registry entry findable by its narrowed hole shape (a
     /// smaller available context now subsumes it, while the un-narrowed original still demands the
     /// dropped holes). Does NOT mutate the source entry.

@@ -69,7 +69,7 @@ module ContractProjection =
         | (TUnion _ | TRecord _ | TNode | TKind | TOp | TList _ | TMap _ | TTuple _ | TKeyedMap _ | TSet _ | TJson), _ ->
             documentOf t
 
-    /// One method as a capability at `placement`. Field by field:
+    /// One method as a capability. Field by field:
     ///
     ///   * the id is the method's name, `<contract>.<method>` (`Contract.methodName`);
     ///   * the signature's name is that name; its holes are the arguments IN DECLARED ORDER, each
@@ -83,12 +83,7 @@ module ContractProjection =
     /// rate limit, versions and descriptions) stays in the contract: a capability does not carry
     /// them, and a host that enforces them reads the contract. Phase 877 — it takes the vocabulary the
     /// declaration check admitted ([[CheckedIdl]]).
-    let capabilityOf
-        (vocabulary: CheckedIdl)
-        (placement: Placement)
-        (contract: IdlContract)
-        (m: IdlMethod)
-        : Capability =
+    let capabilityOf (vocabulary: CheckedIdl) (contract: IdlContract) (m: IdlMethod) : Capability =
         let idl = vocabulary.Idl
         let name = Contract.methodName contract.Name m.Id
 
@@ -103,16 +98,14 @@ module ContractProjection =
             { Name = name
               Holes = m.Arguments |> List.map hole
               Effect = m.Effect }
-            placement
             (match m.Result with
              | Some t -> Returns.Value(spaceOf idl t None)
              | None -> Returns.Nothing)
 
-    /// Every method of every contract as a capability at `placement`, contracts and methods in
-    /// declared order: one capability per method, with distinct ids. Phase 877 — it takes the vocabulary
-    /// the declaration check admitted ([[CheckedIdl]]), so nothing is left to refuse: every refusal it
-    /// answered was the check's.
-    let capabilities (placement: Placement) (vocabulary: CheckedIdl) : Capability list =
+    /// Every method of every contract as a capability, contracts and methods in declared order: one
+    /// capability per method, with distinct ids. Phase 877 — it takes the vocabulary the declaration check
+    /// admitted ([[CheckedIdl]]), so nothing is left to refuse: every refusal it answered was the check's.
+    let capabilities (vocabulary: CheckedIdl) : Capability list =
         [ for c in vocabulary.Idl.Contracts do
               for m in c.Methods do
-                  capabilityOf vocabulary placement c m ]
+                  capabilityOf vocabulary c m ]

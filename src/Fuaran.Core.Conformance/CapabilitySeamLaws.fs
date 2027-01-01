@@ -446,7 +446,7 @@ module internal CapabilitySeamLaws =
                 else
                     Returns.Nothing
 
-            let cap = Capability.create ("cap-" + string i) sg (ClientIsland Pyodide) result
+            let cap = Capability.create ("cap-" + string i) sg result
 
             // arg-validation: in-space accepts; out-of-space + unknown-arg reject.
             let inSpace = string lo
@@ -545,7 +545,7 @@ module internal CapabilitySeamLaws =
             | None -> ()
 
             // stable enumeration regardless of insertion order.
-            let capB = Capability.create ("cap-a" + string i) sg BuildTime result
+            let capB = Capability.create ("cap-a" + string i) sg result
 
             let reg =
                 CapabilityRegistry.empty
@@ -694,7 +694,6 @@ module internal CapabilitySeamLaws =
                     Capability.create
                         ("slotted-" + string i)
                         (Function.signature slottedWitness "slotted" ())
-                        Server
                         (Returns.Value(SlotTree(Some "slotted")))
 
                 let tree (k: string) =
@@ -752,7 +751,7 @@ module internal CapabilitySeamLaws =
 
         LawKit.run (runner.Fork 714) iterations (fun rng i at ->
             let sg = ArgumentObjects.drawSignature rng i
-            let cap = Capability.create ("args-" + string i) sg Server Returns.Nothing
+            let cap = Capability.create ("args-" + string i) sg Returns.Nothing
             let schema = Function.toJsonSchema sg
             let object = ArgumentObjects.drawObject rng sg
 

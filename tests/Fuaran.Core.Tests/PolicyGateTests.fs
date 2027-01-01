@@ -27,7 +27,6 @@ let private noteCap (id: string) (host: HostEffect) : Capability =
           Effect =
             { Effect.pureDeterministic with
                 Host = host } }
-        Server
         (Returns.Value AnyString)
 
 /// The capability registry the note surface's ops invoke: storing and deleting a note both write

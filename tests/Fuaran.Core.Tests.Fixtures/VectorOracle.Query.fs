@@ -371,7 +371,7 @@ module Seams =
     [<Literal>]
     let SeamRow = "capability-seam-codec-differential"
 
-    /// The ladder row holding the capability, placement and pipeline codecs to production.
+    /// The ladder row holding the capability and pipeline codecs to production.
     [<Literal>]
     let SectionsRow = "capability-sections-differential"
 
@@ -405,7 +405,6 @@ module Seams =
           // reader, whose sentence-answering payload reader production raises `OutOfRange`.
           "deferred",
           (Model, SeamRow, run (ModelCap.deferred_dec ModelCap.d_str) (ModelCap.deferred_json ModelCap.JStr))
-          "placement", (Model, SectionsRow, run ModelCap.placement_of_j ModelCap.placement_json)
           "declarationFault", (Model, SectionsRow, run (ModelCap.fault_of_j codecReaders) ModelCap.fault_json)
           "pipeline", (Model, SectionsRow, run (ModelCap.pipeline_of_j readers codecReaders) ModelCap.pipeline_json)
           "pipelineNode", (Model, SectionsRow, run (ModelCap.node_of_j readers codecReaders) ModelCap.node_json)

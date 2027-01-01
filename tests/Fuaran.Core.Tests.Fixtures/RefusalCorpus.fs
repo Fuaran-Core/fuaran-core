@@ -324,7 +324,7 @@ module RefusalCorpus =
                 [ "family", CorpusFile.str seamFamilyId
                   "description",
                   CorpusFile.str
-                      "Seam refusal vectors (Phase 551). The capability and query seams' refusal and declaration unions (InvokeError with DeclarationFault, Placement, the Deferred envelope, the capability pipeline, QueryError with ColumnPredicate, SortKey, the schema delta's FieldChange, and the ops Rejection envelope), each read by the codec derived from its IDL declaration. Each vector names its `reader` (a `/strict` reader refuses an undeclared member, at it), its `document`, and the outcome computed by the reference: `canonical`, the re-encoding of what it reads, or the refusal's `code` and `path`. A host certifies its reader by reproducing every outcome, on code and path." ]
+                      "Seam refusal vectors (Phase 551). The capability and query seams' refusal and declaration unions (InvokeError with DeclarationFault, the Deferred envelope, the capability pipeline, QueryError with ColumnPredicate, SortKey, the schema delta's FieldChange, and the ops Rejection envelope), each read by the codec derived from its IDL declaration. Each vector names its `reader` (a `/strict` reader refuses an undeclared member, at it), its `document`, and the outcome computed by the reference: `canonical`, the re-encoding of what it reads, or the refusal's `code` and `path`. A host certifies its reader by reproducing every outcome, on code and path." ]
               Items = "vectors"
               Rows = SeamRefusalLaws.vectors |> List.map seamLine }
 

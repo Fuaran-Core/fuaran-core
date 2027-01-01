@@ -14,7 +14,7 @@ attribute Fuaran.Core.Returns RequireQualifiedAccess
 attribute Fuaran.Core.Seam`4 NoComparison
 attribute Fuaran.Core.SpaceFault RequireQualifiedAccess
 ctor Fuaran.Core.ArtifactWitness`2..ctor(Fuaran.Core.NodeWitness`2<!0, !1>, Fuaran.Core.IdWitness`1<!1>, Microsoft.FSharp.Core.FSharpFunc`2<!0, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.HoleDecl>>, Microsoft.FSharp.Core.FSharpFunc`2<!0, Fuaran.Core.EffectClass>, Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpFunc`2<Fuaran.Core.Arg`1<!0>, Microsoft.FSharp.Core.FSharpFunc`2<!0, Microsoft.FSharp.Core.FSharpResult`2<!0, System.String>>>>)
-ctor Fuaran.Core.Capability..ctor(System.String, Fuaran.Core.Signature, Fuaran.Core.Returns, Fuaran.Core.Placement)
+ctor Fuaran.Core.Capability..ctor(System.String, Fuaran.Core.Signature, Fuaran.Core.Returns)
 ctor Fuaran.Core.CapabilityLookup`1..ctor(Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.Capability>>, Microsoft.FSharp.Collections.FSharpList`1<System.String>, Fuaran.Core.RegistryPolicy`3<!0, Fuaran.Core.Capability, Microsoft.FSharp.Collections.FSharpList`1<System.Tuple`2<System.String, System.String>>>)
 ctor Fuaran.Core.CapabilityPipeline..ctor(Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.PipelineNode>)
 ctor Fuaran.Core.CapturedDispatch`2..ctor(Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Deferred`1<!0>, !1>, Microsoft.FSharp.Core.FSharpOption`1<System.Tuple`2<System.String, System.Int32>>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.KeyedCapture>)
@@ -91,9 +91,6 @@ field Fuaran.Core.InvokeError+Tags.PolicyRefused : System.Int32 (literal)
 field Fuaran.Core.InvokeError+Tags.RequiredArgsUnbound : System.Int32 (literal)
 field Fuaran.Core.InvokeError+Tags.UninvocableArg : System.Int32 (literal)
 field Fuaran.Core.InvokeError+Tags.UnknownArg : System.Int32 (literal)
-field Fuaran.Core.IslandKind+Tags.Fable : System.Int32 (literal)
-field Fuaran.Core.IslandKind+Tags.Js : System.Int32 (literal)
-field Fuaran.Core.IslandKind+Tags.Pyodide : System.Int32 (literal)
 field Fuaran.Core.MatchMode+Tags.Exact : System.Int32 (literal)
 field Fuaran.Core.MatchMode+Tags.Subsumes : System.Int32 (literal)
 field Fuaran.Core.PackLoadError+Tags.PackNotLoaded : System.Int32 (literal)
@@ -117,11 +114,6 @@ field Fuaran.Core.PipelineEvalError+Tags.EvalNodeFailed : System.Int32 (literal)
 field Fuaran.Core.PipelineEvalError+Tags.EvalPolicyRefused : System.Int32 (literal)
 field Fuaran.Core.PipelineNode+Tags.Invoke : System.Int32 (literal)
 field Fuaran.Core.PipelineNode+Tags.Source : System.Int32 (literal)
-field Fuaran.Core.Placement+Tags.BuildTime : System.Int32 (literal)
-field Fuaran.Core.Placement+Tags.ClientDeclarative : System.Int32 (literal)
-field Fuaran.Core.Placement+Tags.ClientIsland : System.Int32 (literal)
-field Fuaran.Core.Placement+Tags.Precomputed : System.Int32 (literal)
-field Fuaran.Core.Placement+Tags.Server : System.Int32 (literal)
 field Fuaran.Core.PolicyDecision+Tags.Allow : System.Int32 (literal)
 field Fuaran.Core.PolicyDecision+Tags.Deny : System.Int32 (literal)
 field Fuaran.Core.PolicyDecision+Tags.NeedsApproval : System.Int32 (literal)
@@ -173,7 +165,7 @@ method Fuaran.Core.CapabilityCodec.signatureOf(Fuaran.Core.JVal) : Microsoft.FSh
 method Fuaran.Core.CapabilityCodec.tryEncode(Fuaran.Core.Capability) : Microsoft.FSharp.Core.FSharpResult`2<System.String, System.String>
 method Fuaran.Core.CapabilityLookup.ofFunctionRegistry`1(Fuaran.Core.FunctionRegistry`1<!!0>) : Fuaran.Core.CapabilityLookup`1<!!0>
 method Fuaran.Core.CapabilityLookup.ofRegistry`1(Fuaran.Core.CapabilityRegistry`1<!!0>) : Fuaran.Core.CapabilityLookup`1<!!0>
-method Fuaran.Core.CapabilityModule.create(System.String, Fuaran.Core.Signature, Fuaran.Core.Placement, Fuaran.Core.Returns) : Fuaran.Core.Capability
+method Fuaran.Core.CapabilityModule.create(System.String, Fuaran.Core.Signature, Fuaran.Core.Returns) : Fuaran.Core.Capability
 method Fuaran.Core.CapabilityModule.determinismTag(Fuaran.Core.Capability) : System.String
 method Fuaran.Core.CapabilityModule.grant(Fuaran.Core.Capability, Microsoft.FSharp.Collections.FSharpList`1<System.Tuple`2<System.String, System.String>>) : Fuaran.Core.Grant
 method Fuaran.Core.CapabilityModule.invocationKey(Fuaran.Core.Capability, Microsoft.FSharp.Collections.FSharpList`1<System.Tuple`2<System.String, System.String>>) : System.String
@@ -218,12 +210,9 @@ method Fuaran.Core.CapabilitySeamCodec.decodeDeferredStrict`1(Microsoft.FSharp.C
 method Fuaran.Core.CapabilitySeamCodec.decodeDeferred`1(Microsoft.FSharp.Core.FSharpFunc`2<Fuaran.Core.JVal, Microsoft.FSharp.Core.FSharpResult`2<!!0, Fuaran.Core.DecodeError>>, Fuaran.Core.JVal) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Deferred`1<!!0>, Fuaran.Core.DecodeError>
 method Fuaran.Core.CapabilitySeamCodec.decodeInvokeError(Fuaran.Core.JVal) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.InvokeError, Fuaran.Core.DecodeError>
 method Fuaran.Core.CapabilitySeamCodec.decodeInvokeErrorStrict(Fuaran.Core.JVal) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.InvokeError, Fuaran.Core.DecodeError>
-method Fuaran.Core.CapabilitySeamCodec.decodePlacement(Fuaran.Core.JVal) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Placement, Fuaran.Core.DecodeError>
-method Fuaran.Core.CapabilitySeamCodec.decodePlacementStrict(Fuaran.Core.JVal) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Placement, Fuaran.Core.DecodeError>
 method Fuaran.Core.CapabilitySeamCodec.encodeDeclarationFault(Fuaran.Core.DeclarationFault) : Fuaran.Core.JVal
 method Fuaran.Core.CapabilitySeamCodec.encodeDeferred`1(Microsoft.FSharp.Core.FSharpFunc`2<!!0, Fuaran.Core.JVal>, Fuaran.Core.Deferred`1<!!0>) : Fuaran.Core.JVal
 method Fuaran.Core.CapabilitySeamCodec.encodeInvokeError(Fuaran.Core.InvokeError) : Fuaran.Core.JVal
-method Fuaran.Core.CapabilitySeamCodec.encodePlacement(Fuaran.Core.Placement) : Fuaran.Core.JVal
 method Fuaran.Core.ContentPack.load`1(Fuaran.Core.PackManifest, Fuaran.Core.FunctionRegistry`1<!!0>) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.FunctionRegistry`1<!!0>, Fuaran.Core.PackLoadError>
 method Fuaran.Core.ContentPack.pack(System.String, Microsoft.FSharp.Collections.FSharpSet`1<System.String>, Fuaran.Core.FunctionEntry) : Fuaran.Core.PackedFunction
 method Fuaran.Core.ContentPack.packIn(Fuaran.Core.EncodingProfile, System.String, Microsoft.FSharp.Collections.FSharpSet`1<System.String>, Fuaran.Core.FunctionEntry) : Fuaran.Core.PackedFunction
@@ -371,7 +360,6 @@ record-field Fuaran.Core.ArtifactWitness`2.Holes #2 : Microsoft.FSharp.Core.FSha
 record-field Fuaran.Core.ArtifactWitness`2.IdW #1 : Fuaran.Core.IdWitness`1<!1>
 record-field Fuaran.Core.ArtifactWitness`2.Tree #0 : Fuaran.Core.NodeWitness`2<!0, !1>
 record-field Fuaran.Core.Capability.Id #0 : System.String
-record-field Fuaran.Core.Capability.Placement #3 : Fuaran.Core.Placement
 record-field Fuaran.Core.Capability.Result #2 : Fuaran.Core.Returns
 record-field Fuaran.Core.Capability.Signature #1 : Fuaran.Core.Signature
 record-field Fuaran.Core.CapabilityLookup`1.Known #1 : Microsoft.FSharp.Collections.FSharpList`1<System.String>
@@ -539,8 +527,6 @@ type Fuaran.Core.InvokeError+Tags (type)
 type Fuaran.Core.InvokeError+UninvocableArg (type)
 type Fuaran.Core.InvokeError+UnknownArg (type)
 type Fuaran.Core.InvokeErrorModule (module)
-type Fuaran.Core.IslandKind (union)
-type Fuaran.Core.IslandKind+Tags (type)
 type Fuaran.Core.MatchMode (union)
 type Fuaran.Core.MatchMode+Tags (type)
 type Fuaran.Core.Memo (module)
@@ -580,9 +566,6 @@ type Fuaran.Core.PipelineNode+Invoke (type)
 type Fuaran.Core.PipelineNode+Source (type)
 type Fuaran.Core.PipelineNode+Tags (type)
 type Fuaran.Core.PipelineSeamCodec (module)
-type Fuaran.Core.Placement (union)
-type Fuaran.Core.Placement+ClientIsland (type)
-type Fuaran.Core.Placement+Tags (type)
 type Fuaran.Core.PolicyDecision (union)
 type Fuaran.Core.PolicyDecision+Deny (type)
 type Fuaran.Core.PolicyDecision+Tags (type)
@@ -678,9 +661,6 @@ union-case Fuaran.Core.InvokeError.NewPolicyRefused #10(policy: System.String, r
 union-case Fuaran.Core.InvokeError.NewRequiredArgsUnbound #4(names: Microsoft.FSharp.Collections.FSharpList`1<System.String>)
 union-case Fuaran.Core.InvokeError.NewUninvocableArg #5(name: System.String)
 union-case Fuaran.Core.InvokeError.NewUnknownArg #2(name: System.String, declared: Microsoft.FSharp.Collections.FSharpList`1<System.String>)
-union-case Fuaran.Core.IslandKind.Fable #1()
-union-case Fuaran.Core.IslandKind.Js #2()
-union-case Fuaran.Core.IslandKind.Pyodide #0()
 union-case Fuaran.Core.MatchMode.Exact #1()
 union-case Fuaran.Core.MatchMode.Subsumes #0()
 union-case Fuaran.Core.PackLoadError.NewPackNotLoaded #4(packId: System.String, newId: System.String, known: Microsoft.FSharp.Collections.FSharpList`1<System.String>)
@@ -704,11 +684,6 @@ union-case Fuaran.Core.PipelineEvalError.NewEvalNodeFailed #1(node: System.Strin
 union-case Fuaran.Core.PipelineEvalError.NewEvalPolicyRefused #3(node: System.String, reason: Fuaran.Core.InvokeError)
 union-case Fuaran.Core.PipelineNode.NewInvoke #1(id: System.String, capabilityId: System.String, outputType: Fuaran.Core.ValueSpace, args: Microsoft.FSharp.Collections.FSharpList`1<System.Tuple`2<System.String, Fuaran.Core.ArgSource>>)
 union-case Fuaran.Core.PipelineNode.NewSource #0(id: System.String, dataRef: System.String, outputType: Fuaran.Core.ValueSpace)
-union-case Fuaran.Core.Placement.BuildTime #0()
-union-case Fuaran.Core.Placement.ClientDeclarative #2()
-union-case Fuaran.Core.Placement.NewClientIsland #3(Item: Fuaran.Core.IslandKind)
-union-case Fuaran.Core.Placement.Precomputed #4()
-union-case Fuaran.Core.Placement.Server #1()
 union-case Fuaran.Core.PolicyDecision.Allow #0()
 union-case Fuaran.Core.PolicyDecision.NeedsApproval #1()
 union-case Fuaran.Core.PolicyDecision.NewDeny #2(guidance: Fuaran.Core.RejectionGuidance)

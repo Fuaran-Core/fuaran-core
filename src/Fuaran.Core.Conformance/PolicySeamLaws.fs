@@ -69,7 +69,6 @@ module internal PolicySeamLaws =
                         Kind = ValueHole AnyString
                         Required = true } ]
                   Effect = Effect.pureDeterministic }
-                BuildTime
                 (Returns.Value AnyString)
 
         // Storing is allowed, overwriting and deleting wait on an approval, and the note `z` is never
@@ -407,7 +406,6 @@ module internal PolicySeamLaws =
                         Kind = ValueHole(IntRange(0, 9))
                         Required = true } ]
                   Effect = Effect.pureDeterministic }
-                BuildTime
                 (Returns.Value(IntRange(0, 9)))
 
         let queryOf (id: string) : Query =
@@ -1393,7 +1391,6 @@ module internal PolicySeamLaws =
                         Kind = ValueHole AnyString
                         Required = true } ]
                   Effect = network }
-                Server
                 (Returns.Value AnyString)
 
         let capability =
@@ -1601,7 +1598,6 @@ module internal PolicySeamLaws =
                   Effect =
                     { Effect.pureDeterministic with
                         Determinism = Effect.network } }
-                Server
                 (Returns.Value AnyString)
 
         let collisionsRefused = lazy (collidingInvocationsRefused ())

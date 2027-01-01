@@ -39,7 +39,7 @@ let private refusedAs (name: string) (idl: Idl) =
             Expect.equal (List.head e.Path) (PathSegment.Key "contracts") "at a path under contracts"
 
 let private server (idl: Idl) : Capability list =
-    ContractProjection.capabilities Server (checkedOf idl)
+    ContractProjection.capabilities (checkedOf idl)
 
 let private capabilityNamed (id: string) : Capability =
     server idl |> List.find (fun c -> c.Id = id)
@@ -257,8 +257,8 @@ let model =
               let get = orders.Methods |> List.find (fun m -> m.Id = "get")
 
               Expect.equal
-                  (ContractProjection.capabilityOf (checkedOf idl) Server orders get)
-                  (ContractProjection.capabilities Server (checkedOf idl)
+                  (ContractProjection.capabilityOf (checkedOf idl) orders get)
+                  (ContractProjection.capabilities (checkedOf idl)
                    |> List.find (fun c -> c.Id = "orders.get"))
                   "the method's own projection is its entry in the vocabulary's"
 
@@ -325,7 +325,6 @@ let projection =
           <| fun () ->
               let c = capabilityNamed "orders.list"
               Expect.equal c.Signature.Name "orders.list" "the signature is named as the capability"
-              Expect.equal c.Placement Server "at the placement asked for"
 
               Expect.equal
                   c.Signature.Effect

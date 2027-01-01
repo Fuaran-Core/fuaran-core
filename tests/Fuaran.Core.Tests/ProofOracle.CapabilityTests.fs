@@ -516,13 +516,12 @@ let private capProbe (rd: ModelCap.readers) (seedTag: int) (r: ConfRng.T) (acc: 
     let register (i: int) (rng: ConfRng.T, preg: CapabilityRegistry<unit>, mreg: ModelCap.registry) (tally: Tally) =
         let id, r2 = ConfRng.choose capIdPool rng
         let sg, r3 = genCapSignature (sprintf "f%d" i) r2
-        let placement, r4 = ConfRng.choose [ BuildTime; Server; ClientIsland Pyodide ] r3
-        let cap = Capability.create id sg placement (Returns.Value AnyString)
+        let cap = Capability.create id sg (Returns.Value AnyString)
 
         match CapabilityRegistry.register cap preg, ModelCap.register rd (capToModel cap) mreg with
-        | Ok p', ModelCap.Ok m' -> (r4, p', m'), Tally.bump "Registered" tally
+        | Ok p', ModelCap.Ok m' -> (r3, p', m'), Tally.bump "Registered" tally
         | Error pe, ModelCap.Error me ->
-            (r4, preg, mreg),
+            (r3, preg, mreg),
             tally
             |> Tally.bump "DupRefused"
             |> Differential.compareWith
@@ -530,7 +529,7 @@ let private capProbe (rd: ModelCap.readers) (seedTag: int) (r: ConfRng.T) (acc: 
                 (fun ps ms -> sprintf "seed %d: register refused differently (%s vs %s)" seedTag ps ms)
                 pe
                 me
-        | _ -> (r4, preg, mreg), Tally.disagree (sprintf "seed %d: register verdict differs on %s" seedTag id) tally
+        | _ -> (r3, preg, mreg), Tally.disagree (sprintf "seed %d: register verdict differs on %s" seedTag id) tally
 
     let (rng, preg, mreg), acc =
         Differential.seededFrom n (r1, CapabilityRegistry.empty, ModelCap.empty) register acc
@@ -1160,7 +1159,7 @@ let tests =
                               | SlotHole _ -> false
                               | _ -> true) }
 
-              let cap = Capability.create "cap-t" sg Server (Returns.Value AnyString)
+              let cap = Capability.create "cap-t" sg (Returns.Value AnyString)
 
               let reg =
                   match CapabilityRegistry.register cap CapabilityRegistry.empty with
@@ -1216,7 +1215,7 @@ let tests =
               // the body never running, and DISPATCHES a conforming one (asserted after the counts
               // below): `slot_hole_invocable_in_space`, `slot_wrong_kind_refused` and
               // `slot_scalar_uninvocable`, on the shipped seam.
-              let slotCap = Capability.create "cap-slot" full Server (Returns.Value AnyString)
+              let slotCap = Capability.create "cap-slot" full (Returns.Value AnyString)
 
               let reg2 =
                   match CapabilityRegistry.register slotCap reg with

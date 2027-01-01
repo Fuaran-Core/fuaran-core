@@ -25,7 +25,6 @@ let private cap (id: string) (hi: int) : Capability =
         { Name = id
           Holes = [ hole hi ]
           Effect = Effect.pureDeterministic }
-        BuildTime
         (Returns.Value AnyString)
 
 let private query (id: string) : Query =

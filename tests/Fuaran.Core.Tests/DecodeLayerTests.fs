@@ -59,8 +59,7 @@ let private capabilities: Capability list =
           { Name = "sum"
             Holes = [ intHole "a"; intHole "b" ]
             Effect = effect }
-        Result = Returns.Value(IntRange(0, 200))
-        Placement = Server }
+        Result = Returns.Value(IntRange(0, 200)) }
       { Id = "label"
         Signature =
           { Name = "label"
@@ -68,8 +67,7 @@ let private capabilities: Capability list =
               [ { intHole "text" with
                     Kind = ValueHole(Enum [ "x"; "y" ]) } ]
             Effect = effect }
-        Result = Returns.Nothing
-        Placement = ClientIsland Fable } ]
+        Result = Returns.Nothing } ]
 
 /// Every `RootDecodeCode` with its case name, in declaration order (Phase 443).
 let private rootCases: (RootDecodeCode * string) list =

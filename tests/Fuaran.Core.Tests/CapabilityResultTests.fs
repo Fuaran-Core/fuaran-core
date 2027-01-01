@@ -21,7 +21,7 @@ let private sg: Signature =
 
 let private doc = Returns.Value(SlotTree(Some "doc"))
 
-let private capWith (id: string) (result: Returns) = Capability.create id sg Server result
+let private capWith (id: string) (result: Returns) = Capability.create id sg result
 
 let private registryOf (caps: Capability list) =
     caps

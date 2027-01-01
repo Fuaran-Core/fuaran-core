@@ -187,7 +187,7 @@ let private genRegistryPair
 
                 let result = if nothing = 0 then Returns.Nothing else Returns.Value space
 
-                let cap = Capability.create id sg Server result
+                let cap = Capability.create id sg result
 
                 match CapabilityRegistry.register cap preg, ModelCap.register rd (capToModel cap) mreg with
                 | Ok p', ModelCap.Ok m' ->
@@ -733,6 +733,7 @@ let private codecTally =
           "Refused"
           "WellFormed"
           "PayloadRefused"
+          "RetiredRefused"
           "Bytes"
           "Signatures"
           "Nodes"
@@ -740,15 +741,6 @@ let private codecTally =
     |> Tally.sets [ "Codes" ]
 
 let private codecDifferential (rd: ModelCap.readers) (seed: int) (trials: int) : Tally =
-    let placements =
-        [ BuildTime
-          Server
-          ClientDeclarative
-          Precomputed
-          ClientIsland Pyodide
-          ClientIsland Fable
-          ClientIsland Js ]
-
     let withEntry (k: int) (f: (string * JVal) list -> (string * JVal) list) (j: JVal) : JVal =
         let onHoles =
             List.map (fun (name, v) ->
@@ -784,14 +776,13 @@ let private codecDifferential (rd: ModelCap.readers) (seed: int) (trials: int) :
         //      two shapes only a hand-built entry had (a spaceless slot, a kind that is no hole kind's)
         //      cannot be built; the reader meets their documents below, as targeted mutations ----
         let sg, r1 = genCapSignature (sprintf "c%d" i) rng
-        let placement, r2 = ConfRng.choose placements r1
         // Phase 642: the declared result, both spellings — nothing on every fifth draw.
-        let space, r3 = genSpace r2
-        rng <- r3
+        let space, r2 = genSpace r1
+        rng <- r2
 
         let result = if i % 5 = 0 then Returns.Nothing else Returns.Value space
 
-        let cap = Capability.create (sprintf "cap-%d" i) sg placement result
+        let cap = Capability.create (sprintf "cap-%d" i) sg result
 
         let mcap = capToModel cap
         let j0 = CapabilityCodec.encodeJson cap
@@ -868,6 +859,15 @@ let private codecDifferential (rd: ModelCap.readers) (seed: int) (trials: int) :
                 withEntry k (List.map (fun (name, v) -> if name = "kind" then name, JStr "int" else name, v)) j0
                 :: docs
 
+        // ... and the member a declaration no longer has (Phase 711), planted in the encoding and in the
+        // last document above, which is usually wrong some other way too.
+        let retired (j: JVal) =
+            match j with
+            | JObj fs -> JObj(fs @ [ "placement", JObj [ "$type", JStr "server" ] ])
+            | other -> other
+
+        docs <- retired j0 :: retired (List.head docs) :: docs
+
         let readCapability (j: JVal) (tally: Tally) =
             let tally = Tally.bump "Documents" tally
             let p = CapabilityCodec.decodeJsonDetailedWith ReadPolicy.Lenient j
@@ -892,6 +892,10 @@ let private codecDifferential (rd: ModelCap.readers) (seed: int) (trials: int) :
                          | DecodeCode.MissingField, Some(PathSegment.Key("space" | "actionEffect")) -> true
                          | _ -> false)
                         "PayloadRefused"
+                    |> Tally.bumpIf
+                        (pe.Code = DecodeCode.UndeclaredMember
+                         && pe.Path = [ PathSegment.Key "placement" ])
+                        "RetiredRefused"
                     |> Differential.compareWith
                         decodeError
                         (fun ps ms ->
@@ -1465,6 +1469,11 @@ let tests =
                   (sprintf
                       "an entry without the member its kind needs was refused at that member (payloadRefused=%d)"
                       (n "PayloadRefused"))
+
+              Expect.equal
+                  (n "RetiredRefused")
+                  600
+                  "both documents carrying the retired member were refused at it, for every capability"
 
               Expect.isGreaterThan
                   (n "Bytes")

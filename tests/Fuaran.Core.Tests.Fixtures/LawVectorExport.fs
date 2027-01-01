@@ -183,8 +183,8 @@ module LawVectorExport =
                         Lo = lo
                         Hi = hi
                         Realized = realized
-                        Cap = Capability.create ("cap-" + string i) sg (ClientIsland Pyodide) result
-                        CapB = Capability.create ("cap-a" + string i) sg BuildTime result } ]
+                        Cap = Capability.create ("cap-" + string i) sg result
+                        CapB = Capability.create ("cap-a" + string i) sg result } ]
 
         let private argsJson (args: (string * string) list) : CorpusCell =
             args
@@ -327,6 +327,23 @@ module LawVectorExport =
               Input = [ "declaration", jstr declaration ]
               Expected = expected }
 
+        /// The retired member (Phase 711, D333): the first drawn declaration as a release before `0.50.0`
+        /// wrote it, and the same with no `id`, which pins that the retired member is refused first.
+        let private retiredVectors (drawn: Draw list) : Vector list =
+            let withPlacement (keep: string -> bool) (declaration: string) =
+                match Json.parse declaration with
+                | Ok(JObj fs) ->
+                    ("placement", JObj [ "$type", JStr "server" ])
+                    :: (fs |> List.filter (fst >> keep))
+                    |> JObj
+                    |> Canonical.write Rendering.CrossHost
+                | other -> failwithf "not a declaration: %A" other
+
+            let declaration = CapabilityCodec.encode (List.head drawn).Cap
+
+            [ refusedDeclaration "declaration-with-placement" (withPlacement (fun _ -> true) declaration)
+              refusedDeclaration "declaration-with-placement-first" (withPlacement ((<>) "id") declaration) ]
+
         /// One `pipelineTypeCheck` vector (Phase 642): a one-node pipeline calling the drawn capability
         /// with its declared output, type-checked against a registry holding the capability alone. No
         /// model is stamped here: the model's check runs beside production in the pipeline
@@ -394,7 +411,6 @@ module LawVectorExport =
                   Effect =
                     { Host = ReadsHost
                       Determinism = Effect.clock } }
-                Server
                 (Returns.Value(Document(Some "Receipt")))
 
         /// One document in its canonical text, and the same document spelled a second way: members
@@ -468,7 +484,10 @@ module LawVectorExport =
               pipelineCheck "document-pipeline-output-tree" cap call (SlotTree None) ]
 
         let internal allVectors () : Vector list =
-            draws () |> List.collect (fun d -> vectorsFor d @ resultVectorsFor d)
+            let drawn = draws ()
+
+            (drawn |> List.collect (fun d -> vectorsFor d @ resultVectorsFor d))
+            @ retiredVectors drawn
 
         let private description =
             "The (input, expected) pairs Fuaran.Core.Conformance.capabilityLaws draws from `seed` over "
@@ -487,7 +506,9 @@ module LawVectorExport =
             + "capability declares its `result`: IntRange(0, 999) on an even iteration and `{\"$type\":\"nothing\"}` on an "
             + "odd one. `declarationRefused` vectors expect the declaration reader to reject with a decode `code` and "
             + "the `path` to the fault: a declaration without `result` is MissingField at [result], and one whose result "
-            + "space is empty is OutOfRange at [result]. `pipelineTypeCheck` vectors register the capability alone and "
+            + "space is empty is OutOfRange at [result]. A declaration that still carries `placement`, which Phase 711 "
+            + "(DECISIONS.md D333) removed, is UndeclaredMember at [placement], before any other fault and whatever the "
+            + "reader's policy on a member it does not know. `pipelineTypeCheck` vectors register the capability alone and "
             + "type-check the given one-node pipeline: accept, or reject `pipelineOutputContradicts` naming the node "
             + "and the capability when the node's declared output does not admit the capability's result (or the "
             + "capability answers nothing)."
@@ -587,7 +608,6 @@ module LawVectorExport =
                       hole "s.note" (ValueHole AnyString) false
                       hole "onSave" (ActionHole Effect.pureDeterministic) false ]
                   Effect = Effect.pureDeterministic }
-                Server
                 Returns.Nothing
 
         let private declaration = CapabilityCodec.encode capability
@@ -727,7 +747,6 @@ module LawVectorExport =
                 { Name = id
                   Holes = holes
                   Effect = Effect.pureDeterministic }
-                Server
                 result
 
         /// The registry's three capabilities, in id order.
@@ -2981,7 +3000,6 @@ module LawVectorExport =
                   Effect =
                     { Effect.pureDeterministic with
                         Determinism = Effect.network } }
-                Server
                 (Returns.Value AnyString)
 
         let private feed: AdmittedQuery =

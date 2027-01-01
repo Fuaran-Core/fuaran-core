@@ -398,7 +398,7 @@ let private argsSig: Signature =
           hole "onSave" (ActionHole Effect.pureDeterministic) false ]
       Effect = Effect.pureDeterministic }
 
-let private argsCap = Capability.create "fill" argsSig Server Returns.Nothing
+let private argsCap = Capability.create "fill" argsSig Returns.Nothing
 
 let private refusals (r: Result<'T, DecodeError list>) : (DecodeCode * string) list =
     match r with

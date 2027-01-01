@@ -39,8 +39,6 @@ module internal SeamRefusalLaws =
     let readers: (string * (JVal -> Result<JVal, DecodeError>)) list =
         [ "invokeError", reader CapabilitySeamCodec.decodeInvokeError CapabilitySeamCodec.encodeInvokeError
           "invokeError/strict", reader CapabilitySeamCodec.decodeInvokeErrorStrict CapabilitySeamCodec.encodeInvokeError
-          "placement", reader CapabilitySeamCodec.decodePlacement CapabilitySeamCodec.encodePlacement
-          "placement/strict", reader CapabilitySeamCodec.decodePlacementStrict CapabilitySeamCodec.encodePlacement
           "deferred", reader (CapabilitySeamCodec.decodeDeferred str) (CapabilitySeamCodec.encodeDeferred JStr)
           "deferred/strict",
           reader (CapabilitySeamCodec.decodeDeferredStrict str) (CapabilitySeamCodec.encodeDeferred JStr)
@@ -199,56 +197,6 @@ module internal SeamRefusalLaws =
                   """{"$type":"holeUnderSlot","node":"n","x":1}"""
                   DecodeCode.UndeclaredMember
                   [ k "x" ]
-
-          // ---- Placement ----
-          for name, doc in
-              [ "buildTime", """{"$type":"buildTime"}"""
-                "server", """{"$type":"server"}"""
-                "clientDeclarative", """{"$type":"clientDeclarative"}"""
-                "clientIsland-pyodide", """{"$type":"clientIsland","island":"pyodide"}"""
-                "clientIsland-fable", """{"$type":"clientIsland","island":"fable"}"""
-                "clientIsland-js", """{"$type":"clientIsland","island":"js"}"""
-                "precomputed", """{"$type":"precomputed"}""" ] do
-              yield reads "placement" name doc
-          yield refused "placement" "unknown-tag" """{"$type":"moon"}""" DecodeCode.UnknownTag [ k "$type" ]
-          yield
-              refused "placement" "missing-island" """{"$type":"clientIsland"}""" DecodeCode.MissingField [ k "island" ]
-          yield
-              refused
-                  "placement"
-                  "unknown-island"
-                  """{"$type":"clientIsland","island":"lua"}"""
-                  DecodeCode.UnknownTag
-                  [ k "island" ]
-          yield
-              refused
-                  "placement"
-                  "island-not-a-string"
-                  """{"$type":"clientIsland","island":1}"""
-                  DecodeCode.WrongKind
-                  [ k "island" ]
-          yield
-              refused
-                  "placement/strict"
-                  "undeclared-member"
-                  """{"$type":"server","x":1}"""
-                  DecodeCode.UndeclaredMember
-                  [ k "x" ]
-          yield
-              refused
-                  "placement/strict"
-                  "undeclared-member-of-a-case"
-                  """{"$type":"clientIsland","island":"js","x":1}"""
-                  DecodeCode.UndeclaredMember
-                  [ k "x" ]
-          // A tag the union does not declare has no roster: the strict read answers as the lenient.
-          yield
-              refused
-                  "placement/strict"
-                  "unknown-tag-with-a-member"
-                  """{"$type":"moon","x":1}"""
-                  DecodeCode.UnknownTag
-                  [ k "$type" ]
 
           // ---- Deferred, over a string payload ----
           for name, doc in

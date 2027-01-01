@@ -78,7 +78,7 @@ let modelStamps: (string * (string * int)) list =
       "decode/decode-rejects.json", ("JsonParse", 8)
       "decode/decode-rejects.json", ("DecodeLayer", 28)
       "escape/string-escape.json", ("WireCanon", 1)
-      "laws/capability-laws.json", ("Capability", 96)
+      "laws/capability-laws.json", ("Capability", 98)
       "laws/capability-document-laws.json", ("Capability", 11)
       "laws/capability-gate-laws.json", ("Capability", 14)
       "laws/query-grant-laws.json", ("Query", 19)
@@ -95,7 +95,7 @@ let modelStamps: (string * (string * int)) list =
       "premises/string-model.json", ("JsonParse", 10)
       "refusals/codec-refusals.json", ("JsonParse", 59)
       "refusals/codec-refusals.json", ("WireColumn", 13)
-      "refusals/seam-refusals.json", ("Capability", 61)
+      "refusals/seam-refusals.json", ("Capability", 50)
       "refusals/seam-refusals.json", ("Query", 46) ]
 
 [<Tests>]

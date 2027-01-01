@@ -892,8 +892,8 @@ let tests =
               | Ok vectors ->
                   Expect.equal
                       (List.length vectors)
-                      (12 * LawVectorExport.Capabilities.iterations)
-                      "twelve vectors per declared iteration (Phase 642 added the two refusals, each beside its acceptance)"
+                      (12 * LawVectorExport.Capabilities.iterations + 2)
+                      "twelve vectors per declared iteration (Phase 642 added the two refusals, each beside its acceptance), and the retired member's two (Phase 711)"
 
                   let failures = vectors |> List.choose checkCapabilityVector
                   Expect.isEmpty failures (sprintf "%A" failures)

@@ -24,7 +24,7 @@ let private packBaseSig: Signature =
       Effect = Effect.pureDeterministic }
 
 let private packBaseEntry () : FunctionEntry =
-    FunctionRegistry.entry (Capability.create "doc-fn" packBaseSig BuildTime (Returns.Value(SlotTree(Some "doc"))))
+    FunctionRegistry.entry (Capability.create "doc-fn" packBaseSig (Returns.Value(SlotTree(Some "doc"))))
 
 let private packBaseReg () : FunctionRegistry<unit> =
     FunctionRegistry.empty
@@ -227,7 +227,7 @@ let tests =
                       "each copy is named by the slot it was composed through"
 
                   Expect.equal (Function.validate artw composed) (Ok()) "the artifact gate admits the composition"
-                  let cap = Capability.create "two" csg Server (Returns.Value AnyString)
+                  let cap = Capability.create "two" csg (Returns.Value AnyString)
 
                   Expect.isOk
                       (CapabilityRegistry.register cap CapabilityRegistry.empty<unit>)
@@ -334,7 +334,7 @@ let tests =
                       { Host = ReadsHost
                         Determinism = Set.ofList [ ClockFactor; RandomFactor ] } }
 
-              let cap = Capability.create "f" sg Server (Returns.Value AnyString)
+              let cap = Capability.create "f" sg (Returns.Value AnyString)
               let wire = CapabilityCodec.encode cap
               Expect.stringContains wire "\"determinism\":\"clock+random\"" "the set is written as its canonical label"
 
@@ -364,7 +364,7 @@ let tests =
                       { Host = ReadsHost
                         Determinism = Effect.network } }
 
-              let cap = Capability.create "score" sg Server (Returns.Value AnyString)
+              let cap = Capability.create "score" sg (Returns.Value AnyString)
               Expect.equal cap.Determinism Effect.network "determinism mirrors the signature effect"
               Expect.equal (Capability.determinismTag cap) "network" "tag matches the Phase 27 label"
 
@@ -383,7 +383,7 @@ let tests =
                           Required = false } ]
                     Effect = Effect.pureDeterministic }
 
-              let cap = Capability.create "f" sg ClientDeclarative (Returns.Value AnyString)
+              let cap = Capability.create "f" sg (Returns.Value AnyString)
               Expect.equal (Capability.validateArgs cap [ "n", "3" ]) (Ok()) "in-space accepted"
 
               match Capability.validateArgs cap [ "n", "9" ] with
@@ -413,7 +413,7 @@ let tests =
               Expect.equal slot.Space (Some(SlotTree(Some "para"))) "the slot is entered with its tree space"
               Expect.isTrue slot.Required "and stays required"
 
-              let cap = Capability.create "tpl-cap" sg Server (Returns.Value AnyString)
+              let cap = Capability.create "tpl-cap" sg (Returns.Value AnyString)
 
               let reg =
                   match CapabilityRegistry.register cap CapabilityRegistry.empty with
@@ -471,7 +471,7 @@ let tests =
                   "the literal pre-229 tool schema"
 
               let enc sg =
-                  CapabilityCodec.encode (Capability.create "tpl-cap" sg Server (Returns.Value AnyString))
+                  CapabilityCodec.encode (Capability.create "tpl-cap" sg (Returns.Value AnyString))
 
               Expect.isFalse ((enc derived).Contains "slotTree") "the derived space is not written"
 
@@ -501,7 +501,7 @@ let tests =
                     Holes = []
                     Effect = Effect.pureDeterministic }
 
-              let cap = Capability.create "k" sg Server (Returns.Value AnyString)
+              let cap = Capability.create "k" sg (Returns.Value AnyString)
               let k1 = Capability.invocationKey cap [ "a", "1"; "b", "2" ]
               let k2 = Capability.invocationKey cap [ "b", "2"; "a", "1" ]
               let k3 = Capability.invocationKey cap [ "a", "1"; "b", "3" ]
@@ -516,7 +516,6 @@ let tests =
                       { Name = id
                         Holes = []
                         Effect = Effect.pureDeterministic }
-                      Server
                       (Returns.Value AnyString)
 
               let reg =
@@ -571,8 +570,7 @@ let tests =
                       { Host = ReadsHost
                         Determinism = Effect.random } }
 
-              let cap =
-                  Capability.create "predict" sg (ClientIsland Pyodide) (Returns.Value AnyString)
+              let cap = Capability.create "predict" sg (Returns.Value AnyString)
 
               match CapabilityCodec.decode (CapabilityCodec.encode cap) with
               | Ok c2 -> Expect.equal c2 cap "capability declaration round-trips"
@@ -593,7 +591,7 @@ let tests =
                       { Host = ReadsHost
                         Determinism = Effect.random } }
 
-              let cap = Capability.create "f" sg Server (Returns.Value AnyString)
+              let cap = Capability.create "f" sg (Returns.Value AnyString)
               let wire = CapabilityCodec.encode cap
               // the honest wire carries a top-level "determinism":"random" (the capability object leads
               // with $type:capability); tamper only that one, leaving the nested signature effect intact
@@ -770,7 +768,7 @@ let actionHoleTests =
           testCase "an action-bearing signature round-trips through the capability codec"
           <| fun _ ->
               let sg = Function.signature artw "btn" (buttonTpl ())
-              let cap = Capability.create "btn" sg Server (Returns.Value AnyString)
+              let cap = Capability.create "btn" sg (Returns.Value AnyString)
 
               match CapabilityCodec.decode (CapabilityCodec.encode cap) with
               | Ok c2 -> Expect.equal c2 cap "action-bearing capability declaration round-trips"
@@ -1256,13 +1254,9 @@ let memoTests =
 
               let reg =
                   CapabilityRegistry.empty
-                  |> CapabilityRegistry.register (
-                      Capability.create "prod" prodSig BuildTime (Returns.Value(IntRange(0, 100)))
-                  )
+                  |> CapabilityRegistry.register (Capability.create "prod" prodSig (Returns.Value(IntRange(0, 100))))
                   |> Result.bind (
-                      CapabilityRegistry.register (
-                          Capability.create "cons" consSig BuildTime (Returns.Value(IntRange(0, 100)))
-                      )
+                      CapabilityRegistry.register (Capability.create "cons" consSig (Returns.Value(IntRange(0, 100))))
                   )
                   |> function
                       | Ok r -> CapabilityLookup.ofRegistry r
@@ -1335,7 +1329,6 @@ let memoTests =
                               Kind = ValueHole(IntRange(0, 1000))
                               Required = true } ]
                         Effect = Effect.pureDeterministic }
-                      Server
                       (Returns.Value(IntRange(0, 1000)))
 
               let lookup =
@@ -1567,7 +1560,6 @@ let private capOver (id: string) (holes: SigEntry list) : Capability =
         { Name = id
           Holes = holes
           Effect = Effect.pureDeterministic }
-        Server
         (Returns.Value(IntRange(0, 100)))
 
 [<Tests>]
@@ -1615,7 +1607,7 @@ let convergenceTests =
               | Error(RequiredHolesUnbound [ _ ]) -> ()
               | other -> failtestf "strict apply should demand the repeat, got %A" other
 
-              match Capability.validateArgs (Capability.create "rep" sg Server (Returns.Value AnyString)) [] with
+              match Capability.validateArgs (Capability.create "rep" sg (Returns.Value AnyString)) [] with
               | Error(RequiredArgsUnbound [ _ ]) -> ()
               | other -> failtestf "validateArgs should demand the repeat, got %A" other
 
@@ -1625,7 +1617,7 @@ let convergenceTests =
                   RNode.node "root" "doc" [ RNode.hole "r" "region" "rep" (RepeatHole AnyString) ]
 
               let cap =
-                  Capability.create "u" (Function.signature artw "u" unbounded) Server (Returns.Value AnyString)
+                  Capability.create "u" (Function.signature artw "u" unbounded) (Returns.Value AnyString)
 
               match CapabilityRegistry.register cap CapabilityRegistry.empty with
               | Error(NonTotalCapability("u", [ _ ])) -> ()
@@ -1666,8 +1658,7 @@ let convergenceTests =
               let c =
                   { Id = "clocked"
                     Signature = sg
-                    Result = Returns.Nothing
-                    Placement = Server }
+                    Result = Returns.Nothing }
 
               Expect.equal c.Determinism Effect.clock "derived from the signature"
               Expect.equal (Capability.determinismTag c) "clock" "and keyed by it"
@@ -1886,13 +1877,13 @@ let private sig307 holes : Signature =
 
 let private register307 (holes: SigEntry list) : Result<unit, InvokeError> =
     CapabilityRegistry.register
-        (Capability.create "c" (sig307 holes) Server (Returns.Value AnyString))
+        (Capability.create "c" (sig307 holes) (Returns.Value AnyString))
         CapabilityRegistry.empty
     |> Result.map ignore
 
 let private registerFn307 (holes: SigEntry list) : Result<unit, InvokeError> =
     FunctionRegistry.register
-        (FunctionRegistry.entry (Capability.create "c" (sig307 holes) Server (Returns.Value(SlotTree(Some "t")))))
+        (FunctionRegistry.entry (Capability.create "c" (sig307 holes) (Returns.Value(SlotTree(Some "t")))))
         FunctionRegistry.empty
     |> Result.map ignore
 
@@ -1933,11 +1924,7 @@ let private probes307: (string * SigEntry list * InvokeError) list =
 
 /// A capability over one integer hole, for the reader and duplicate checks.
 let private intCap307 =
-    Capability.create
-        "n"
-        (sig307 [ entry307 "n" (ValueHole(IntRange(-10, 10))) ])
-        Server
-        (Returns.Value(IntRange(-10, 10)))
+    Capability.create "n" (sig307 [ entry307 "n" (ValueHole(IntRange(-10, 10))) ]) (Returns.Value(IntRange(-10, 10)))
 
 [<Tests>]
 let validatedDeclarationTests =
@@ -2024,14 +2011,13 @@ let validatedDeclarationTests =
               Expect.isOk (register307 sg.Holes) "it registers"
               Expect.isOk (Canonical.tryWrite Rendering.CrossHost (Function.toJsonSchema sg)) "and its schema renders"
 
-              let cap = Capability.create "c" sg Server (Returns.Value AnyString)
+              let cap = Capability.create "c" sg (Returns.Value AnyString)
               Expect.equal (CapabilityCodec.tryEncode cap) (Ok(CapabilityCodec.encode cap)) "tryEncode is encode"
 
               let bad =
                   Capability.create
                       "c"
                       (sig307 [ entry307 "x" (ValueHole(FloatRange(0.0, infinity))) ])
-                      Server
                       (Returns.Value AnyString)
 
               Expect.isError (CapabilityCodec.tryEncode bad) "a non-finite bound is refused by the guarded encode"
@@ -2085,7 +2071,7 @@ let validatedDeclarationTests =
           <| fun _ ->
               let slot = entry307 "s" (SlotHole(Some "para"))
 
-              let c = Capability.create "c" (sig307 [ slot ]) Server (Returns.Value AnyString)
+              let c = Capability.create "c" (sig307 [ slot ]) (Returns.Value AnyString)
               Expect.equal (Capability.validateArgs c [ "s", """{"kind":"para"}""" ]) (Ok()) "a tree of its kind"
 
               Expect.equal
@@ -2096,11 +2082,7 @@ let validatedDeclarationTests =
           testCase "the capability decoder checks its $type and refuses an ill-formed signature"
           <| fun _ ->
               let good =
-                  Capability.create
-                      "c"
-                      (sig307 [ entry307 "n" (ValueHole(IntRange(0, 3))) ])
-                      Server
-                      (Returns.Value AnyString)
+                  Capability.create "c" (sig307 [ entry307 "n" (ValueHole(IntRange(0, 3))) ]) (Returns.Value AnyString)
 
               let text = CapabilityCodec.encode good
               Expect.equal (CapabilityCodec.decode text) (Ok good) "round trip"
@@ -2168,7 +2150,7 @@ let validatedDeclarationTests =
                     Holes = []
                     Effect = Effect.pureDeterministic }
 
-              let cap = Capability.create "k" sg Server (Returns.Value AnyString)
+              let cap = Capability.create "k" sg (Returns.Value AnyString)
 
               Expect.equal
                   (Capability.invocationKey cap [ "b", "2"; "a", "x\u0001y\u0010" ])
@@ -2247,14 +2229,10 @@ let validatedDeclarationTests =
 
           testCase "evalFrom refuses a reordered pipeline exactly as eval does"
           <| fun _ ->
-              let up = Capability.create "up" (sig307 []) Server (Returns.Value AnyString)
+              let up = Capability.create "up" (sig307 []) (Returns.Value AnyString)
 
               let down =
-                  Capability.create
-                      "down"
-                      (sig307 [ entry307 "x" (ValueHole AnyString) ])
-                      Server
-                      (Returns.Value AnyString)
+                  Capability.create "down" (sig307 [ entry307 "x" (ValueHole AnyString) ]) (Returns.Value AnyString)
 
               let lookup =
                   [ up; down ]
@@ -2315,9 +2293,7 @@ let readerAdmissionTests =
               let read =
                   [ for name, holes, expected in probes307 do
                         match
-                            CapabilityCodec.tryEncode (
-                                Capability.create "c" (sig307 holes) Server (Returns.Value AnyString)
-                            )
+                            CapabilityCodec.tryEncode (Capability.create "c" (sig307 holes) (Returns.Value AnyString))
                         with
                         | Error _ -> ()
                         | Ok text ->
@@ -2359,7 +2335,7 @@ let readerAdmissionTests =
               let holes = [ entry307 "r" (RepeatHole(IntRange(-1, 3))) ]
 
               let text =
-                  CapabilityCodec.encode (Capability.create "c" (sig307 holes) Server (Returns.Value AnyString))
+                  CapabilityCodec.encode (Capability.create "c" (sig307 holes) (Returns.Value AnyString))
 
               match
                   CapabilityCodec.decodeJsonDetailedWith
@@ -2440,53 +2416,6 @@ let private invokeRefusals528: (string * string) list =
       "{\"$type\":\"policyRefused\",\"policy\":\"p\",\"reason\":\"r\"}", "missing property: allowed"
       "{\"$type\":\"queryPolicyRefused\",\"allowed\":[],\"policy\":\"p\",\"reason\":\"r\"}",
       "unknown $type 'queryPolicyRefused'; expected one of 'noSuchCapability', 'duplicateCapability', 'unknownArg', 'argOutOfSpace', 'requiredArgsUnbound', 'uninvocableArg', 'bodyFailed', 'nonTotalCapability', 'illFormedCapability', 'duplicateArg', 'policyRefused', 'approvalRequired'" ]
-
-/// Every `Placement` case with the `placement` member a capability declaration writes for it.
-let private placementBaselines528: (Placement * string) list =
-    [ BuildTime, "{\"$type\":\"buildTime\"}"
-      Server, "{\"$type\":\"server\"}"
-      ClientDeclarative, "{\"$type\":\"clientDeclarative\"}"
-      ClientIsland Pyodide, "{\"$type\":\"clientIsland\",\"island\":\"pyodide\"}"
-      ClientIsland Fable, "{\"$type\":\"clientIsland\",\"island\":\"fable\"}"
-      ClientIsland Js, "{\"$type\":\"clientIsland\",\"island\":\"js\"}"
-      Precomputed, "{\"$type\":\"precomputed\"}" ]
-
-/// The declaration every placement refusal below is planted into, at its `placement` member.
-let private placementHost528 =
-    "{\"$type\":\"capability\",\"determinism\":\"deterministic\",\"id\":\"c\",\"placement\":{\"$type\":\"server\"},\"result\":{\"$type\":\"nothing\"},\"signature\":{\"effect\":{\"determinism\":\"deterministic\",\"host\":\"pure\"},\"holes\":[],\"name\":\"c\"}}"
-
-/// A planted `placement`, then the typed refusal under `Lenient` and under `Strict`, rendered as
-/// code, path and sentence (`DecodeError.render`).
-let private placementRefusals528: (string * string * string) list =
-    [ "{\"$type\":\"moon\"}",
-      "UnknownTag at $[\"placement\"][\"$type\"]: unknown $type 'moon'; expected one of 'buildTime', 'server', 'clientDeclarative', 'precomputed', 'clientIsland'",
-      "UnknownTag at $[\"placement\"][\"$type\"]: unknown $type 'moon'; expected one of 'buildTime', 'server', 'clientDeclarative', 'precomputed', 'clientIsland'"
-      "{\"$type\":\"clientIsland\"}",
-      "MissingField at $[\"placement\"][\"island\"]: missing property: island",
-      "MissingField at $[\"placement\"][\"island\"]: missing property: island"
-      "{\"$type\":\"clientIsland\",\"island\":\"lua\"}",
-      "UnknownTag at $[\"placement\"][\"island\"]: unknown case 'lua' of enum 'IslandKind'; expected one of 'pyodide', 'fable', 'js'",
-      "UnknownTag at $[\"placement\"][\"island\"]: unknown case 'lua' of enum 'IslandKind'; expected one of 'pyodide', 'fable', 'js'"
-      "{\"$type\":\"clientIsland\",\"island\":1}",
-      "WrongKind at $[\"placement\"][\"island\"]: expected string, got int",
-      "WrongKind at $[\"placement\"][\"island\"]: expected string, got int"
-      "{\"$type\":\"server\",\"x\":1}",
-      "OK",
-      "UndeclaredMember at $[\"placement\"][\"x\"]: undeclared member: 'x'; expected one of the members '$type'"
-      "{\"$type\":\"clientIsland\",\"island\":\"js\",\"x\":1}",
-      "OK",
-      "UndeclaredMember at $[\"placement\"][\"x\"]: undeclared member: 'x'; expected one of the members '$type', 'island'"
-      // Phase 551: a tag the union does not declare has no roster, so the strict read of an unknown tag
-      // that carries a member answers the lenient read's refusal, `UnknownTag` at `$type`.
-      "{\"$type\":\"moon\",\"x\":1}",
-      "UnknownTag at $[\"placement\"][\"$type\"]: unknown $type 'moon'; expected one of 'buildTime', 'server', 'clientDeclarative', 'precomputed', 'clientIsland'",
-      "UnknownTag at $[\"placement\"][\"$type\"]: unknown $type 'moon'; expected one of 'buildTime', 'server', 'clientDeclarative', 'precomputed', 'clientIsland'"
-      "{}",
-      "MissingField at $[\"placement\"][\"$type\"]: missing property: $type",
-      "MissingField at $[\"placement\"][\"$type\"]: missing property: $type"
-      "3",
-      "WrongKind at $[\"placement\"]: expected object, got int",
-      "WrongKind at $[\"placement\"]: expected object, got int" ]
 
 /// A `Deferred` document, then `decodeDeferred`'s answer and `decodeDeferredWith Strict`'s ("OK" for
 /// an accepted document), over a payload reader that takes a string.
@@ -2572,7 +2501,6 @@ let private netCap528 =
           Effect =
             { Host = ReadsHost
               Determinism = Effect.network } }
-        Server
         (Returns.Value AnyString)
 
 let private netReg528 =
@@ -2681,28 +2609,6 @@ let seamBaselineTests528 =
           <| fun _ ->
               for doc, refusal in invokeRefusals528 do
                   Expect.equal (CapabilityCodec.decodeInvokeError doc) (Error refusal) doc
-
-          testCase "every Placement case writes its pinned member and reads back"
-          <| fun _ ->
-              let host = CapabilityCodec.decode placementHost528 |> Result.toOption |> Option.get
-
-              for p, mem in placementBaselines528 do
-                  let doc = CapabilityCodec.encode { host with Placement = p }
-                  Expect.stringContains doc ("\"placement\":" + mem + ",") (sprintf "%A" p)
-                  Expect.equal (CapabilityCodec.decode doc |> Result.map _.Placement) (Ok p) (sprintf "%A" p)
-
-          testCase "a planted placement is refused with its pinned code and path, under both policies"
-          <| fun _ ->
-              let render policy doc =
-                  match CapabilityCodec.decodeDetailedWith policy doc with
-                  | Ok _ -> "OK"
-                  | Error e -> DecodeError.render e
-
-              for planted, lenient, strict in placementRefusals528 do
-                  let doc = placementHost528.Replace("{\"$type\":\"server\"}", planted)
-                  Expect.notEqual doc placementHost528 "the plant landed"
-                  Expect.equal (render ReadPolicy.Lenient doc) lenient ("lenient " + planted)
-                  Expect.equal (render ReadPolicy.Strict doc) strict ("strict " + planted)
 
           testCase "every Deferred case writes its pinned bytes, and its reader refuses as pinned"
           <| fun _ ->
@@ -2822,28 +2728,63 @@ let seamBaselineTests528 =
 
               Expect.equal (replay "1") (Ok(Ready "ok")) "the completion"
               Expect.equal (replay "2") (Error(ReplayFailure.Refused(BodyFailed "down"))) "the recorded refusal"
-              Expect.equal (replay "3") (Ok Pending) "the attempt that never settled"
+              Expect.equal (replay "3") (Ok Pending) "the attempt that never settled" ]
 
-          testCase "Phase 551: under Strict an undeclared placement member loses to a fault read before it"
+// ---- Phase 711 (D333): a capability declaration has no `placement` member ----
+
+/// The smallest declaration: no holes, no result.
+let private declaration711 =
+    "{\"$type\":\"capability\",\"determinism\":\"deterministic\",\"id\":\"c\",\"result\":{\"$type\":\"nothing\"},\"signature\":{\"effect\":{\"determinism\":\"deterministic\",\"host\":\"pure\"},\"holes\":[],\"name\":\"c\"}}"
+
+/// `declaration711` as a release before 0.50.0 wrote it, carrying `placement`.
+let private declarationWith711 (placement: string) =
+    declaration711.Replace("\"result\"", "\"placement\":" + placement + ",\"result\"")
+
+let private answer711 (policy: ReadPolicy) (doc: string) =
+    match CapabilityCodec.decodeDetailedWith policy doc with
+    | Ok _ -> "OK"
+    | Error e -> DecodeError.render e
+
+[<Tests>]
+let placementTests711 =
+    testList
+        "Phase 711 - a capability declaration has no placement"
+        [ testCase "a declaration without the member reads, and writes the same bytes"
           <| fun _ ->
-              // The placement's members are policed by its derived strict reader where it is read, after
-              // the declaration's `determinism`; so a document wrong at both is refused at `determinism`.
-              let doc =
-                  placementHost528
-                      .Replace(
-                          "\"capability\",\"determinism\":\"deterministic\"",
-                          "\"capability\",\"determinism\":\"network\""
-                      )
-                      .Replace("{\"$type\":\"server\"}", "{\"$type\":\"server\",\"x\":1}")
+              for policy in [ ReadPolicy.Lenient; ReadPolicy.Strict ] do
+                  Expect.equal
+                      (CapabilityCodec.decodeWith policy declaration711
+                       |> Result.map CapabilityCodec.encode)
+                      (Ok declaration711)
+                      (sprintf "%A" policy)
 
-              Expect.notEqual doc placementHost528 "the plants landed"
+          testCase "a document that carries placement is refused by name, whatever it holds, under both policies"
+          <| fun _ ->
+              let refusal =
+                  "UndeclaredMember at $[\"placement\"]: undeclared member: 'placement'; expected a capability declaration without 'placement', which 0.50.0 removed: a host keeps where a body runs in its own vocabulary"
 
-              Expect.equal
-                  (CapabilityCodec.decodeDetailedWith ReadPolicy.Strict doc
-                   |> Result.mapError DecodeError.render)
-                  (Error
-                      "OutOfRange at $[\"determinism\"]: out of range: capability determinism disagrees with signature effect: wire 'network' vs signature 'deterministic'; expected 'deterministic', the signature's determinism")
-                  "the earlier-read fault wins" ]
+              for placement in [ "{\"$type\":\"server\"}"; "{\"$type\":\"moon\"}"; "[]"; "3" ] do
+                  for policy in [ ReadPolicy.Lenient; ReadPolicy.Strict ] do
+                      Expect.equal
+                          (answer711 policy (declarationWith711 placement))
+                          refusal
+                          (sprintf "%A %s" policy placement)
+
+          testCase "the retired member is the refusal, before any other fault of the document"
+          <| fun _ ->
+              let doc = (declarationWith711 "{\"$type\":\"server\"}").Replace("\"id\":\"c\",", "")
+
+              for policy in [ ReadPolicy.Lenient; ReadPolicy.Strict ] do
+                  Expect.stringStarts
+                      (answer711 policy doc)
+                      "UndeclaredMember at $[\"placement\"]"
+                      (sprintf "%A" policy)
+
+          testCase "another undeclared member is still read past under Lenient"
+          <| fun _ ->
+              let doc = declaration711.Replace("\"result\"", "\"note\":1,\"result\"")
+              Expect.equal (answer711 ReadPolicy.Lenient doc) "OK" "Lenient"
+              Expect.stringStarts (answer711 ReadPolicy.Strict doc) "UndeclaredMember at $[\"note\"]" "Strict" ]
 
 // ---- Phase 712 (D281): a capability invocation binds by the hole's qualified name ----
 
@@ -2878,7 +2819,7 @@ let private ledger () : RNode * Signature =
     composedSig "ledger" (Function.compose artw "root/sa" frag outer)
 
 let private capOf (sg: Signature) : Capability =
-    Capability.create sg.Name sg Server (Returns.Value AnyString)
+    Capability.create sg.Name sg (Returns.Value AnyString)
 
 let private memberOf (name: string) (j: JVal) : JVal =
     match j with
@@ -2975,7 +2916,6 @@ let qualifiedNameTests =
                                   Kind = RepeatHole AnyString
                                   Required = false } ]
                             Effect = Effect.pureDeterministic }
-                          Server
                           (Returns.Value AnyString))
                       CapabilityRegistry.empty<unit>
                    |> Result.map ignore)
