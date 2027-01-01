@@ -85,8 +85,8 @@ jobs:
           echo "FUARAN_CORE_TSC=$RUNNER_TEMP/tsc/node_modules/typescript/lib/tsc.js" >> "$GITHUB_ENV"
       # The repo green gate — the same command contributors run locally, so CI and
       # local never diverge: tool restore + fantomas --check + build + tests + the adoption
-      # sample. No Fable compiler runs here (Phase 217): the "Fable-clean on encode AND decode"
-      # claim is gated in fuaran-dotnet's tests/core-fable/ (STABILITY.md "Fable cleanliness").
+      # sample. No Fable compiler runs in this job: `fable-smoke` below compiles the surface, and
+      # its values are gated in fuaran-dotnet's tests/core-fable/ (STABILITY.md "Fable cleanliness").
       #
       # FUARAN_CORE_CORPUS_FRESHNESS asks for the live-corpus leg (Phase 172); without it
       # every corpus-reading leg reports itself not asked for and CI would stop comparing
@@ -192,3 +192,19 @@ jobs:
         run: dotnet build tools/Fuaran.Core.Oracle.Cli/Fuaran.Core.Oracle.Cli.fsproj -c Release --nologo
       - name: Smoke test from Python (tests/oracle-smoke.py)
         run: python tests/oracle-smoke.py dotnet tools/Fuaran.Core.Oracle.Cli/bin/Release/net10.0/fuaran-core-oracle.dll
+
+  # Phase 800 — every package on the Fable surface is compiled under the Fable compiler the tool
+  # manifest pins, on every push, so a construct Fable does not support is red on the commit that
+  # adds it and not at a version cut (DECISIONS.md D332). A compile and nothing more: no JavaScript
+  # is run here. A job of its own, once per push, because Fable reads the sources and neither
+  # configuration of the `verify` matrix changes what it sees.
+  fable-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Compile the Fable surface (./tools/fable-smoke.ps1)
+        shell: pwsh
+        run: ./tools/fable-smoke.ps1

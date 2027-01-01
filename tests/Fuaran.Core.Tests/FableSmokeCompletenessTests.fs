@@ -2,7 +2,7 @@ module Fuaran.Core.Tests.FableSmokeCompletenessTests
 
 // ---------------------------------------------------------------------------
 // Phase 185 — the Fable surface's MEMBERSHIP is derived, not remembered.
-// Phase 217 — and the Fable COMPILER is not in this repository.
+// Phase 800 — and every package on it is compiled under Fable here, in CI.
 //
 // STABILITY.md's claim is "Fable-clean on encode AND decode" for every public
 // package. Which packages that claim covers was once a hand-maintained
@@ -12,15 +12,17 @@ module Fuaran.Core.Tests.FableSmokeCompletenessTests
 // `Fuaran.Core.Idl.Cli` were in neither.
 //
 // Phase 217 moved the compile and the value-parity run to the consumer that owns
-// a Fable toolchain (STABILITY.md "Fable cleanliness" names it), because the
-// compiler belongs in applications and in the language's .NET implementation,
-// not in the substrate. What stays HERE is the half that needs no Fable: the
-// DECLARATION of the surface. A packable project either ships the `fable/`
-// source distribution (the `Directory.Build.props` convention — which is what a
-// Fable consumer actually compiles, and so is the act of making the claim) or it
-// carries an entry in `fable-exclusions.json` (package, reason, the phase that
-// decided). A new packable project is a FAILING TEST NAMING IT at the moment it
-// is added, rather than a silent hole in a published claim.
+// a Fable toolchain. A construct Fable does not support was then seen only at a
+// version cut, so Phase 800 (DECISIONS.md D332) brought the COMPILE back:
+// `tools/fable-smoke.ps1` compiles the surface on every push. The value run stays
+// with that consumer (STABILITY.md "Fable cleanliness" names it). What this file
+// holds is the DECLARATION of the surface, and that the smoke compiles all of it.
+// A packable project either ships the `fable/` source distribution (the
+// `Directory.Build.props` convention — which is what a Fable consumer actually
+// compiles, and so is the act of making the claim) or it carries an entry in
+// `fable-exclusions.json` (package, reason, the phase that decided). A new
+// packable project is a FAILING TEST NAMING IT at the moment it is added, rather
+// than a silent hole in a published claim.
 //
 // Three things about the checks below are deliberate:
 //
@@ -36,12 +38,12 @@ module Fuaran.Core.Tests.FableSmokeCompletenessTests
 //    is therefore an ordinary exclusions entry (the C# facade carried one from
 //    Phase 128 until Phase 231 removed the package at `0.33.0`).
 //
-//  * "No Fable compiler here" is CHECKED, not asserted (217.F): no script or
-//    workflow in the repository invokes `dotnet fable`, the tool manifest does not
-//    carry it, and the only authored `Fable.Core` reference is the one library
-//    reference sanctioned by DECISIONS.md — `Fuaran.Core.Wire`'s, which powers
-//    its own `#if FABLE_COMPILER` float-layout arm and is the FIX for the recorded
-//    `Json.render` defect, not tooling.
+//  * The smoke derives the surface for itself, and the two derivations are held to
+//    one set, so neither can leave a package out alone. The compiler has ONE door:
+//    the smoke is the only script or workflow that invokes it. The only authored
+//    `Fable.Core` reference is the one library reference sanctioned by DECISIONS.md
+//    — `Fuaran.Core.Wire`'s, which powers its own `#if FABLE_COMPILER` float-layout
+//    arm and is the FIX for the recorded `Json.render` defect, not tooling.
 // ---------------------------------------------------------------------------
 
 open System.IO
@@ -204,18 +206,81 @@ let private repoFiles (extensions: string list) : string list =
 
     walk root
 
-/// A `dotnet fable` INVOCATION: the words on a line that is not a comment. Comments explaining why
-/// the compiler is not here are allowed to name it.
+/// A `dotnet fable` INVOCATION: the words on a line that is not a comment. A comment may name it.
 let private invokesFable (line: string) : bool =
     let t = line.TrimStart()
 
     not (t.StartsWith "#" || t.StartsWith "//" || t.StartsWith "<!--")
     && Regex.IsMatch(t, @"\bdotnet\s+fable\b")
 
+/// The compile smoke, repo-relative: the one script that invokes the compiler.
+let private smokeScript = "tools/fable-smoke.ps1"
+
+/// Run the smoke script with `args`, with `env` set in its environment.
+let private runSmoke (env: (string * string) list) (args: string list) : ChildProcess.Output =
+    let command =
+        ChildProcess.argv
+            "pwsh"
+            ([ "-NoProfile"; "-NonInteractive"; "-File"; Snapshots.repoFile smokeScript ]
+             @ args)
+
+    match
+        env
+        |> List.fold (fun c (name, value) -> ChildProcess.withEnv name value c) command
+        |> ChildProcess.run
+    with
+    | Ok o -> o
+    | Error why -> failtestf "the compile smoke did not launch: %s" why
+
+/// Run the smoke script over a tree built for one test, with a stand-in for `dotnet` ahead of the real
+/// one: it writes `written` under the output's `src/` and answers the compile with `exit`. The tree
+/// holds a package to compile (`Shipped`), one that is not packable and one that is excluded.
+let private runSmokeWithStandIn (exit: int) (written: string) : ChildProcess.Output =
+    let root =
+        Path.Combine(System.AppContext.BaseDirectory, "fable-smoke-fixture-" + System.Guid.NewGuid().ToString("N"))
+
+    let src, bin = Path.Combine(root, "src"), Path.Combine(root, "stand-in")
+
+    try
+        writeProject src "Shipped" "    <Compile Include=\"Shipped.fs\" />\n"
+        writeProject src "Unpublished" "    <IsPackable>false</IsPackable>\n"
+        writeProject src "Excluded" ""
+        File.WriteAllText(Path.Combine(root, "fable-exclusions.json"), """[ { "package": "Excluded" } ]""")
+        Directory.CreateDirectory bin |> ignore
+
+        File.WriteAllLines(
+            Path.Combine(bin, "dotnet.ps1"),
+            [ "if ($args[0] -ne 'fable') { exit 0 }"
+              "$out = $args[[Array]::IndexOf($args, '-o') + 1]"
+              sprintf "[void](New-Item -ItemType File -Force -Path (Join-Path $out 'src/%s'))" written
+              sprintf "exit %d" exit ]
+        )
+
+        let path =
+            bin
+            + string Path.PathSeparator
+            + System.Environment.GetEnvironmentVariable "PATH"
+
+        runSmoke [ "PATH", path ] [ "-Root"; root ]
+    finally
+        if Directory.Exists root then
+            Directory.Delete(root, true)
+
+/// The lines of the workflow job `name`: from its key to the next job's.
+let private jobLines (name: string) (workflow: string) : string list =
+    workflow.Replace("\r\n", "\n").Split '\n'
+    |> Array.toList
+    |> List.skipWhile (fun l -> l <> "  " + name + ":")
+    |> function
+        | [] -> []
+        | key :: rest ->
+            key
+            :: (rest |> List.takeWhile (fun l -> not (Regex.IsMatch(l, @"^ {0,2}[\w-]"))))
+
 let private fableCoreRefRe =
     Regex(@"<PackageReference\s+Include=""Fable\.Core""", RegexOptions.Compiled)
 
-/// The one sanctioned authored `Fable.Core` reference (DECISIONS.md, Phase 217).
+/// The one sanctioned authored `Fable.Core` reference (DECISIONS.md D332).
 let private sanctionedFableCoreRef =
     Path.Combine("src", "Fuaran.Core.Wire", "Fuaran.Core.Wire.fsproj")
 
@@ -417,35 +482,98 @@ let tests =
               Expect.equal stale [] "every fable-exclusions.json entry still describes the tree it sits in"
           }
 
-          // ---- 217.F — no Fable compiler in this repository, checked ----------------------
+          // ---- the surface is compiled here, all of it, by one script ---------------------
 
-          test "no script or workflow in this repository invokes dotnet fable" {
-              let offenders =
+          test "the compile smoke compiles exactly the packages that make the Fable claim" {
+              let o = runSmoke [] [ "-ListPackages" ]
+              Expect.equal o.Exit 0 (sprintf "%s -ListPackages: %s%s" smokeScript o.Stdout o.Stderr)
+
+              let compiled =
+                  o.Stdout.Split '\n'
+                  |> Array.toList
+                  |> List.map _.Trim()
+                  |> List.filter ((<>) "")
+
+              let claimed =
+                  packableProjects () |> List.filter _.ShipsFableSources |> List.map _.Name
+
+              Expect.isNonEmpty claimed "the surface was read"
+
+              Expect.equal
+                  (List.sort compiled)
+                  (List.sort claimed)
+                  "every package that ships the fable/ sources is compiled under Fable on every push, and no other"
+          }
+
+          test "CI runs the compile smoke, and nothing lets its failure pass" {
+              let job =
+                  File.ReadAllText(Snapshots.repoFile ".github/workflows/ci.yml")
+                  |> jobLines "fable-smoke"
+                  |> List.map _.Trim()
+
+              Expect.contains job ("run: ./" + smokeScript) "ci.yml's fable-smoke job runs the script, nullness off"
+
+              let excused =
+                  job
+                  |> List.filter (fun l -> l.StartsWith "if:" || l.StartsWith "continue-on-error:")
+
+              Expect.equal excused [] "the job is unconditional, and its red is the run's red"
+          }
+
+          test "the job reading is not vacuous — it stops at the next job and finds no job that is absent" {
+              let workflow =
+                  "jobs:\n  a:\n    steps:\n      - run: x\n\n  # about b\n  b:\n    if: y\n"
+
+              Expect.equal
+                  (jobLines "a" workflow)
+                  [ "  a:"; "    steps:"; "      - run: x"; ""; "  # about b" ]
+                  "one job"
+
+              Expect.equal (jobLines "c" workflow) [] "no such job"
+          }
+
+          test "the smoke's verdict is the compiler's exit code, whatever files it wrote" {
+              // Fable 5.0.0 writes every `.js` file and exits 1 on a source it cannot compile.
+              let failed = runSmokeWithStandIn 1 "Shipped/Shipped.js"
+              Expect.equal failed.Exit 1 (sprintf "exit 1 over a full output is red: %s%s" failed.Stdout failed.Stderr)
+              Expect.stringContains failed.Stdout "the Fable compile (exit 1)" "and it says which step failed"
+
+              let passed = runSmokeWithStandIn 0 "Shipped/Shipped.js"
+              Expect.equal passed.Exit 0 (sprintf "exit 0 is green: %s%s" passed.Stdout passed.Stderr)
+
+              Expect.stringContains
+                  passed.Stdout
+                  "1 packages compiled"
+                  "the unpackable and the excluded project are not compiled"
+
+              let unseen = runSmokeWithStandIn 0 "Shipped/Other.js"
+              Expect.equal unseen.Exit 1 "a source the compiler never saw is red, although it exited 0"
+              Expect.stringContains unseen.Stdout "Shipped/Shipped.fs" "and it is named"
+          }
+
+          test "one script invokes the Fable compiler, and it is the compile smoke" {
+              // A second invocation would be a second list of packages, and a second verdict to trust.
+              let invocations =
                   repoFiles [ ".ps1"; ".sh"; ".yml"; ".yaml"; ".cmd" ]
                   |> List.collect (fun f ->
                       File.ReadAllLines f
+                      |> Array.filter invokesFable
                       |> Array.toList
-                      |> List.indexed
-                      |> List.filter (snd >> invokesFable)
-                      |> List.map (fun (i, _) -> sprintf "%s:%d" (Path.GetRelativePath(root, f)) (i + 1)))
+                      |> List.map (fun _ -> Path.GetRelativePath(root, f).Replace('\\', '/')))
 
-              Expect.equal
-                  offenders
-                  []
-                  "the Fable compiler runs in the consumer that owns the toolchain (STABILITY.md \"Fable cleanliness\"), never here"
+              Expect.equal invocations [ smokeScript ] "the compiler is invoked once, by the smoke"
           }
 
-          test "the tool manifest does not carry the Fable compiler" {
-              let manifest = Snapshots.repoFile (Path.Combine(".config", "dotnet-tools.json"))
-              use doc = JsonDocument.Parse(File.ReadAllText manifest)
+          test "the tool manifest pins the Fable compiler the README names" {
+              use doc =
+                  JsonDocument.Parse(File.ReadAllText(Snapshots.repoFile ".config/dotnet-tools.json"))
 
-              let tools =
-                  match doc.RootElement.TryGetProperty "tools" with
-                  | true, t -> t.EnumerateObject() |> Seq.map _.Name |> Seq.toList
-                  | _ -> []
+              let pin =
+                  doc.RootElement.GetProperty("tools").GetProperty("fable").GetProperty("version").GetString()
 
-              Expect.isNonEmpty tools "the manifest was read (it carries fantomas at least)"
-              Expect.isFalse (tools |> List.contains "fable") "no `fable` local tool"
+              Expect.isTrue
+                  ((File.ReadAllText(Snapshots.repoFile "README.md")).Contains(sprintf "Fable compiler `%s`" pin))
+                  (sprintf "README.md names the compiler the smoke runs, `%s`" pin)
           }
 
           test "the only authored Fable.Core reference is the sanctioned library one" {
