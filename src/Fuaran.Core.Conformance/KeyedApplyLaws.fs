@@ -6,6 +6,11 @@ namespace Fuaran.Core
 
 module internal KeyedApplyLaws =
 
+    /// The arm a domain may declare unreachable (Phase 798): the one that asks whether rebuilding a keyed
+    /// holder's structural children leaves its keyed positions alone.
+    [<Literal>]
+    let keyedContainerArm = "keyed holder that can hold children"
+
     /// **The keyed witness reaches the apply path, certified** (Phase 286).
     ///
     /// Phase 189 let a domain DECLARE its keyed positions and certified the domain's own id check
@@ -49,11 +54,17 @@ module internal KeyedApplyLaws =
     /// **A witness that declares NO keyed position passes the keyed arms VACUOUSLY and the report
     /// says so**, in `keyedChildrenLaws`' words — while the identity law, which needs no
     /// declaration, is asserted all the same.
-    let keyedApplyLawsAt
+    ///
+    /// **A domain whose keyed holders hold no structural children** never reaches `keyedContainerArm`, whatever
+    /// its generator draws (Phase 798). It says so in `unreachable`, with its reason, and the guard stops
+    /// demanding that one arm. The run looks for a node that refutes it: among every node drawn, and among the
+    /// nodes the domain's own `PlaceKeyedChild` builds. An arm nobody declared is demanded as before.
+    let keyedApplyLawsWith
         (keyw: KeyedWitness<'Node, 'Id>)
         (nodew: NodeWitness<'Node, 'Id>)
         (idw: IdWitness<'Id>)
         (gen: OpGen<'Node, 'Id>)
+        (unreachable: (string * string) list)
         (runner: LawKit.Runner)
         (iterations: int)
         : LawResult list =
@@ -88,6 +99,7 @@ module internal KeyedApplyLaws =
 
         let mutable keyedHolders = 0
         let mutable keyedContainers = 0
+        let mutable containersMet = 0
         let mutable cleanInserts = 0
         let mutable keyedInTree = 0
         let mutable keyedInGraft = 0
@@ -132,6 +144,14 @@ module internal KeyedApplyLaws =
 
         let structuralKeysOf (n: 'Node) = nodew.Children n |> List.map keyOf
 
+        /// A keyed holder that holds structural children, or may: what the declaration says there is none of.
+        let meetContainer (n: 'Node) =
+            if
+                not (List.isEmpty (keyw.KeyedChildren n))
+                && (canHold n || not (List.isEmpty (nodew.Children n)))
+            then
+                containersMet <- containersMet + 1
+
         /// Place `id` in a keyed position of `n` through the domain's own `PlaceKeyedChild`.
         ///
         /// Deliberately NOT filtered to placements the declaration then reports (the filter
@@ -143,6 +163,7 @@ module internal KeyedApplyLaws =
             match keyw.PlaceKeyedChild n id with
             | Some rebuilt ->
                 placementsTaken <- placementsTaken + 1
+                meetContainer rebuilt
                 Some rebuilt
             | None -> None
 
@@ -161,6 +182,7 @@ module internal KeyedApplyLaws =
             let tree = rng.Draw gen.Tree
             let keyedNodes = Tree.preorder t tree
             let surfaceNodes = Tree.preorder nodew tree
+            List.iter meetContainer keyedNodes
 
             declaredKeyed <-
                 declaredKeyed
@@ -218,6 +240,7 @@ module internal KeyedApplyLaws =
             let taken = Tree.idsKeyed nodew keyw tree |> List.map idw.ToString |> Set.ofList
             let fresh = rng.Draw(gen.FreshNode taken)
             let freshId = nodew.Id fresh
+            List.iter meetContainer (Tree.preorder t fresh)
             let other = rng.Draw(gen.FreshNode(Set.add (idw.ToString freshId) taken))
             let holder = rng.Choose surfaceNodes
             let victim = rng.Choose surfaceNodes
@@ -464,6 +487,13 @@ module internal KeyedApplyLaws =
               keyedLock
               lockedSubtree ]
 
+        let declared, lines =
+            SampleAdequacy.settleUnreachable
+                runner.Family.Label
+                runner.Seed
+                [ keyedContainerArm, containersMet ]
+                unreachable
+
         if declaredKeyed = 0 && placementsTaken = 0 then
             // Vacuous BY DECLARATION for the keyed arms — the `keyedChildrenLaws` verdict, in its
             // words, as a `Declared` result beside the op-kind guard (Phase 515; it was prose on the
@@ -475,19 +505,21 @@ module internal KeyedApplyLaws =
                     "keyed position"
                     "the witness declares NO keyed position, so the keyed laws are vacuous BY DECLARATION"
                 LawKit.guard runner "op kind" kinds.Demands ]
+            @ lines
         else
+            let beside, demanded =
+                [ "node holding a keyed position", keyedHolders
+                  keyedContainerArm, keyedContainers
+                  "clean insert", cleanInserts
+                  "keyed in the tree, structural in the graft", keyedInTree
+                  "structural in the tree, keyed in the graft", keyedInGraft
+                  "keyed in the tree and in the graft", keyedBoth
+                  "accepted op over the keyed walk", acceptedKeyed
+                  "op writing under a locked keyed holder", lockedWrites
+                  "script admitted beside a lock", admittedScripts
+                  "script replacing a locked keyed node", replacedLocks ]
+                |> List.partition (fun (arm, _) -> Set.contains arm declared)
+
             LawKit.results cells
-            @ [ LawKit.guard
-                    runner
-                    "built arm and op kind"
-                    ([ "node holding a keyed position", keyedHolders
-                       "keyed holder that can hold children", keyedContainers
-                       "clean insert", cleanInserts
-                       "keyed in the tree, structural in the graft", keyedInTree
-                       "structural in the tree, keyed in the graft", keyedInGraft
-                       "keyed in the tree and in the graft", keyedBoth
-                       "accepted op over the keyed walk", acceptedKeyed
-                       "op writing under a locked keyed holder", lockedWrites
-                       "script admitted beside a lock", admittedScripts
-                       "script replacing a locked keyed node", replacedLocks ]
-                     @ kinds.Demands) ]
+            @ [ LawKit.guardBeside runner "built arm and op kind" (demanded @ kinds.Demands) beside ]
+            @ lines

@@ -692,7 +692,7 @@ module Propagation =
     /// refreshes from its prior state must return the table a fresh evaluation would; one whose prior
     /// is out of step with its source must recompute rather than trust it.
     ///
-    /// That premise is the domain's, and `Conformance.propagationEvaluatorLawsWith` samples it at the
+    /// That premise is the domain's, and `Conformance.propagationPriorLawsAt` samples it at the
     /// domain's own evaluator and edits. A value that carries a reuse cache (an incremental state
     /// beside a table) defines its equality over what it MEANS, not over the cache: the theorem's
     /// equality is the value type's.
