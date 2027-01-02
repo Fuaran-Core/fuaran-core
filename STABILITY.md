@@ -1138,7 +1138,8 @@ tolerance that lets a foreign document spell an absent member `null` without the
 **Enforced, not asserted — compiled here, run in `fuaran-dotnet` (DECISIONS.md D332).** Two gates hold
 the claim. `tools/fable-smoke.ps1`, in this repository's CI since Phase 800, compiles every package on
 the surface under the pinned Fable compiler on every push, with nullness off and with it on (Phase 793,
-D335); a construct that is not Fable-clean fails there. `fuaran-dotnet`'s `tests/core-fable/` has held it since Phase 217, run by that repository's
+D335; class internal); a construct that is not Fable-clean fails there. `fuaran-dotnet`'s
+`tests/core-fable/` has held it since Phase 217, run by that repository's
 Fable stage (`tests/fable-laws/fable-check.ps1`) and by its CI's `fable-portability` job. Its
 **compile leg** references every public package as restored, touches each one's encode/decode surface,
 and checks that every reference was actually transpiled. Its **value leg** is "The value leg" below.

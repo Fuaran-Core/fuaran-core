@@ -236,8 +236,8 @@ dotnet run --project tests/Fuaran.Core.Tests
 
 The "Fable-clean on encode **and** decode" claim is **gated, not asserted**. CI compiles every public
 package under Fable on every push, with nullness off and with it on (`pwsh ./tools/fable-smoke.ps1`, then with
-`-Nullness`, about two minutes each, and no stage of `./verify.ps1`), and the suite holds that list to the tree: a packable package ships the `fable/`
-sources and is compiled, or `fable-exclusions.json` says why not. Whether the compiled code computes
+`-Nullness`, about two minutes each, and no stage of `./verify.ps1`), and the suite holds that list
+to the tree: a packable package ships the `fable/` sources and is compiled, or `fable-exclusions.json` says why not. Whether the compiled code computes
 the same values is settled in `fuaran-dotnet`'s `tests/core-fable/`, which runs the
 `ParityVectors` (since `0.31.0`) table (Fuaran.Core.Conformance) on both pipelines, byte-compared.
 Every version cut cites a green run of that gate against the candidate packages first. See
