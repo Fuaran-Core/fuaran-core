@@ -3065,46 +3065,24 @@ let rec path_json : Prims.list<wire_seg>  ->  Prims.list<Capability.jval> = (fun
      end))
 
 
-let rec path_items : Prims.list<Capability.jval>  ->  FStar_Pervasives_Native.option<Prims.list<wire_seg>> = (fun ( xs  :  Prims.list<Capability.jval> ) -> (match (xs) with
-| [] -> begin
-     FStar_Pervasives_Native.Some ([])
+let step_of_j : Capability.decoder<wire_seg> = (fun ( el  :  Capability.jval ) -> (match (el) with
+| Capability.JStr (k) -> begin
+     Capability.Ok (WKey (k))
      end
-| (Capability.JStr (k))::t -> begin
-     (match ((path_items t)) with
-| FStar_Pervasives_Native.Some (p) -> begin
-     FStar_Pervasives_Native.Some ((WKey (k))::p)
+| Capability.JInt (i) -> begin
+      
+if (i >= (Prims.parse_int "0")) then begin
+     Capability.Ok (WIndex (i))
+     end else begin
+     Capability.Error ((Capability.refuse Capability.OutOfRange))
      end
-| FStar_Pervasives_Native.None -> begin
-     FStar_Pervasives_Native.None
-     end)
-     end
-| (Capability.JInt (i))::t -> begin
-     (match ((path_items t)) with
-| FStar_Pervasives_Native.Some (p) -> begin
-     FStar_Pervasives_Native.Some ((WIndex (i))::p)
-     end
-| FStar_Pervasives_Native.None -> begin
-     FStar_Pervasives_Native.None
-     end)
-     end
-| uu___ -> begin
-     FStar_Pervasives_Native.None
-     end))
-
-
-let path_of_j : Capability.decoder<Prims.list<wire_seg>> = (fun ( el  :  Capability.jval ) -> (match (el) with
-| Capability.JArr (xs) -> begin
-     (match ((path_items xs)) with
-| FStar_Pervasives_Native.Some (p) -> begin
-     Capability.Ok (p)
-     end
-| FStar_Pervasives_Native.None -> begin
-     Capability.Error ((Capability.refuse Capability.WrongKind))
-     end)
      end
 | uu___ -> begin
      Capability.Error ((Capability.refuse Capability.WrongKind))
      end))
+
+
+let path_of_j : Capability.decoder<Prims.list<wire_seg>> = (Capability.d_list step_of_j)
 
 
 let decode_error_json : wire_decode_error  ->  Capability.jval = (fun ( e  :  wire_decode_error ) -> Capability.JObj (((("code"), (Capability.JStr ((code_name e.we_code)))))::((("path"), (Capability.JArr ((path_json e.we_path)))))::((("expected"), (Capability.JStr (e.we_expected))))::((("message"), (Capability.JStr (e.we_message))))::[]))
@@ -3208,6 +3186,18 @@ let query_error_cases = (fun ( cc  :  column_codec<'r> ) -> ((("noSuchQuery"), (
 let query_error_of_j = (fun ( cc  :  column_codec<'r> ) -> (Capability.tag_dispatch (query_error_cases cc)))
 
 
+let rec path_carried : Prims.list<wire_seg>  ->  Prims.bool = (fun ( p  :  Prims.list<wire_seg> ) -> (match (p) with
+| [] -> begin
+     true
+     end
+| (WKey (uu___))::t -> begin
+     (path_carried t)
+     end
+| (WIndex (i))::t -> begin
+     ((i >= (Prims.parse_int "0")) && (path_carried t))
+     end))
+
+
 let query_error_carried : wire_query_error  ->  Prims.bool = (fun ( e  :  wire_query_error ) -> (match (e) with
 | QRefused (PredicateNotApplicable (p, uu___, uu___1)) -> begin
      (match ((predicate_tag_of p)) with
@@ -3220,6 +3210,9 @@ let query_error_carried : wire_query_error  ->  Prims.bool = (fun ( e  :  wire_q
      end
 | QPredicateNotHonoured (p) -> begin
      (literal_carried p)
+     end
+| QUnreadableArgs (err) -> begin
+     (path_carried err.we_path)
      end
 | uu___ -> begin
      true

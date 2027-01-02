@@ -3208,21 +3208,19 @@ let rec path_json (p:list wire_seg) : Tot (list C.jval) =
   | WKey k :: t -> C.JStr k :: path_json t
   | WIndex i :: t -> C.JInt i :: path_json t
 
-(* F#: `DecodePath.ofJson`'s items — `None` at the first item that is neither a string nor an
-   integer. *)
-let rec path_items (xs:list C.jval) : Tot (option (list wire_seg)) =
-  match xs with
-  | [] -> Some []
-  | C.JStr k :: t -> (match path_items t with Some p -> Some (WKey k :: p) | None -> None)
-  | C.JInt i :: t -> (match path_items t with Some p -> Some (WIndex i :: p) | None -> None)
-  | _ -> None
-
-(* F#: `decodeErrorOf`'s `path` reader — a value that is not a path is `WrongKind` at the value. *)
-let path_of_j : C.decoder (list wire_seg) =
+(* F#: `DecodePath.stepOfJson`, with the refusal `DecodeError.decoder` gives where it answers `None`:
+   an integer below zero is no index (`OutOfRange`), and a value that is neither a string nor an
+   integer is no step (`WrongKind`) — Phase 793, DECISIONS.md D335. *)
+let step_of_j : C.decoder wire_seg =
   fun el ->
     match el with
-    | C.JArr xs -> (match path_items xs with Some p -> C.Ok p | None -> C.Error (C.refuse C.WrongKind))
+    | C.JStr k -> C.Ok (WKey k)
+    | C.JInt i -> if i >= 0 then C.Ok (WIndex i) else C.Error (C.refuse C.OutOfRange)
     | _ -> C.Error (C.refuse C.WrongKind)
+
+(* F#: `DecodeError.decoder`'s `path` reader — the first bad step refused AT the step, and a value that
+   is no array `WrongKind` at the value: a list of steps, read as every list is. *)
+let path_of_j : C.decoder (list wire_seg) = C.d_list step_of_j
 
 (* F#: `DecodeError.toJson`. *)
 let decode_error_json (e:wire_decode_error) : Tot C.jval =
@@ -3321,13 +3319,22 @@ let query_error_cases (#r:Type) (cc:column_codec r) : list (string & C.decoder w
 (* F#: `QueryErrorWire.decoder`. *)
 let query_error_of_j (#r:Type) (cc:column_codec r) : C.decoder wire_query_error = C.tag_dispatch (query_error_cases cc)
 
+(* A path the reader reads back: no step is an index below zero. `DecodePath.toJson` writes one as it
+   stands and the reader refuses it, so the round trip below is conditional on this (Phase 793). *)
+let rec path_carried (p:list wire_seg) : Tot bool =
+  match p with
+  | [] -> true
+  | WKey _ :: t -> path_carried t
+  | WIndex i :: t -> i >= 0 && path_carried t
+
 (* A refusal the codec carries: a `predicateNotApplicable` names a predicate tag, an
-   `unreadableArgs` refusal carries a code, and a `predicateNotHonoured` predicate's literal is
-   carried. *)
+   `unreadableArgs` refusal carries a code and a path no index of which is negative, and a
+   `predicateNotHonoured` predicate's literal is carried. *)
 let query_error_carried (e:wire_query_error) : Tot bool =
   match e with
   | QRefused (PredicateNotApplicable p _ _) -> Some? (predicate_tag_of p)
   | QPredicateNotHonoured p -> literal_carried p
+  | QUnreadableArgs err -> path_carried err.we_path
   | _ -> true
 
 (* F#: `Query.invokePageWithArgs`'s answer to a resolver's `ResolveFault.PredicateUnsupported p`
@@ -3362,11 +3369,19 @@ let settled_predicate_own (detail:predicate -> string) (q:query) (p:predicate)
   : Lemma (QPredicateNotHonoured? (settle_pending_predicate detail q p) ==> mem p q.q_where)
   = unsupported_predicate_own detail q p
 
-let rec path_roundtrip (p:list wire_seg) : Lemma (path_items (path_json p) == Some p) =
-  match p with [] -> () | _ :: t -> path_roundtrip t
+let rec path_roundtrip (i:nat) (p:list wire_seg)
+  : Lemma (requires path_carried p) (ensures C.list_from step_of_j i (path_json p) == C.Ok p) (decreases p) =
+  match p with [] -> () | _ :: t -> path_roundtrip (i + 1) t
 
-let decode_error_roundtrip (e:wire_decode_error) : Lemma (decode_error_of_j (decode_error_json e) == C.Ok e) =
-  path_roundtrip e.we_path
+let decode_error_roundtrip (e:wire_decode_error)
+  : Lemma (requires path_carried e.we_path) (ensures decode_error_of_j (decode_error_json e) == C.Ok e) =
+  path_roundtrip 0 e.we_path
+
+(* ... and the hypothesis is needed: a path holding a negative index is refused at that index. *)
+let negative_index_refused (k:string) (i:int{i < 0})
+  : Lemma (path_of_j (C.JArr (path_json [WKey k; WIndex i]))
+           == C.Error (C.under (C.Index 1) (C.refuse C.OutOfRange))) =
+  ()
 
 (* THE REFUSAL ROUND TRIP (Phase 455), `query_error_roundtrip`: every `QueryError` the codec
    carries — the twenty-one cases, a decode refusal and a predicate inside them — reads back as itself. *)
@@ -3390,7 +3405,9 @@ let query_error_roundtrip (#r:Type) (cc:column_codec r) (e:wire_query_error)
     | _ -> ()
 #pop-options
 
-let path_sound () : Lemma (C.sound path_of_j) = C.sound_intro path_of_j (fun x -> ())
+let path_sound () : Lemma (C.sound path_of_j) =
+  C.sound_intro step_of_j (fun x -> ());
+  C.list_sound step_of_j
 
 let decode_error_sound () : Lemma (C.sound decode_error_of_j) =
   C.str_sound (); tagged_sound code_of_name; path_sound ();

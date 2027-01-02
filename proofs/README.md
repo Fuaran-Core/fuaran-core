@@ -2049,7 +2049,7 @@ and that NEITHER entry point reports as malformed JSON (section 13).
 
   _With:_ `surrogate_refusals`.
 
-  _Boundary:_ That a raw unit's class is what the host's bridge says it is rides `parser-alphabet-bridge`, and is not proved here.
+  _Boundary:_ That a raw unit's class is what the host's bridge says it is rides `parser-alphabet-bridge`, and is not proved here. The parser modelled is the one under `SurrogatePolicy.Refuse`, which `Json.parse` and every named policy but `ReadOptions.replacingSurrogates` read by: the opt-in reading of an unpaired surrogate's escape as U+FFFD is outside the model, and `JsonReaderTests` holds it to a reference reading over every string body of up to four pieces (Phase 793).
 
 - <a id="row-parser-number-grammar"></a>**`parser-number-grammar`** — `number_grammar_is_checked_first` · fuaran-core#306
 
@@ -4061,7 +4061,9 @@ over a page's rows), and a `Ready` answer the verdict refuses is `ExecutionFaile
 
 - <a id="row-query-codec-error-roundtrip"></a>**`query-codec-error-roundtrip`** — `query_error_roundtrip` · fuaran-core#455
 
-  `QuerySeamCodec.decodeQueryError` after `encodeQueryError` (the codec derived from the union's IDL declaration) reads back exactly, for every `QueryError` the codec carries — all twenty-one cases, as `wire_query_error` (the sixteen of the model's `query_error` under `QRefused`, `IllFormedSource` among them, and the policy gate's two, `UnreadableArgs` with its decode refusal whole, and the typed resolver's two), with a decode refusal (`decode_error_roundtrip`, its path through `DecodePath.toJson` / `ofJson`) and a predicate inside them (`query_error_roundtrip`).
+  `QuerySeamCodec.decodeQueryError` after `encodeQueryError` (the codec derived from the union's IDL declaration) reads back exactly, for every `QueryError` the codec carries — all twenty-one cases, as `wire_query_error` (the sixteen of the model's `query_error` under `QRefused`, `IllFormedSource` among them, and the policy gate's two, `UnreadableArgs` with its decode refusal whole, and the typed resolver's two), with a decode refusal whose path holds no negative index (`decode_error_roundtrip`, its path through `DecodePath.toJson` and the decoder's own steps) and a predicate inside them (`query_error_roundtrip`). The hypothesis is needed: a path holding a negative index is written and then refused `OutOfRange` at that index (`negative_index_refused`).
+
+  _With:_ `negative_index_refused`.
 
   _Boundary:_ Only the cases the codec carries, within the model at the `JVal`; the correspondence to production is the differential's (`query-codec-differential`) and the extractor's (premise `extractor-and-compiler-trusted`).
 
