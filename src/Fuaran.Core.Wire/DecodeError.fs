@@ -205,16 +205,15 @@ module DecodeError =
             | other -> Error(wrongKind "string" other)
 
         let code (v: JVal) =
-            match v with
-            | JStr s ->
+            str v
+            |> Result.bind (fun s ->
                 match codes |> List.tryFind (fun c -> codeName c = s) with
                 | Some c -> Ok c
                 | None ->
                     let known =
                         codes |> List.map (fun c -> "'" + codeName c + "'") |> String.concat ", "
 
-                    Error(make DecodeCode.UnknownTag ("one of " + known) ("value '" + s + "'"))
-            | other -> Error(wrongKind "string" other)
+                    Error(make DecodeCode.UnknownTag ("one of " + known) ("value '" + s + "'")))
 
         let path (v: JVal) =
             let rec steps (i: int) (acc: PathSegment list) (items: JVal list) =
