@@ -178,7 +178,9 @@ module DecodeError =
 
     /// `toJson`'s form read back (Phase 551; it was a private reader of the query seam's, which journals a
     /// refusal inside `QueryError.UnreadableArgs`): `code` one of `codes` by `codeName`, `path` a decode
-    /// path (`DecodePath.ofJson`), `expected` and `message` strings, read in that order. The stored
+    /// path (`DecodePath.ofJson`), `expected` and `message` strings, read in that order. A path is refused
+    /// AT its first bad step (Phase 793): `WrongKind` for one that is neither a string nor an integer,
+    /// `OutOfRange` for a negative index; a `path` that is no array is `WrongKind` at the member. The stored
     /// `message` is read back VERBATIM, never re-projected from the code (D188), so a refusal journalled
     /// before a sentence moved replays as it was written. Each refusal is the one `Decoder.field`,
     /// `Decoder.oneOf` and `Decoder.str` give, written here because this file compiles before `Decoder`.
@@ -215,9 +217,24 @@ module DecodeError =
             | other -> Error(wrongKind "string" other)
 
         let path (v: JVal) =
-            match DecodePath.ofJson v with
-            | Some p -> Ok p
-            | None -> Error(make DecodeCode.WrongKind "an array of member names and item indices" "not a decode path")
+            let rec steps (i: int) (acc: PathSegment list) (items: JVal list) =
+                match items with
+                | [] -> Ok(List.rev acc)
+                | item :: rest ->
+                    match DecodePath.stepOfJson item, item with
+                    | Some s, _ -> steps (i + 1) (s :: acc) rest
+                    | None, JInt n ->
+                        Error(
+                            under
+                                (PathSegment.Index i)
+                                (make DecodeCode.OutOfRange "an index of zero or more" (string n))
+                        )
+                    | None, other ->
+                        Error(under (PathSegment.Index i) (wrongKind "a member name or an item index" other))
+
+            match v with
+            | JArr items -> steps 0 [] items
+            | _ -> Error(make DecodeCode.WrongKind "an array of member names and item indices" "not a decode path")
 
         field "code" code
         |> Result.bind (fun c ->

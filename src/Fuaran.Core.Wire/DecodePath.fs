@@ -50,7 +50,8 @@ module DecodePath =
         go path doc
 
     /// A path as a JSON array — a key as a string, an index as an integer. The form a conformance
-    /// vector carries, so no host parses a rendered path back.
+    /// vector carries, so no host parses a rendered path back. Total: a negative index, which names
+    /// nothing in any document, is written as it stands and `ofJson` refuses it (DECISIONS.md D335).
     let toJson (path: PathSegment list) : JVal =
         path
         |> List.map (function
@@ -58,16 +59,20 @@ module DecodePath =
             | PathSegment.Index i -> JInt i)
         |> JArr
 
-    /// The inverse of `toJson`; `None` for anything but an array of strings and integers.
+    /// One step as `toJson` writes it: a string, or an integer of zero or more; `None` for any other value.
+    let internal stepOfJson (v: JVal) : PathSegment option =
+        match v with
+        | JStr k -> Some(PathSegment.Key k)
+        | JInt i when i >= 0 -> Some(PathSegment.Index i)
+        | _ -> None
+
+    /// The inverse of `toJson`, over every path whose indices are zero or more; `None` for anything but
+    /// an array of strings and such integers. `DecodeError.decoder` refuses what this answers `None` for,
+    /// and says where.
     let ofJson (v: JVal) : PathSegment list option =
         match v with
         | JArr items ->
-            let steps =
-                items
-                |> List.map (function
-                    | JStr k -> Some(PathSegment.Key k)
-                    | JInt i -> Some(PathSegment.Index i)
-                    | _ -> None)
+            let steps = items |> List.map stepOfJson
 
             if List.forall Option.isSome steps then
                 Some(List.choose id steps)
