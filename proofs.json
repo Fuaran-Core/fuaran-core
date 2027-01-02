@@ -4714,7 +4714,7 @@
       "id": "parser-accepts-only-well-formed-strings",
       "level": "proved",
       "statement": "WHAT THE PARSER ADMITS IS WELL-FORMED UTF-16. Whatever document it is given, under either null policy and at any cap, a value `Json.parse` returns holds no string and no member key in which a high surrogate is not followed at once by a low one or a low one does not follow a high one (`parse_accepts_only_well_formed_strings`, a mutual induction over the descent; `parse_string_accepts_only_well_formed` at one string). It is the hypothesis of `canonical-digest-preimage-injective`, proved of everything the parser admits. The model has no code points and needs none: whether a unit is a surrogate is read off what SPELLS it — a raw unit by its constructor, a `\\uXXXX` escape by its first two hex digits, a short escape never — and `string_body` carries production's `pendingHigh`. `surrogate_refusals` pins seven witnesses with the kind, the message and the position production reports.",
-      "boundary": "That a raw unit's class is what the host's bridge says it is rides `parser-alphabet-bridge`, and is not proved here. The parser modelled is the one under `SurrogatePolicy.Refuse`: the opt-in reading of an unpaired surrogate's escape as U+FFFD (Phase 793) is outside the model.",
+      "boundary": "That a raw unit's class is what the host's bridge says it is rides `parser-alphabet-bridge`, and is not proved here. The parser modelled is the one under `SurrogatePolicy.Refuse`: the opt-in reading of an unpaired surrogate's escape as U+FFFD is outside the model.",
       "phase": "fuaran-core#306",
       "evidence": {
         "theorem": "parse_accepts_only_well_formed_strings",
