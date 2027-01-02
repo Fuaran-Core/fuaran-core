@@ -733,7 +733,7 @@ module Reader =
         match Json.documentBytesBreach options.Limits input with
         | Some breach -> Error(DecodeError.ofJsonRefusal breach)
         | None ->
-            let s = Json.Scanner(options.Null, options.Limits, input)
+            let s = Json.Scanner(options, input)
             let r = Reader(s)
 
             try

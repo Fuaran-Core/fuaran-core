@@ -28,8 +28,9 @@ type JsonErrorKind =
     /// A `\u` escape had fewer than four characters left before the input ended.
     | TruncatedUnicodeEscape
     /// A backslash followed by a character outside the JSON escape set, a string that is not
-    /// well-formed UTF-16 (a lone or ill-ordered surrogate, raw or escaped), OR a raw C0 control
-    /// character (U+0000 to U+001F) inside a string, which the grammar requires escaped (Phase 462).
+    /// well-formed UTF-16 (a lone or ill-ordered surrogate, raw, or escaped under
+    /// `SurrogatePolicy.Refuse`), OR a raw C0 control character (U+0000 to U+001F) inside a string, which
+    /// the grammar requires escaped (Phase 462).
     | BadEscape
     /// A `\u` escape held a character that is not a hex digit (either case is accepted).
     | BadHexDigit
@@ -89,6 +90,25 @@ type NullPolicy =
     /// every later index). Array-position tolerance, if a consumer ever surfaces a genuine need for
     /// it, is a deliberate extension — not a thing this case quietly already does.
     | EraseMemberNull
+
+/// The **read-side** policy for a string ESCAPE that names an unpaired surrogate (Phase 793,
+/// DECISIONS.md D335): `\uD800` with no low surrogate straight after it, or `\uDC00` with no high one
+/// before it. JSON's grammar admits such an escape, and it names no character.
+///
+/// Only an escape is governed. A surrogate pair is a pair under either case, whichever spelling each half
+/// arrived in, and a RAW unpaired surrogate is refused (`BadEscape`) under both: no UTF-8 document holds
+/// one. Like `NullPolicy` this is a read normalisation and never an emission: a value read under either
+/// case is well-formed UTF-16, and the guarded writers go on refusing a string that is not.
+[<RequireQualifiedAccess>]
+type SurrogatePolicy =
+    /// The string is refused, `BadEscape`. The pinned default, and what every read under
+    /// `ReadOptions.strict` does.
+    | Refuse
+    /// Each such escape is read as one `U+FFFD`, the replacement character, in a string and in a member
+    /// name alike; a bound counts it as one code point, and two names that become equal are a
+    /// `DuplicateMember`. For a reader whose own specification asks for it. Distinct documents then read as
+    /// one value, so a digest over the value does not tell them apart.
+    | ReplaceEscapes
 
 /// Which bound a limit breach passed (Phase 465) — one case per field of `JsonLimits`.
 [<RequireQualifiedAccess>]
@@ -195,8 +215,8 @@ module JsonLimits =
           MaxObjectMembers = System.Int32.MaxValue
           MaxDocumentBytes = System.Int32.MaxValue }
 
-/// What a read reads under (Phase 519): the null policy and the limits record — the two
-/// parameters that change what a read accepts, and the only two. Every reader takes one:
+/// What a read reads under (Phase 519): the null policy, the limits record and (Phase 793) the surrogate
+/// policy — the parameters that change what a read accepts, and the only ones. Every reader takes one:
 /// `Json.read`, `Reader.read` and `Decoder.parse`; `Json.parse` reads under `ReadOptions.strict`.
 type ReadOptions =
     {
@@ -204,21 +224,31 @@ type ReadOptions =
         Null: NullPolicy
         /// The bounds the read enforces on the way down.
         Limits: JsonLimits
+        /// What an escape of an unpaired surrogate does (`SurrogatePolicy.Refuse` refuses the string).
+        Surrogates: SurrogatePolicy
     }
 
 /// The named read options (Phase 519).
 [<RequireQualifiedAccess>]
 module ReadOptions =
-    /// The pinned default: every `null` refused, the parser's own nesting cap of 512 and no other
-    /// bound (`JsonLimits.depthOnly 512`).
+    /// The pinned default: every `null` and every unpaired surrogate refused, the parser's own nesting cap
+    /// of 512 and no other bound (`JsonLimits.depthOnly 512`).
     let strict: ReadOptions =
         { Null = RejectNull
-          Limits = JsonLimits.depthOnly 512 }
+          Limits = JsonLimits.depthOnly 512
+          Surrogates = SurrogatePolicy.Refuse }
 
     /// `strict` with an object-member `null` erased to absence (`NullPolicy.EraseMemberNull`) — the
     /// read a consumer of a foreign, spec-conformant document that spells absent members `null`
     /// reaches for. A bare or array-element `null` is still refused by name.
     let tolerantOfNull: ReadOptions = { strict with Null = EraseMemberNull }
+
+    /// `strict` with an escape of an unpaired surrogate read as `U+FFFD`
+    /// (`SurrogatePolicy.ReplaceEscapes`, Phase 793) — for a reader whose specification gives such an
+    /// escape that reading. A raw unpaired surrogate is still refused.
+    let replacingSurrogates: ReadOptions =
+        { strict with
+            Surrogates = SurrogatePolicy.ReplaceEscapes }
 
 /// The kind of the value due at a reader's cursor, read from its first significant character
 /// without consuming it (Phase 467: `Reader.peek`). One case per kind of JSON value, the `null`
@@ -965,6 +995,20 @@ module Json =
               Fields = ResizeArray<string * JVal>()
               Names = MemberNames() }
 
+    // The string token at `start`, read as `surrogates` says (Phase 793). `readStringReplacing` is internal
+    // to `Fuaran.Core.Text`, so it is named only here, from a `NoInlining` function (DECISIONS.md D129).
+    [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+    let private stringToken
+        (surrogates: SurrogatePolicy)
+        (input: string)
+        (start: int)
+        (maxCodePoints: int)
+        (scratch: System.Text.StringBuilder)
+        : Result<struct (string * int), JsonStringRefusal> =
+        match surrogates with
+        | SurrogatePolicy.Refuse -> JsonSyntax.readString input start maxCodePoints scratch
+        | SurrogatePolicy.ReplaceEscapes -> JsonSyntax.readStringReplacing input start maxCodePoints scratch
+
     /// The ONE grammar (Phase 368): the scanner `read` reads a document with, and the only one
     /// `Reader` reads with. Every routine below is the parser's own: the whitespace and
     /// value-start rule, the string reader (by runs, Phase 366), the number reader (the JSON number
@@ -981,10 +1025,11 @@ module Json =
     /// the `Depth` breach), so every reader reports one refusal the one way (Phase 519). Under
     /// `JsonLimits.depthOnly` none of the three other bounds can fire.
     [<Sealed>]
-    type internal Scanner
-        (policy: NullPolicy, limits: JsonLimits, input: string, admitted: System.Collections.Generic.HashSet<int>) =
+    type internal Scanner(options: ReadOptions, input: string, admitted: System.Collections.Generic.HashSet<int>) =
+        let limits = options.Limits
+
         let tolerateMemberNull =
-            match policy with
+            match options.Null with
             | RejectNull -> false
             | EraseMemberNull -> true
 
@@ -1077,12 +1122,14 @@ module Json =
         // kind and sentence — the ill-formed string and the raw control as `BadEscape`, the kind that
         // already names "this string's content is not well-formed" — and the string bound's breach
         // after the unit that would be its `max + 1`-th code point (Phase 465).
+        // Under `SurrogatePolicy.ReplaceEscapes` an escape of an unpaired surrogate never reaches that
+        // refusal (Phase 793).
         let stringBuffer = System.Text.StringBuilder()
 
         let parseString () : string =
             expect '"'
 
-            match JsonSyntax.readString input (i - 1) limits.MaxStringLength stringBuffer with
+            match stringToken options.Surrogates input (i - 1) limits.MaxStringLength stringBuffer with
             | Ok(struct (value, stop)) ->
                 i <- stop
                 value
@@ -1545,8 +1592,8 @@ module Json =
             else
                 Ok v
 
-        /// The scanner every read runs: no null is admitted but by `policy`.
-        new(policy: NullPolicy, limits: JsonLimits, input: string) = Scanner(policy, limits, input, null)
+        /// The scanner every read runs: no null is admitted but by `options.Null`.
+        new(options: ReadOptions, input: string) = Scanner(options, input, null)
 
         member _.Length = n
         member _.Pos = i
@@ -1660,23 +1707,23 @@ module Json =
             None
 
     /// THE READ (Phase 519; the limited parse of Phase 465): the one parse every other reader is
-    /// over. `options.Null` decides what a `null` token does; `options.Limits` bounds the read, every
-    /// bound enforced on the way down — the document-bytes bound before a character is read, the
-    /// depth cap at each container, and the string, array and object bounds before the unit, item or
-    /// member they guard is read. A refusal is the parser's native answer: `Malformed` with the
+    /// over. `options.Null` decides what a `null` token does, and `options.Surrogates` what an escape of an
+    /// unpaired surrogate does; `options.Limits` bounds the read, every bound enforced on the way down —
+    /// the document-bytes bound before a character is read, the depth cap at each container, and the
+    /// string, array and object bounds before the unit, item or member they guard is read. A refusal is the parser's native answer: `Malformed` with the
     /// classified kind, message and position when the text is not JSON, `LimitExceeded` naming the
     /// limit, its declared value, the path and the position when a bound was passed — the depth cap
     /// included, at the container opened at it (DECISIONS.md D159; never malformed). The first
     /// fault in document order wins, so a breach outranks malformed text after it and malformed text
     /// outranks a breach after IT.
     ///
-    /// `ReadOptions.strict` (`RejectNull`, the cap `defaultMaxDepth` and no other bound) is what
-    /// `parse` reads under. The VALUES of a wire's limits are the host's own specification's
+    /// `ReadOptions.strict` (`RejectNull`, `SurrogatePolicy.Refuse`, the cap `defaultMaxDepth` and no other
+    /// bound) is what `parse` reads under. The VALUES of a wire's limits are the host's own specification's
     /// (DECISIONS.md D84, refined by D159); `Decoder.parse` is the typed-decode form of this call.
     let read (options: ReadOptions) (input: string) : Result<JVal, JsonRefusal> =
         match documentBytesBreach options.Limits input with
         | Some breach -> Error breach
-        | None -> Scanner(options.Null, options.Limits, input).Document()
+        | None -> Scanner(options, input).Document()
 
     /// `read` with the `null` tokens at `admitted` (0-based positions of their `n`) admitted as
     /// values whatever `options.Null` says — the re-scan `Reader.read` runs after a shape mismatch,
@@ -1691,7 +1738,7 @@ module Json =
         : Result<JVal, JsonRefusal> =
         match documentBytesBreach options.Limits input with
         | Some breach -> Error breach
-        | None -> Scanner(options.Null, options.Limits, input, admitted).Document()
+        | None -> Scanner(options, input, admitted).Document()
 
     /// Render a `JsonError` as the byte-identical legacy string (`"not valid JSON: <msg> at
     /// position <pos>"`) that `parse` has always returned. Internal since Phase 310: the typed

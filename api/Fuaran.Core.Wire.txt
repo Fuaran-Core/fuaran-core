@@ -28,6 +28,7 @@ attribute Fuaran.Core.ReaderModule RequireQualifiedAccess
 attribute Fuaran.Core.RenderFaultClass RequireQualifiedAccess
 attribute Fuaran.Core.RenderFaultModule RequireQualifiedAccess
 attribute Fuaran.Core.RootDecodeCode RequireQualifiedAccess
+attribute Fuaran.Core.SurrogatePolicy RequireQualifiedAccess
 attribute Fuaran.Core.Versioning+DecodeRule RequireQualifiedAccess
 attribute Fuaran.Core.Versioning+EnvelopeRefusal RequireQualifiedAccess
 attribute Fuaran.Core.Versioning+EnvelopeRefusalModule RequireQualifiedAccess
@@ -41,7 +42,7 @@ ctor Fuaran.Core.DecodeError..ctor(Fuaran.Core.DecodeCode, Microsoft.FSharp.Coll
 ctor Fuaran.Core.JsonError..ctor(System.Int32, System.String, Fuaran.Core.JsonErrorKind)
 ctor Fuaran.Core.JsonLimitBreach..ctor(Fuaran.Core.JsonLimit, System.Int32, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.PathSegment>, System.Int32)
 ctor Fuaran.Core.JsonLimits..ctor(System.Int32, System.Int32, System.Int32, System.Int32, System.Int32)
-ctor Fuaran.Core.ReadOptions..ctor(Fuaran.Core.NullPolicy, Fuaran.Core.JsonLimits)
+ctor Fuaran.Core.ReadOptions..ctor(Fuaran.Core.NullPolicy, Fuaran.Core.JsonLimits, Fuaran.Core.SurrogatePolicy)
 ctor Fuaran.Core.RenderFault..ctor(Fuaran.Core.RenderFaultClass, System.String, System.String)
 ctor Fuaran.Core.Versioning+Capability..ctor(System.String, System.Int32, System.Int32)
 ctor Fuaran.Core.Versioning+Envelope..ctor(Fuaran.Core.Versioning+Capability, Fuaran.Core.JVal)
@@ -115,6 +116,8 @@ field Fuaran.Core.RootDecodeCode+Tags.SchemaFault : System.Int32 (literal)
 field Fuaran.Core.RootDecodeCode+Tags.UndeclaredMember : System.Int32 (literal)
 field Fuaran.Core.RootDecodeCode+Tags.UnknownTag : System.Int32 (literal)
 field Fuaran.Core.RootDecodeCode+Tags.WrongKind : System.Int32 (literal)
+field Fuaran.Core.SurrogatePolicy+Tags.Refuse : System.Int32 (literal)
+field Fuaran.Core.SurrogatePolicy+Tags.ReplaceEscapes : System.Int32 (literal)
 field Fuaran.Core.Versioning+Compatibility+Tags.Behind : System.Int32 (literal)
 field Fuaran.Core.Versioning+Compatibility+Tags.Current : System.Int32 (literal)
 field Fuaran.Core.Versioning+Compatibility+Tags.Foreign : System.Int32 (literal)
@@ -329,6 +332,7 @@ property Fuaran.Core.Codec.json : Fuaran.Core.Codec`1<Fuaran.Core.JVal> { get }
 property Fuaran.Core.Codec.string : Fuaran.Core.Codec`1<System.String> { get }
 property Fuaran.Core.DecodeErrorModule.codes : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.DecodeCode> { get }
 property Fuaran.Core.Decoder.strings : Microsoft.FSharp.Core.FSharpFunc`2<Fuaran.Core.JVal, Microsoft.FSharp.Core.FSharpResult`2<Microsoft.FSharp.Collections.FSharpList`1<System.String>, Fuaran.Core.DecodeError>> { get }
+property Fuaran.Core.ReadOptionsModule.replacingSurrogates : Fuaran.Core.ReadOptions { get }
 property Fuaran.Core.ReadOptionsModule.strict : Fuaran.Core.ReadOptions { get }
 property Fuaran.Core.ReadOptionsModule.tolerantOfNull : Fuaran.Core.ReadOptions { get }
 property Fuaran.Core.Versioning+CapabilityModule.coreV1 : Fuaran.Core.Versioning+Capability { get }
@@ -366,6 +370,7 @@ record-field Fuaran.Core.JsonLimits.MaxObjectMembers #3 : System.Int32
 record-field Fuaran.Core.JsonLimits.MaxStringLength #1 : System.Int32
 record-field Fuaran.Core.ReadOptions.Limits #1 : Fuaran.Core.JsonLimits
 record-field Fuaran.Core.ReadOptions.Null #0 : Fuaran.Core.NullPolicy
+record-field Fuaran.Core.ReadOptions.Surrogates #2 : Fuaran.Core.SurrogatePolicy
 record-field Fuaran.Core.RenderFault.Class #0 : Fuaran.Core.RenderFaultClass
 record-field Fuaran.Core.RenderFault.Detail #2 : System.String
 record-field Fuaran.Core.RenderFault.Path #1 : System.String
@@ -455,6 +460,8 @@ type Fuaran.Core.RenderFaultClass+Tags (type)
 type Fuaran.Core.RenderFaultModule (module)
 type Fuaran.Core.RootDecodeCode (union)
 type Fuaran.Core.RootDecodeCode+Tags (type)
+type Fuaran.Core.SurrogatePolicy (union)
+type Fuaran.Core.SurrogatePolicy+Tags (type)
 type Fuaran.Core.Versioning (module)
 type Fuaran.Core.Versioning+Capability (record)
 type Fuaran.Core.Versioning+CapabilityModule (module)
@@ -547,6 +554,8 @@ union-case Fuaran.Core.RootDecodeCode.SchemaFault #6()
 union-case Fuaran.Core.RootDecodeCode.UndeclaredMember #3()
 union-case Fuaran.Core.RootDecodeCode.UnknownTag #1()
 union-case Fuaran.Core.RootDecodeCode.WrongKind #0()
+union-case Fuaran.Core.SurrogatePolicy.Refuse #0()
+union-case Fuaran.Core.SurrogatePolicy.ReplaceEscapes #1()
 union-case Fuaran.Core.Versioning+Compatibility.Current #0()
 union-case Fuaran.Core.Versioning+Compatibility.NewBehind #1(authored: Fuaran.Core.Versioning+Capability)
 union-case Fuaran.Core.Versioning+Compatibility.NewForeign #2(authored: Fuaran.Core.Versioning+Capability)

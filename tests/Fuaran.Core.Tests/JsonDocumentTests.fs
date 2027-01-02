@@ -192,7 +192,13 @@ let tests =
               let mutable breaches = 0
 
               for input in pool do
-                  match Decoder.parse { Null = RejectNull; Limits = limits } input, JDoc.read limits input with
+                  match
+                      Decoder.parse
+                          { ReadOptions.strict with
+                              Limits = limits }
+                          input,
+                      JDoc.read limits input
+                  with
                   | Error a, Error b when a.Code = DecodeCode.LimitExceeded ->
                       breaches <- breaches + 1
                       Expect.equal (DecodeError.render b) (DecodeError.render a) input

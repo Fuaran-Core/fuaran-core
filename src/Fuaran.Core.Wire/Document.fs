@@ -190,7 +190,11 @@ module JDoc =
     /// that converts back to exactly its `JVal` (`toJVal`); the theorem is
     /// `proofs/JsonDocument.fst`'s `lossless_reader_rebuilds_the_parse`.
     let read (limits: JsonLimits) (input: string) : Result<JDoc, DecodeError> =
-        Reader.read { Null = RejectNull; Limits = limits } reading input
+        Reader.read
+            { ReadOptions.strict with
+                Limits = limits }
+            reading
+            input
 
     // ---- accessors ----
 

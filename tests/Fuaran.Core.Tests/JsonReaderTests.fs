@@ -1087,8 +1087,8 @@ let limits =
               // An erased member null is not a member.
               Expect.equal
                   (Json.read
-                      { Null = EraseMemberNull
-                        Limits = { wide with MaxObjectMembers = 1 } }
+                      { ReadOptions.tolerantOfNull with
+                          Limits = { wide with MaxObjectMembers = 1 } }
                       "{\"a\":null,\"b\":1}")
                   (Ok(JObj [ "b", JInt 1 ]))
                   "tolerant"
@@ -1632,4 +1632,242 @@ let totality =
               | Error(JsonRefusal.LimitExceeded b) ->
                   Expect.equal b.Limit JsonLimit.ObjectMembers "the second held member"
               | other -> failtestf "expected the members breach, got %A" other
+          } ]
+
+// ---------------------------------------------------------------------------
+// Phase 793 (DECISIONS.md D335) — `SurrogatePolicy.ReplaceEscapes`: an ESCAPE of an unpaired surrogate
+// read as U+FFFD, where the reader asks for it. Every case is read both ways, so the default's refusal
+// is shown beside the reading that replaces it. An unpaired surrogate is BUILT from its number here: an
+// F# literal that spells one compiles to U+FFFD.
+// ---------------------------------------------------------------------------
+
+/// A piece of a string body: its text in the document, and the units it holds, each with whether it was
+/// escaped.
+type private Piece =
+    { Text: string
+      Units: (char * bool) list }
+
+let private pieces: Piece list =
+    let raw (u: int) =
+        { Text = string (char u)
+          Units = [ char u, false ] }
+
+    let escaped (u: int) =
+        { Text = sprintf "\\u%04x" u
+          Units = [ char u, true ] }
+
+    [ raw 0xD83D
+      escaped 0xD83D
+      raw 0xDE00
+      escaped 0xDE00
+      raw (int 'a')
+      escaped 0xFFFD
+      { Text = "\\n"; Units = [ '\n', true ] } ]
+
+/// Every sequence of at most `n` pieces.
+let rec private sequences (n: int) : Piece list list =
+    if n = 0 then
+        [ [] ]
+    else
+        []
+        :: [ for rest in sequences (n - 1) do
+                 for p in pieces -> p :: rest ]
+
+/// What the two policies read a body as, stated over its units: the reference the scanner is held to. A
+/// high unit straight before a low one is a pair; any other surrogate is unpaired.
+let private reference
+    (units: (char * bool) list)
+    : {| Strict: string option
+         Replacing: string option |}
+    =
+    let rec go (units: (char * bool) list) (acc: char list) (unpaired: bool) (rawUnpaired: bool) =
+        match units with
+        | [] -> System.String(acc |> List.rev |> List.toArray), unpaired, rawUnpaired
+        | (h, _) :: (l, _) :: rest when System.Char.IsHighSurrogate h && System.Char.IsLowSurrogate l ->
+            go rest (l :: h :: acc) unpaired rawUnpaired
+        | (c, escaped) :: rest when System.Char.IsSurrogate c ->
+            go rest (char 0xFFFD :: acc) true (rawUnpaired || not escaped)
+        | (c, _) :: rest -> go rest (c :: acc) unpaired rawUnpaired
+
+    let text, unpaired, rawUnpaired = go units [] false false
+
+    {| Strict = if unpaired then None else Some text
+       Replacing = if rawUnpaired then None else Some text |}
+
+let private quoted (body: string) : string = "\"" + body + "\""
+
+/// A body's refusal under the strict reading, as every strict reader gives it.
+let private strictReadings: (string * (string -> bool)) list =
+    [ "Json.parse", (fun body -> (Json.parse (quoted body)).IsOk)
+      "Json.read strict", (fun body -> (Json.read ReadOptions.strict (quoted body)).IsOk)
+      "Json.read tolerantOfNull", (fun body -> (Json.read ReadOptions.tolerantOfNull (quoted body)).IsOk)
+      "Decoder.parse strict", (fun body -> (Decoder.parse ReadOptions.strict (quoted body)).IsOk)
+      "Reader.read strict", (fun body -> (Reader.read ReadOptions.strict Reader.strings ("[" + quoted body + "]")).IsOk)
+      "JDoc.read", (fun body -> (JDoc.read wide (quoted body)).IsOk)
+      "JsonSyntax.readString",
+      (fun body -> (JsonSyntax.readString (quoted body) 0 System.Int32.MaxValue (System.Text.StringBuilder())).IsOk)
+      "JsonSyntax.skipString", (fun body -> (JsonSyntax.skipString (quoted body) 0 System.Int32.MaxValue).IsOk)
+      "OpStream.Jsonl.unquote", (fun body -> (Jsonl.unquote (quoted body)).IsOk)
+      "OpStream.Jsonl.checkRaw", (fun body -> (Jsonl.checkRaw (quoted body)).IsOk)
+      "OpStream.Jsonl.parseLine", (fun body -> (Jsonl.parseLine 1 ("{\"op\":{\"s\":" + quoted body + "}}")).IsOk) ]
+
+[<Tests>]
+let surrogates =
+    let high = "\\uD83D"
+    let low = "\\uDE00"
+    let pair = System.String [| char 0xD83D; char 0xDE00 |]
+    let fffd = string (char 0xFFFD)
+    let replacing = ReadOptions.replacingSurrogates
+
+    let bounded (max: int) =
+        { replacing with
+            Limits = { wide with MaxStringLength = max } }
+
+    testList
+        "Json reading an escape of an unpaired surrogate (Phase 793)"
+        [ test
+              "every strict reader refuses every body with an unpaired surrogate, and the opt-in reads the escaped ones" {
+              let mutable replaced = 0
+              let mutable refusedRaw = 0
+
+              for body in sequences 4 do
+                  let text = body |> List.map _.Text |> String.concat ""
+                  let units = body |> List.collect _.Units
+                  let expected = reference units
+
+                  let label =
+                      units
+                      |> List.map (fun (c, escaped) -> (if escaped then "escaped " else "raw ") + (int c).ToString "X4")
+                      |> String.concat ", "
+
+                  for name, reads in strictReadings do
+                      Expect.equal (reads text) expected.Strict.IsSome (name + " over " + label)
+
+                  match Json.read ReadOptions.strict (quoted text), Json.read replacing (quoted text) with
+                  | Ok a, b -> Expect.equal b (Ok a) "a body the strict reader reads is read the same"
+                  | Error _, Ok(JStr s) ->
+                      replaced <- replaced + 1
+                      Expect.equal (Some s) expected.Replacing label
+                      Expect.isNone (Hash.firstIllFormedUnit s) "what was read is well-formed UTF-16"
+                  | Error a, Error b ->
+                      refusedRaw <- refusedRaw + 1
+                      Expect.isNone expected.Replacing (label + " was refused")
+
+                      match a, b with
+                      | JsonRefusal.Malformed a, JsonRefusal.Malformed b ->
+                          Expect.equal (a.Kind, b.Kind) (BadEscape, BadEscape) "both as BadEscape"
+                      | other -> failtestf "%s: %A" label other
+                  | other -> failtestf "%s: %A" label other
+
+                  Expect.equal
+                      (Decoder.parse replacing (quoted text) |> Result.toOption)
+                      (expected.Replacing |> Option.map JStr)
+                      "the typed decode reads by the same option"
+
+                  Expect.equal
+                      (Reader.read replacing Reader.strings ("[" + quoted text + "]")
+                       |> Result.toOption)
+                      (expected.Replacing |> Option.map Array.singleton)
+                      "and so does the reader"
+
+              Expect.isGreaterThan replaced 500 "the replacement was reached"
+              Expect.isGreaterThan refusedRaw 500 "and so was a raw unpaired surrogate"
+          }
+
+          test "the named cases: high then high, high then a character, low first, and a pair" {
+              for body, value in
+                  [ high, fffd
+                    low, fffd
+                    high + high, fffd + fffd
+                    high + high + low, fffd + pair
+                    high + "a", fffd + "a"
+                    high + "\\n", fffd + "\n"
+                    low + high, fffd + fffd
+                    high + low, pair
+                    "x" + high + low + low + "y", "x" + pair + fffd + "y" ] do
+                  Expect.equal (Json.read replacing (quoted body)) (Ok(JStr value)) body
+          }
+
+          test "a raw unpaired surrogate is refused where the strict reader refuses it" {
+              for body in
+                  [ string (char 0xD83D)
+                    string (char 0xDE00)
+                    string (char 0xD83D) + high
+                    "a" + string (char 0xD83D) + "b" ] do
+                  Expect.equal
+                      (Json.read replacing (quoted body))
+                      (Json.read ReadOptions.strict (quoted body))
+                      (sprintf "%A" body)
+
+                  Expect.isError (Json.read replacing (quoted body)) (sprintf "%A" body)
+          }
+
+          test "a fault after a replaced escape is that fault, where it stands" {
+              for body, kind, position in
+                  [ high + "\\q", BadEscape, 9
+                    high + "\\u12", TruncatedUnicodeEscape, 9
+                    high + "\\uZZZZ", BadHexDigit, 9 ] do
+                  match Json.read replacing (quoted body) with
+                  | Error(JsonRefusal.Malformed e) -> Expect.equal (e.Kind, e.Position) (kind, position) body
+                  | other -> failtestf "%s: %A" body other
+
+              match Json.read replacing ("\"" + high) with
+              | Error(JsonRefusal.Malformed e) -> Expect.equal e.Kind UnterminatedString "no closing quote"
+              | other -> failtestf "%A" other
+          }
+
+          test "a member name is read the same way, and two names that become equal are a duplicate" {
+              let members (a: string) (b: string) =
+                  "{" + quoted a + ":1," + quoted b + ":2}"
+
+              Expect.equal
+                  (Json.read replacing (members high "b"))
+                  (Ok(JObj [ fffd, JInt 1; "b", JInt 2 ]))
+                  "the name is replaced"
+
+              for a, b in [ high, low; high, "\\uFFFD"; fffd, high; "k" + low, "k" + high ] do
+                  let input = members a b
+
+                  match Json.read replacing input with
+                  | Error(JsonRefusal.Malformed e) ->
+                      Expect.equal
+                          (e.Kind, e.Position)
+                          (DuplicateMember, input.LastIndexOf(",\"") + 1)
+                          "at the second name's opening quote"
+                  | other -> failtestf "%s: expected the duplicate refusal, got %A" input other
+          }
+
+          test "a length bound counts a replacement as one code point" {
+              for body, points in
+                  [ high, 1
+                    high + high, 2
+                    low + "a", 2
+                    high + low, 1
+                    "a" + high + low + high, 3 ] do
+                  Expect.isOk (Json.read (bounded points) (quoted body)) (body + " at the bound")
+
+                  match Json.read (bounded (points - 1)) (quoted body) with
+                  | Error(JsonRefusal.LimitExceeded b) -> Expect.equal b.Limit JsonLimit.StringLength body
+                  | other -> failtestf "%s past the bound: %A" body other
+          }
+
+          test "a string holding an unpaired surrogate is still written by no guarded writer" {
+              let lone = JStr(string (char 0xD83D))
+              Expect.isError (Json.tryRender lone) "tryRender"
+
+              for rendering in [ Rendering.V1; Rendering.V2; Rendering.CrossHost; Rendering.Declared ] do
+                  Expect.isError (Canonical.tryWrite rendering lone) (sprintf "%A" rendering)
+
+              match Json.read replacing (quoted high) with
+              | Ok read ->
+                  Expect.equal (Canonical.tryWrite Rendering.V2 read) (Ok(quoted fffd)) "a replaced read is written"
+              | Error e -> failtestf "%A" e
+          }
+
+          test "a shape mismatch's re-scan reads by the same option" {
+              // The reading asks for strings and meets a number: the document itself must not then be refused
+              // for the escape the option admits.
+              match Reader.read replacing Reader.strings ("[" + quoted high + ",1]") with
+              | Error e -> Expect.equal (e.Code, e.Path) (DecodeCode.WrongKind, [ PathSegment.Index 1 ]) "the mismatch"
+              | Ok v -> failtestf "read %A" v
           } ]

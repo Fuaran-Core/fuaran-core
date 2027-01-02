@@ -108,8 +108,9 @@ let depthLine (position: int) : string =
 let prodAnswer (policy: NullPolicy) (maxDepth: int) (input: string) : string =
     match
         Json.read
-            { Null = policy
-              Limits = JsonLimits.depthOnly maxDepth }
+            { ReadOptions.strict with
+                Null = policy
+                Limits = JsonLimits.depthOnly maxDepth }
             input
     with
     | Ok v -> "ok " + renderProd v
@@ -141,7 +142,13 @@ let modelAnswer
 /// Production's answer under a limits record. A breach renders as `limit <name> @<position>`:
 /// the model does not carry the path, which the decode vectors compare instead.
 let prodAnswerLimited (policy: NullPolicy) (limits: JsonLimits) (input: string) : string =
-    match Json.read { Null = policy; Limits = limits } input with
+    match
+        Json.read
+            { ReadOptions.strict with
+                Null = policy
+                Limits = limits }
+            input
+    with
     | Ok v -> "ok " + renderProd v
     | Error(JsonRefusal.Malformed e) -> sprintf "err %A @%d %s" e.Kind e.Position e.Message
     | Error(JsonRefusal.LimitExceeded b) -> sprintf "limit %s @%d" (JsonLimit.name b.Limit) b.Position

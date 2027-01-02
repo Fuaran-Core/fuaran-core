@@ -74,6 +74,28 @@ module JsonSyntax =
         elif c >= 'A' && c <= 'F' then int c - int 'A' + 10
         else -1
 
+    // The unit the four hex digits at `at` spell, or -1 where one of them is no hex digit. The caller has
+    // checked that four characters are there.
+    let private hexUnit (s: string) (at: int) : int =
+        let d0 = hexValue s[at]
+        let d1 = hexValue s[at + 1]
+        let d2 = hexValue s[at + 2]
+        let d3 = hexValue s[at + 3]
+
+        if d0 < 0 || d1 < 0 || d2 < 0 || d3 < 0 then
+            -1
+        else
+            (d0 <<< 12) + (d1 <<< 8) + (d2 <<< 4) + d3
+
+    // Whether a low surrogate stands at `at`, raw or escaped.
+    let private lowAt (s: string) (at: int) : bool =
+        at < s.Length
+        && (isLow (int s[at])
+            || (at + 6 <= s.Length
+                && s[at] = '\\'
+                && s[at + 1] = 'u'
+                && isLow (hexUnit s (at + 2))))
+
     /// True where `tok` is a number token of the JSON grammar, exactly (RFC 8259 §6):
     ///
     ///     -? (0 | [1-9][0-9]*) (\.[0-9]+)? ([eE][+-]?[0-9]+)?
@@ -154,7 +176,11 @@ module JsonSyntax =
     // otherwise it copies the value into `decoded` from the token's first escape on (the run before
     // that escape included), and an escape-free token leaves `decoded` empty — every escape appends
     // one unit, so an empty `decoded` after a read is exactly a token whose value is its body.
+    // With `replaceUnpaired`, an ESCAPE of a surrogate that has no partner is the unit `U+FFFD` from the
+    // moment it is decoded (Phase 793): every rule below then reads the unit it became, so a raw unpaired
+    // surrogate is refused as ever and a bound counts the replacement as the one code point it is.
     let private scanString
+        (replaceUnpaired: bool)
         (input: string)
         (start: int)
         (maxCodePoints: int)
@@ -228,17 +254,22 @@ module JsonSyntax =
 
                                 refused <- true
                             else
-                                let d0 = hexValue input[i]
-                                let d1 = hexValue input[i + 1]
-                                let d2 = hexValue input[i + 2]
-                                let d3 = hexValue input[i + 3]
+                                let u = hexUnit input i
 
-                                if d0 < 0 || d1 < 0 || d2 < 0 || d3 < 0 then
+                                if u < 0 then
                                     refusal <- refusalOf JsonStringFault.BadHexDigit i unitAt pendingHigh pendingEscaped
                                     refused <- true
                                 else
                                     i <- i + 4
-                                    unit <- (d0 <<< 12) + (d1 <<< 8) + (d2 <<< 4) + d3
+
+                                    unit <-
+                                        if
+                                            replaceUnpaired
+                                            && ((isHigh u && not (lowAt input i)) || (isLow u && pendingHigh < 0))
+                                        then
+                                            0xFFFD
+                                        else
+                                            u
                         | other ->
                             refusal <-
                                 refusalOf (JsonStringFault.UnknownEscape other) i unitAt pendingHigh pendingEscaped
@@ -284,7 +315,28 @@ module JsonSyntax =
     /// quote is at `start`, or the refusal, with nothing copied — the same rules, the same refusals
     /// at the same positions.
     let skipString (input: string) (start: int) (maxCodePoints: int) : Result<int, JsonStringRefusal> =
-        scanString input start maxCodePoints null
+        scanString false input start maxCodePoints null
+
+    // The one body of `readString` and `readStringReplacing`.
+    let private readValue
+        (replaceUnpaired: bool)
+        (input: string)
+        (start: int)
+        (maxCodePoints: int)
+        (scratch: System.Text.StringBuilder)
+        : Result<struct (string * int), JsonStringRefusal> =
+        scratch.Clear() |> ignore
+
+        match scanString replaceUnpaired input start maxCodePoints scratch with
+        | Ok stop ->
+            let value =
+                if scratch.Length = 0 then
+                    input.Substring(start + 1, stop - start - 2)
+                else
+                    string scratch
+
+            Ok(struct (value, stop))
+        | Error r -> Error r
 
     /// THE string token reader (Phase 531; by runs since Phase 366). `start` is the index of the
     /// token's opening quote; the answer is the token's VALUE and the index just past its closing
@@ -310,15 +362,16 @@ module JsonSyntax =
         (maxCodePoints: int)
         (scratch: System.Text.StringBuilder)
         : Result<struct (string * int), JsonStringRefusal> =
-        scratch.Clear() |> ignore
+        readValue false input start maxCodePoints scratch
 
-        match scanString input start maxCodePoints scratch with
-        | Ok stop ->
-            let value =
-                if scratch.Length = 0 then
-                    input.Substring(start + 1, stop - start - 2)
-                else
-                    string scratch
-
-            Ok(struct (value, stop))
-        | Error r -> Error r
+    /// `readString`, with each ESCAPE of an unpaired surrogate read as `U+FFFD` instead of refused (Phase
+    /// 793): what `Fuaran.Core.Wire` reads by under `SurrogatePolicy.ReplaceEscapes`, and nothing else
+    /// does. A pair stays a pair whichever spelling each half arrived in, and a raw unpaired surrogate is
+    /// refused as `readString` refuses it.
+    let internal readStringReplacing
+        (input: string)
+        (start: int)
+        (maxCodePoints: int)
+        (scratch: System.Text.StringBuilder)
+        : Result<struct (string * int), JsonStringRefusal> =
+        readValue true input start maxCodePoints scratch
