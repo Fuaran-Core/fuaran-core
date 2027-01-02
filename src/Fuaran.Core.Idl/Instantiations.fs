@@ -148,7 +148,10 @@ module internal Instantiations =
     /// names its parameter) is therefore read once however often it is held, so equality, hashing
     /// and the printed size cost a constant per node of the shared graph, never per node of the
     /// type printed out.
-    type private Interner<'T when 'T: equality and 'T: not struct>(split: 'T -> 'T * 'T list) =
+    ///
+    /// `not null` is what a dictionary's key needs, and only a build with nullness on asks for it: under
+    /// Fable a consumer's own setting compiles this source (Phase 793).
+    type private Interner<'T when 'T: equality and 'T: not struct and 'T: not null>(split: 'T -> 'T * 'T list) =
         let objects = System.Collections.Generic.Dictionary<'T, int>(HashIdentity.Reference)
 
         let nodes =
@@ -193,7 +196,7 @@ module internal Instantiations =
     /// One reading, analysed once: the argument positions a value reaches, the references each
     /// declaration enters, the parameter graph, and what every question below asks of the whole
     /// vocabulary, each computed once however many questions are asked.
-    type Analysis<'T when 'T: equality and 'T: not struct> =
+    type Analysis<'T when 'T: equality and 'T: not struct and 'T: not null> =
         private
             {
                 Reading: Reading<'T>

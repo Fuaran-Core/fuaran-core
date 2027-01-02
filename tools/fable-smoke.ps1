@@ -1,5 +1,5 @@
 #Requires -Version 7.0
-# THE FABLE COMPILE SMOKE - Phase 800 (DECISIONS.md D332).
+# THE FABLE COMPILE SMOKE - Phase 800 (DECISIONS.md D332, D335).
 #
 #     pwsh ./tools/fable-smoke.ps1                 # compile the Fable surface with nullness off
 #     pwsh ./tools/fable-smoke.ps1 -Nullness       # the same, with <Nullable>enable</Nullable>
@@ -18,7 +18,8 @@
 # receiving gate's value leg, which every version cut still cites (STABILITY.md "Fable cleanliness").
 #
 # -Nullness: under Fable the ENTRY project's properties govern every source it compiles, so a consumer
-# that turns nullness on turns it on for these packages too. CI runs without it.
+# that turns nullness on turns it on for these packages too. CI runs both settings. A nullness
+# WARNING is not a failure; an error is, as the exit code says.
 #
 # The project is written under obj/fable-smoke/, inside the repository, so it takes this repository's
 # SDK, package pins and tool manifest. Exit 0: every package compiled. Exit 1: anything else.

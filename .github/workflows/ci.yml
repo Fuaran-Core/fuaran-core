@@ -197,7 +197,8 @@ jobs:
   # manifest pins, on every push, so a construct Fable does not support is red on the commit that
   # adds it and not at a version cut (DECISIONS.md D332). A compile and nothing more: no JavaScript
   # is run here. A job of its own, once per push, because Fable reads the sources and neither
-  # configuration of the `verify` matrix changes what it sees.
+  # configuration of the `verify` matrix changes what it sees. Twice (Phase 793): a consumer's project
+  # decides whether nullness is on for these sources, so the surface is held to compile either way.
   fable-smoke:
     runs-on: ubuntu-latest
     steps:
@@ -208,3 +209,6 @@ jobs:
       - name: Compile the Fable surface (./tools/fable-smoke.ps1)
         shell: pwsh
         run: ./tools/fable-smoke.ps1
+      - name: Compile it as a consumer with nullness on does (./tools/fable-smoke.ps1 -Nullness)
+        shell: pwsh
+        run: ./tools/fable-smoke.ps1 -Nullness

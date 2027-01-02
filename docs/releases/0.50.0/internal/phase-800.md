@@ -5,5 +5,4 @@
   `StringComparer.Ordinal` was at the `0.38.1` and `0.46.0` cuts, is now red on the commit that adds it.
   `FableSmokeCompletenessTests` holds the packages compiled to the packages that ship the `fable/` sources. The value
   leg stays in `fuaran-dotnet`, and every version cut still cites its run. With `-Nullness` the script compiles the
-  surface as a consumer that turns nullness on does; that fails today on one declaration in `Fuaran.Core.Idl`, and CI
-  runs without it. **Migration:** none.
+  surface as a consumer that turns nullness on does, and CI runs that too (Phase 793). **Migration:** none.

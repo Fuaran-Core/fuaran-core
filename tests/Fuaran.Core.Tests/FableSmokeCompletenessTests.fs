@@ -513,6 +513,11 @@ let tests =
 
               Expect.contains job ("run: ./" + smokeScript) "ci.yml's fable-smoke job runs the script, nullness off"
 
+              Expect.contains
+                  job
+                  ("run: ./" + smokeScript + " -Nullness")
+                  "and again as a consumer whose project turns nullness on compiles these sources"
+
               let excused =
                   job
                   |> List.filter (fun l -> l.StartsWith "if:" || l.StartsWith "continue-on-error:")
