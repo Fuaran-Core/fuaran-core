@@ -42,6 +42,12 @@
        not carry (README, finding 2). This is the grammar path the phase's time box names: the
        classification is proved, the transliteration is sampled by the differential.
 
+     - THE OPT-IN REPLACEMENT READING (`SurrogatePolicy.ReplaceEscapes`, Phase 793). The parser
+       modelled here is the one under `SurrogatePolicy.Refuse`, which `Json.parse` and every named
+       policy but `ReadOptions.replacingSurrogates` read by. A read that asks for an escape of an
+       unpaired surrogate as U+FFFD is outside every theorem below; `JsonReaderTests` holds it to a
+       reference reading over every string body of up to four pieces.
+
      - THE FLOAT READBACK IS OPAQUE. `System.Double.TryParse`'s verdict on a token — parses
        finitely, parses to a non-finite, does not parse, and (Phase 253) parses finitely to a double
        whose canonical layout IS the token — is a PARAMETER (`float_read`), exactly as Phase 135

@@ -2049,7 +2049,7 @@ and that NEITHER entry point reports as malformed JSON (section 13).
 
   _With:_ `surrogate_refusals`.
 
-  _Boundary:_ That a raw unit's class is what the host's bridge says it is rides `parser-alphabet-bridge`, and is not proved here. The parser modelled is the one under `SurrogatePolicy.Refuse`, which `Json.parse` and every named policy but `ReadOptions.replacingSurrogates` read by: the opt-in reading of an unpaired surrogate's escape as U+FFFD is outside the model, and `JsonReaderTests` holds it to a reference reading over every string body of up to four pieces (Phase 793).
+  _Boundary:_ That a raw unit's class is what the host's bridge says it is rides `parser-alphabet-bridge`, and is not proved here. The parser modelled is the one under `SurrogatePolicy.Refuse`: the opt-in reading of an unpaired surrogate's escape as U+FFFD (Phase 793) is outside the model.
 
 - <a id="row-parser-number-grammar"></a>**`parser-number-grammar`** — `number_grammar_is_checked_first` · fuaran-core#306
 

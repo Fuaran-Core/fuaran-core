@@ -19,3 +19,5 @@
   **The nullness constraint: internal.** `Fuaran.Core.Idl` compiles under Fable for a consumer that turns nullness on,
   where it failed with `FS0340`; no public type gains a constraint and no baseline moves. CI runs
   `tools/fable-smoke.ps1` with and without `-Nullness`. **Migration:** none.
+  The proof kit's release asset moves with this entry by one paragraph of `JsonParse.fst`'s header, which says the opt-in
+  reading is outside that model; no definition and no theorem of the kit moves.

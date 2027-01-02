@@ -401,7 +401,8 @@ reads text other libraries wrote meets together. They share an entry and nothing
    did. The recorded rule is refusal over replacement wherever a digest depends on the string. Two documents that differ
    only in an unpaired escape read to one value under this option, so it is for text that is about to be used, and
    never for a document that is hashed, chained or compared. `proofs/JsonParse.fst` models the strict reading alone,
-   which the ladder row `parser-accepts-only-well-formed-strings` now says.
+   and its header and the ladder row `parser-accepts-only-well-formed-strings` now say so. The header is part of the
+   proof kit's release asset, so the asset's recorded digest moves with it.
 9. **Item 5 of D332 is discharged.** `Fuaran.Core.Idl`'s one failing declaration gains the constraint the compiler asked
    for: `Interner<'T>`, and `Analysis<'T>`, which holds one, take `'T: not null`. Both are internal, every argument was a
    non-null type already, and no baseline moves. CI's `fable-smoke` job runs the script a second time with `-Nullness`,
